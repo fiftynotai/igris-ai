@@ -1,0 +1,105 @@
+# TD-495 — the brief_status.effort oracle, HAND-WRITTEN (never generated from the code it checks).
+# Readers: brain normalizeEffort (E1/E3), the cli EFFORT_FOLD_SQL (P1, AC7), and parse_size in
+# core/scripts/cli-adapters/_common.sh (R11 in test/model_tier_resolver.test.bash).
+#
+# Columns (TAB-separated):
+#   spelling      the stored value; a JSON string body (\t, \n, \u00a0 … are escapes); <NULL> is SQL NULL
+#   token         what normalizeEffort returns: a bare size, the trimmed value unchanged, or <NULL>
+#   reader_class  what EFFORT_FOLD_SQL reads: XS | S | M | L | XL | (none) | (other)
+#   parse_size    what Python parse_size returns: XS | S | M | L | XL, or - for None
+#
+# THE SHARED TOKEN RULE: trim {space, \t, \n, \v, \f, \r, U+00A0}; then, case-insensitively,
+# XS|XL|S|M|L followed by end-of-string or a character outside [A-Za-z0-9_]. It folds NOTATION,
+# never VOCABULARY (L-2412): `Small` is a word, not a spelling of S, and is never aliased.
+#
+# Sections: #section snapshot   — the 35 non-NULL spellings measured 2026-11-16 (igris-ai) + NULL
+#           #section live       — the further spellings in OTHER projects, measured 2026-12-05
+#           #section planted    — boundary rows no live row exercises
+#           #section divergent  — Unicode-only cases where parse_size (Python \s, \b) reads differently
+#                                 on purpose; asserted to DIFFER so the divergence stays visible
+spelling	token	reader_class	parse_size
+#section snapshot
+S-Small	S	S	S
+M-Medium	M	M	M
+L-Large	L	L	L
+<NULL>	<NULL>	(none)	-
+XS-Trivial	XS	XS	XS
+M-Medium (1-2d)	M	M	M
+S	S	S	S
+S-Small (< 4h)	S	S	S
+XS-Tiny	XS	XS	XS
+M	M	M	M
+XS-Extra Small	XS	XS	XS
+L-Large (3-5d)	L	L	L
+XL-Extra Large	XL	XL	XL
+XL-ExtraLarge	XL	XL	XL
+TBD	TBD	(other)	-
+XL-Extra Large (>1w)	XL	XL	XL
+XL	XL	XL	XL
+L-Large (2-3d)	L	L	L
+XS	XS	XS	XS
+XL-Extra-Large	XL	XL	XL
+XL-Extra Large (5-7d, revised from M)	XL	XL	XL
+XL-Extra Large (2 weeks)	XL	XL	XL
+Tracking	Tracking	(other)	-
+S-Small (<1d)	S	S	S
+S-Small (< 4 hours)	S	S	S
+S-Small (< 1d)	S	S	S
+S-Small (< 1 day)	S	S	S
+S-Small (1-2 days)	S	S	S
+M-Medium (4-8 hours)	M	M	M
+M-Medium (3-5 days)	M	M	M
+M-Medium (2-3 days)	M	M	M
+M-Medium (1-2 days)	M	M	M
+M - Medium (1-2d)	M	M	M
+L-Large (3-5 days)	L	L	L
+L-Large (1 week)	L	L	L
+L	L	L	L
+#section live
+S - Small	S	S	S
+M - Medium	M	M	M
+L - Large	L	L	L
+L-Large (2-3 weeks)	L	L	L
+S-Small (1d)	S	S	S
+M (Medium)	M	M	M
+S (Small)	S	S	S
+S/M	S	S	S
+S-Medium	S	S	S
+S-Small (< 2 hours)	S	S	S
+S-Small (<4h)	S	S	S
+S-Small (1-2 hours)	S	S	S
+S-Small (0.5d)	S	S	S
+S-Small (0.5-1d)	S	S	S
+M-Medium (4-8h)	M	M	M
+M-Medium (4-6 hours)	M	M	M
+M-Medium (1-2 weeks)	M	M	M
+M-Medium (2-3d)	M	M	M
+M (2-3d)	M	M	M
+L-Large (8-16h)	L	L	L
+L-Large (2-4d)	L	L	L
+L-Large (1-2 days)	L	L	L
+XL - Extra Large (Multi-sprint)	XL	XL	XL
+XL - Extra Large (10 sprints)	XL	XL	XL
+n/a	n/a	(other)	-
+#section planted
+Small	Small	(other)	-
+Medium	Medium	(other)	-
+Large	Large	(other)	-
+Spike	Spike	(other)	-
+ s 	S	S	S
+xs	XS	XS	XS
+xl-extra large	XL	XL	XL
+\tS	S	S	S
+\nM-Medium	M	M	M
+\u00a0S	S	S	S
+S\u00a0	S	S	S
+S1	S1	(other)	-
+M_2	M_2	(other)	-
+S_x	S_x	(other)	-
+XSmall	XSmall	(other)	-
+  TBD  	TBD	(other)	-
+	<NULL>	(none)	-
+   	<NULL>	(none)	-
+#section divergent
+\u2003S	\u2003S	(other)	S
+Sé	S	S	-

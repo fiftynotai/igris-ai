@@ -125,6 +125,7 @@ describe('TD-338 T1 — AC-2: inbound sync rows are folded at ingress', () => {
     // Untouched columns survive verbatim.
     expect(stored.title).toBe('HR read tools on mocasmart-mcp');
     expect(stored.status).toBe('Done');
+    // TD-495 witness: effort folds at the MCP write doors, NOT at ingress (decision 4b).
     expect(stored.effort).toBe('L-Large');
 
     expect(result.normalized).toBe(1);

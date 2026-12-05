@@ -3778,6 +3778,56 @@ interface PackReport {
  *   RE-DERIVED: 1_993_886 − 1_993_497 = 389; 7_338_979 − 7_337_472 = 1_507 =
  *   1_273 + 52 + 41 + 141; 150_221 + 389 = 150_610; 153_600 − 150_610 = 2_990.
  *
+ * TD-495 MEASURED LAST (2026-12-05), after its final shipped change: the
+ * `brief-open` / `shape` names, `--skill` and the brief-keyed pairing
+ * (`verbs/ceremony.js`, `lib/brain-db.js`, `index.js` and their maps), the
+ * KPI 7 alias and the tightened effort fold (`lib/kpi-read.js` and its map),
+ * the brain's effort normalizer family (`tools/brief-normalize.js` +
+ * `.d.ts`), its three write doors (`tools/briefs.js`), the shorter tool
+ * descriptions (`engine/components/briefs/index.js`, −35) and one
+ * `CHANGELOG.md` bullet. Everything else the brief touched packs 0 B:
+ * `core/**`, `scripts/`, `test/` (the effort oracle), `docs/`, MAINTAINING,
+ * the root CHANGELOG, every test file, this row, and the backfill script
+ * `scripts/td495_normalize_brief_effort.ts`, which the BR-101 `td<N>_` prune
+ * removes (it is in the build log's prune list). Same method as FR-277 (`git
+ * archive 375130e cli brain-mcp-server harness-manifest.json package.json
+ * package-lock.json` scratch builds, `node_modules` symlinked, the full `npm
+ * run build` in both arms so `copy-templates.sh` ran with brain `dist` absent
+ * and rebuilt it, smoke `(sandboxed)`, `npm pack --dry-run --json
+ * --ignore-scripts` twice per arm, identical); FINAL is that archive with the
+ * working tree's 16 changed or new `cli/` and `brain-mcp-server/` files copied
+ * over it. CONTROL = develop `375130e`, which reproduced FR-277's FINAL byte-
+ * and sha-identically (1_993_886 / 7_338_979 / 615 / `c9539855…`). The first
+ * FINAL packed 1_996_938 (+3_052 B, OVER the plan's 2_500 B hard stop), so cut
+ * 1 (the CHANGELOG bullet to one clause) and cut 2 (the new code comments to
+ * one line each; the rationale lives in MAINTAINING and os-kpis.md) were
+ * taken; cuts 3 and 4 were not needed. NOT re-measured: a sha match against
+ * the worktree's own `npm run build` (not run). A third arm taken the same
+ * way after this row was written (this file copied over too) packed
+ * sha-identically, twice. `~/.igris/config.json` not read. npm 10.9.8, node
+ * v22.23.2, darwin/arm64.
+ *   packed              1_995_280    unpacked 7_343_638, 615 entries (+0),
+ *                                    shasum
+ *                                    `72e9761bf8b792795bc4a7f6ec265e497d477326`.
+ *   this round's share  +1_394 B     packed, under the plan's 2_500 B hard
+ *                                    stop after cuts 1 and 2 (estimated
+ *                                    +1_360 to +2_110 B). The dashboard moves
+ *                                    0 B. Unpacked +4_659 over 13 artifacts,
+ *                                    reconciling exactly:
+ *                                    `tools/brief-normalize.js` +1_066 /
+ *                                    `.d.ts` +610, `tools/briefs.js` +713,
+ *                                    `engine/components/briefs/index.js` −35,
+ *                                    `verbs/ceremony.js` +656 / `.js.map`
+ *                                    +635, `lib/brain-db.js` +243 / `.js.map`
+ *                                    +153, `lib/kpi-read.js` +36 / `.js.map`
+ *                                    +265, `index.js` +148 / `.js.map` +104,
+ *                                    `CHANGELOG.md` +65.
+ *   cumulative delta    +152_004 B   (1_995_280 − 1_843_276)
+ *   headroom remaining  1_596 B      (153_600 − 152_004)
+ *   RE-DERIVED: 1_995_280 − 1_993_886 = 1_394; 7_343_638 − 7_338_979 =
+ *   4_659 = 1_066 + 610 + 713 − 35 + 656 + 635 + 243 + 153 + 36 + 265 + 148 +
+ *   104 + 65; 150_610 + 1_394 = 152_004; 153_600 − 152_004 = 1_596.
+ *
  * FR-243 MEASURED LAST (2026-09-07), after its final code-touching step —
  * LANDED. MEASURED ON A SCRATCH BUILD THAT RAN `copy-templates.sh`, BOTH
  * arms (the BR-101 / TD-444 method): `git archive <rev> cli brain-mcp-server
@@ -4952,10 +5002,10 @@ interface PackReport {
  * falsified the direction and the figure in one edit and left the sentence that
  * OPENS WITH AN INSTRUCTION TO THE NEXT PLANNER overstating headroom by more
  * than 10x. A direction word cannot survive an append, so this copy carries a
- * BRIEF, a DATE and no direction: **as of FR-277, measured
- * 2026-11-24, 2_990 B (2.9 KB) is what is left on PACKED — TD-444's
- * re-based grant minus the 150_610 B spent since (BR-100, at 6_715 B, was the
- * grant's first consumer).** Grep `FR-277 MEASURED LAST` in this
+ * BRIEF, a DATE and no direction: **as of TD-495, measured
+ * 2026-12-05, 1_596 B (1.5 KB) is what is left on PACKED — TD-444's
+ * re-based grant minus the 152_004 B spent since (BR-100, at 6_715 B, was the
+ * grant's first consumer).** Grep `TD-495 MEASURED LAST` in this
  * file for that reading and
  * the method behind it (TD-444 is the floor and the re-base, BR-101 the
  * copy-step method every reading since uses), and treat the 84_262 B above
@@ -4972,8 +5022,8 @@ interface PackReport {
  * BR-100's 146_885 B, TD-518 + TD-519 from TD-510's 27_184 B, TD-496
  * part 1 from TD-518 + TD-519's 23_898 B, TD-496 part 2 from part 1's
  * 9_367 B, BR-121 from part 2's 9_313 B, TD-525 from BR-121's
- * 6_985 B, TD-497 from TD-525's 3_498 B, and FR-277 from TD-497's
- * 3_379 B). The
+ * 6_985 B, TD-497 from TD-525's 3_498 B, FR-277 from TD-497's
+ * 3_379 B, and TD-495 from FR-277's 2_990 B). The
  * figure goes UP only on a recovery row — TD-443's packlist cut, FR-276's
  * `CHANGELOG.md` trim (−70_543 B) — or a shorter rewrite (TD-510, −8 B), so
  * do not read such a jump as a ceiling change; both constants are still

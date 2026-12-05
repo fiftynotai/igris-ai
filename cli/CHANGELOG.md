@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`igris ceremony` takes `brief-open` and `shape` (TD-495).**
+
 - **The bundled `harness-manifest.json` carries the FR-277 model tier map**,
   and the Gemini and OpenCode agent translators drop `effort`.
 

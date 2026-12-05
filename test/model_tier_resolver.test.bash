@@ -19,6 +19,8 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #   R9   warden --tier strong --differ-from claude-opus-5-5   tier=deep
 #   R9b  warden --differ-from inherit:claude-sonnet-5-5       tier=strong
 #   R10  sentinel --size XL (control: no step)  unchanged
+#   R11  forger --size <every oracle spelling> (test/fixtures/effort-spellings.tsv, TD-495):
+#        parse_size agrees with the oracle's parse_size column, boundary rows included
 #   RM5  mutation: `<` -> `<=` in the override floor breaks R5
 #   RM4b mutation: dropping the effort comparison lets R4b through
 # Each mutation first proves it landed (grep -c of the mutated line is 1).
@@ -169,6 +171,46 @@ PY
   run bash "$MT" resolve --agent sentinel --size XL
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$(kv tier)" = fast ] && [ "$(kv source)" = default ] || { echo "$output"; return 1; }
+}
+
+@test "R11: forger --size over the TD-495 effort oracle reads each spelling as its parse_size column says" {
+  local oracle="$IGRIS_ROOT/test/fixtures/effort-spellings.tsv"
+  [ -f "$oracle" ] || { echo "oracle missing: $oracle"; return 1; }
+  local pairs="$TEST_TEMP_DIR/pairs" err="$TEST_TEMP_DIR/err" sp want checked=0 planted_small=0
+  # NUL-separated (spelling, parse_size) pairs; JSON-escaped cells decoded; NULL and '' skipped.
+  python3 - "$oracle" > "$pairs" <<'PY'
+import json, sys
+for line in open(sys.argv[1], encoding="utf-8").read().split("\n"):
+    if not line or line.startswith("#") or line.startswith("spelling\t"):
+        continue
+    f = line.split("\t")
+    if f[0] == "<NULL>":
+        continue
+    sp = json.loads('"' + f[0] + '"')
+    if sp == "":
+        continue
+    sys.stdout.write(sp + "\0" + f[3] + "\0")
+PY
+  while IFS= read -r -d '' sp && IFS= read -r -d '' want; do
+    run bash -c 'bash "$1" resolve --agent forger --size "$2" 2>"$3"' _ "$MT" "$sp" "$err"
+    [ "$status" -eq 0 ] || { echo "[$sp] $output"; return 1; }
+    case "$want" in
+      L|XL)
+        [ "$(kv source)" = "size:$want" ] || { echo "[$sp] want size:$want: $output"; return 1; } ;;
+      XS|S|M)
+        [ "$(kv source)" = default ] || { echo "[$sp] want default: $output"; return 1; }
+        if grep -qF "NOTE: unknown size" "$err"; then echo "[$sp] unexpected NOTE"; return 1; fi ;;
+      -)
+        [ "$(kv source)" = default ] || { echo "[$sp] want default: $output"; return 1; }
+        grep -qF "NOTE: unknown size" "$err" || { echo "[$sp] NOTE missing"; return 1; } ;;
+      *) echo "bad oracle cell '$want'"; return 1 ;;
+    esac
+    [ "$sp" = "Small" ] && planted_small=1
+    checked=$((checked + 1))
+  done < "$pairs"
+  # The corpus really ran (79 non-NULL, non-empty rows), and the planted word form was among them.
+  [ "$checked" -eq 79 ] || { echo "checked $checked rows"; return 1; }
+  [ "$planted_small" -eq 1 ] || return 1
 }
 
 @test "RM5: mutation — '<' to '<=' in the override floor refuses R5's equal override" {

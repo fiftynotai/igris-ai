@@ -90,7 +90,7 @@ export function createBriefsComponent(): BrainComponent {
               },
               effort: {
                 type: 'string',
-                description: 'Effort estimate (e.g., "S-Small", "L-Large")',
+                description: 'Size: XS, S, M, L or XL',
               },
               phase: {
                 type: 'string',
@@ -276,7 +276,7 @@ export function createBriefsComponent(): BrainComponent {
               },
               effort: {
                 type: 'string',
-                description: 'Effort estimate (e.g., "S-Small", "M-Medium")',
+                description: 'Size: XS, S, M, L or XL',
               },
               phase: {
                 type: 'string',
@@ -369,7 +369,7 @@ export function createBriefsComponent(): BrainComponent {
               },
               effort: {
                 type: 'string',
-                description: 'Updated effort estimate',
+                description: 'Updated size: XS, S, M, L or XL',
               },
               phase: {
                 type: 'string',

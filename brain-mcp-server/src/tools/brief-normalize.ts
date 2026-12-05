@@ -824,6 +824,28 @@ export function isTerminalBriefStatus(v: string | null | undefined): boolean {
   return folded === 'done' || folded === 'archived' || folded === 'completed' || folded === 'complete';
 }
 
+/** TD-495: canonical brief sizes, stored bare. */
+export const CANONICAL_EFFORTS = ['XS', 'S', 'M', 'L', 'XL'] as const;
+
+/** TD-495 token rule (shared with EFFORT_FOLD_SQL, parse_size): trim, then XS|XL|S|M|L before end or a non-[A-Za-z0-9_]; else the trimmed value. */
+export function normalizeEffort(v: string | null | undefined): string | null {
+  if (v === null || v === undefined) return null;
+  const t = v.replace(/^[ \t\n\v\f\r\u00a0]+|[ \t\n\v\f\r\u00a0]+$/g, '');
+  if (t === '') return null;
+  const m = /^(XS|XL|S|M|L)(?![A-Za-z0-9_])/i.exec(t);
+  return m ? m[1].toUpperCase() : t;
+}
+
+export function isCanonicalEffort(v: string | null | undefined): boolean {
+  return v !== null && v !== undefined && (CANONICAL_EFFORTS as readonly string[]).includes(v);
+}
+
+/** TD-495: NOTE for a non-canonical stored effort, else null. */
+export function nonCanonicalEffortNote(stored: string | null | undefined): string | null {
+  if (stored === null || stored === undefined || stored.trim() === '' || isCanonicalEffort(stored)) return null;
+  return `NOTE: effort ${JSON.stringify(stored)} is not a canonical size (stored as-is; canonical: ${CANONICAL_EFFORTS.join(', ')}).`;
+}
+
 // ===========================================================================
 // TD-338 — REPLICATION-INGRESS NORMALIZATION
 // ===========================================================================
@@ -872,7 +894,7 @@ export function isTerminalBriefStatus(v: string | null | undefined): boolean {
 //   - `sessions.phase` — `sessions` is an append-strategy table (insert-only,
 //     no LWW update) with no observed drift, and MAINTAINING row 64 scopes the
 //     phase vocabulary contract to `brief_status`.
-//   - `title` / `effort` — free text with no canonical vocabulary to fold to.
+//   - `title` — free text; `effort` — folded at the write doors only (TD-495, see MAINTAINING).
 
 /**
  * Stable normalizer id. The generated CLI mirror dispatches on this string —

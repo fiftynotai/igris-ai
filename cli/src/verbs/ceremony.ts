@@ -1,6 +1,6 @@
 /**
- * `igris ceremony start|stop --name <boot|rest|register|hunt-init>` — the
- * brain-timed ceremony stamp (FR-268).
+ * `igris ceremony start|stop --name <n>` — the brain-timed ceremony stamp
+ * (FR-268). TD-495: `brief-open --skill <s>` succeeds the legacy `hunt-init`.
  *
  * WHY A VERB AND NOT PROSE. Per-skill invocation telemetry was dropped in
  * June 2026 because it was prose the orchestrator was asked to emit, and
@@ -36,7 +36,13 @@ import type { CeremonyDigest, CeremonyName } from "../types.js";
 export type CeremonyAction = "start" | "stop";
 
 /** The ceremonies the record admits — one skill pair + one validator row each. */
-export const CEREMONY_NAMES: readonly CeremonyName[] = ["boot", "rest", "register", "hunt-init"];
+export const CEREMONY_NAMES: readonly CeremonyName[] = ["boot", "rest", "register", "hunt-init", "brief-open", "shape"];
+
+/** TD-495: `metadata.skill` — lowercased; malformed → `other`, missing → `unknown`; never refused. */
+function ceremonySkill(raw: string | undefined): string {
+  const v = (raw ?? "").trim().toLowerCase();
+  return v === "" ? "unknown" : /^[a-z][a-z0-9-]{0,31}$/.test(v) ? v : "other";
+}
 
 const VALID_ACTIONS: ReadonlySet<string> = new Set(["start", "stop"]);
 
@@ -47,6 +53,7 @@ export interface CeremonyOptions {
   project?: string;
   instanceId?: string;
   brief?: string;
+  skill?: string;
   json?: boolean;
 }
 
@@ -89,9 +96,13 @@ export function runCeremony(opts: CeremonyOptions): number {
     paired: null,
     paired_start_id: null,
     duration_ms: null,
+    skill: null,
     warnings: [],
     skipped: [],
   };
+  if (opts.skill !== undefined && name !== "brief-open") {
+    digest.warnings.push(`--skill applies to brief-open only; ignored for ${name}`);
+  }
 
   const caps = detectCapabilities();
   if (!caps.brain_db) {
@@ -112,12 +123,14 @@ export function runCeremony(opts: CeremonyOptions): number {
       aliases: me.aliases,
       instance_id: opts.instanceId ?? null,
       brief_id: opts.brief ?? null,
+      metadata: name === "brief-open" ? JSON.stringify({ skill: ceremonySkill(opts.skill) }) : undefined,
     });
     digest.id = row.id;
     digest.created_at = row.created_at;
     digest.paired = row.paired;
     digest.paired_start_id = row.paired_start_id;
     digest.duration_ms = row.duration_ms;
+    digest.skill = row.skill;
     if (action === "stop" && row.paired === false) {
       digest.warnings.push(`unpaired stop — no open start for ${name} in ${slug} on this host`);
     }

@@ -57,7 +57,7 @@ import { runHousekeeping } from "./verbs/housekeeping.js";
 import { runAssess } from "./verbs/assess.js";
 import { runContextDocs, type ContextDocsAction } from "./verbs/context-docs.js";
 import { runCognition } from "./verbs/cognition.js";
-import { runCeremony } from "./verbs/ceremony.js";
+import { CEREMONY_NAMES, runCeremony } from "./verbs/ceremony.js";
 import { runProjectCommand } from "./verbs/project.js";
 import { runKpi } from "./verbs/kpi.js";
 import { runLessons } from "./verbs/lessons.js";
@@ -1226,17 +1226,18 @@ async function main(argv: string[]): Promise<void> {
   program
     .command("ceremony <action>", { hidden: true })
     .description(
-      "FR-268: brain-timed ceremony stamps. Actions: start, stop. Writes ceremony_events through the local write door (create-never); created_at is the DB clock and duration_ms is SQL-computed on stop from the paired open start — never caller-supplied. The four ceremony skills call this as their first and last executable step. Prints a JSON digest. Exit 0 even when degraded; unknown action/name → exit 2.",
+      "FR-268: brain-timed ceremony stamps. Actions: start, stop. Writes ceremony_events through the local write door (create-never); created_at is the DB clock and duration_ms is SQL-computed on stop from the paired open start — never caller-supplied. The ceremony skills call this as their first and last executable step. Prints a JSON digest. Exit 0 even when degraded; unknown action/name → exit 2.",
     )
-    .option("--name <ceremony>", "boot | rest | register | hunt-init")
+    .option("--name <ceremony>", CEREMONY_NAMES.join(" | "))
     .option("--project <slug>", "project slug (default: the project resolved from cwd)")
     .option("--instance-id <id>", "instance id when known (boot's start predates the mint — omit there)")
-    .option("--brief <id>", "brief id (register / hunt-init)")
+    .option("--brief <id>", "brief id (register / brief-open)")
+    .option("--skill <name>", "brief-open: the skill opening the brief (metadata.skill; missing → unknown)")
     .option("--json", "emit the digest as JSON to stdout (default)", true)
     .action(
       (
         action: string,
-        opts: { name?: string; project?: string; instanceId?: string; brief?: string; json?: boolean },
+        opts: { name?: string; project?: string; instanceId?: string; brief?: string; skill?: string; json?: boolean },
       ): void => {
         process.exitCode = runCeremony({
           action,
@@ -1244,6 +1245,7 @@ async function main(argv: string[]): Promise<void> {
           project: opts.project,
           instanceId: opts.instanceId,
           brief: opts.brief,
+          skill: opts.skill,
           json: opts.json !== false,
         });
       },

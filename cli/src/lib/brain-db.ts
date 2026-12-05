@@ -3781,6 +3781,8 @@ export interface CeremonyEventWriteInput {
   machine_id?: string | null;
   /** BR-100 — the identity's alias list for the pairing predicate; defaults to `[machine_hostname]`. */
   aliases?: string[];
+  /** TD-495: written on every INSERT arm; default `'{}'`. */
+  metadata?: string;
 }
 
 /** What {@link ceremonyEventWrite} returns — every field READ BACK from the row. */
@@ -3792,6 +3794,7 @@ export interface CeremonyEventWriteResult {
   paired_start_id: number | null;
   /** SQL-computed on a paired stop; NULL otherwise — never 0. */
   duration_ms: number | null;
+  skill: string | null;
 }
 
 /**
@@ -3810,15 +3813,13 @@ const CEREMONY_DURATION_FROM_START_SQL =
  * by machine rather than instance because `boot`'s start predates the instance
  * mint; since BR-100 "this machine" is the identity (`sameMachineSql`), so a
  * stop after a network change still closes its start and a foreign id never
- * does. Any later stop closes EVERY earlier start of the key.
- *
- * Known limitation (the FR-267 class): two concurrent same-ceremony runs for
- * one project on one machine may mis-pair — counts stay right, durations may swap.
+ * does. TD-495: brief-keyed when both rows carry a brief (os-kpis.md §4 pairing).
  */
 function findOpenCeremonyStart(
   handle: Database.Database,
   project: string,
   ceremony: string,
+  briefId: string | null,
   me: MachineIdentity,
   hasMachineId: boolean,
 ): { id: number; created_at: string } | undefined {
@@ -3828,12 +3829,14 @@ function findOpenCeremonyStart(
     .prepare(
       `SELECT s.id, s.created_at FROM ceremony_events s
         WHERE s.event_type = 'start' AND s.project = ? AND s.ceremony = ? AND ${s.sql}
+          AND (? IS NULL OR s.brief_id IS NULL OR s.brief_id = ?)
           AND NOT EXISTS (SELECT 1 FROM ceremony_events e
                            WHERE e.event_type = 'stop' AND e.project = s.project AND e.ceremony = s.ceremony
-                             AND ${e.sql} AND e.id > s.id)
+                             AND ${e.sql} AND e.id > s.id
+                             AND (e.brief_id IS NULL OR s.brief_id IS NULL OR e.brief_id = s.brief_id))
         ORDER BY s.id DESC LIMIT 1`,
     )
-    .get(project, ceremony, ...s.params, ...e.params) as { id: number; created_at: string } | undefined;
+    .get(project, ceremony, ...s.params, briefId, briefId, ...e.params) as { id: number; created_at: string } | undefined;
 }
 
 /**
@@ -3854,6 +3857,7 @@ export function ceremonyEventWrite(input: CeremonyEventWriteInput): CeremonyEven
   }
   const instanceId = input.instance_id ?? null;
   const briefId = input.brief_id ?? null;
+  const metadata = input.metadata ?? "{}";
   // BR-100: stamp when the column exists (v5); pair on the identity.
   const hasMachineId = tableColumns(handle, "ceremony_events").has("machine_id");
   const me: MachineIdentity = {
@@ -3871,41 +3875,42 @@ export function ceremonyEventWrite(input: CeremonyEventWriteInput): CeremonyEven
   if (input.event_type === "start") {
     const info = handle
       .prepare(
-        `INSERT INTO ceremony_events (project, ceremony, event_type, machine_hostname, instance_id, brief_id${idCol})
-         VALUES (?, ?, 'start', ?, ?, ?${idVal})`,
+        `INSERT INTO ceremony_events (project, ceremony, event_type, machine_hostname, instance_id, brief_id, metadata${idCol})
+         VALUES (?, ?, 'start', ?, ?, ?, ?${idVal})`,
       )
-      .run(input.project, input.ceremony, input.machine_hostname, instanceId, briefId, ...idParams);
+      .run(input.project, input.ceremony, input.machine_hostname, instanceId, briefId, metadata, ...idParams);
     id = Number(info.lastInsertRowid);
   } else {
-    const open = findOpenCeremonyStart(handle, input.project, input.ceremony, me, hasMachineId);
+    const open = findOpenCeremonyStart(handle, input.project, input.ceremony, briefId, me, hasMachineId);
     paired = open !== undefined;
     pairedStartId = open?.id ?? null;
     const info = open
       ? handle
           .prepare(
-            `INSERT INTO ceremony_events (project, ceremony, event_type, machine_hostname, instance_id, brief_id${idCol}, duration_ms)
-             VALUES (?, ?, 'stop', ?, ?, ?${idVal}, ${CEREMONY_DURATION_FROM_START_SQL})`,
+            `INSERT INTO ceremony_events (project, ceremony, event_type, machine_hostname, instance_id, brief_id, metadata${idCol}, duration_ms)
+             VALUES (?, ?, 'stop', ?, ?, ?, ?${idVal}, ${CEREMONY_DURATION_FROM_START_SQL})`,
           )
-          .run(input.project, input.ceremony, input.machine_hostname, instanceId, briefId, ...idParams, open.id)
+          .run(input.project, input.ceremony, input.machine_hostname, instanceId, briefId, metadata, ...idParams, open.id)
       : handle
           .prepare(
-            `INSERT INTO ceremony_events (project, ceremony, event_type, machine_hostname, instance_id, brief_id${idCol}, duration_ms)
-             VALUES (?, ?, 'stop', ?, ?, ?${idVal}, NULL)`,
+            `INSERT INTO ceremony_events (project, ceremony, event_type, machine_hostname, instance_id, brief_id, metadata${idCol}, duration_ms)
+             VALUES (?, ?, 'stop', ?, ?, ?, ?${idVal}, NULL)`,
           )
-          .run(input.project, input.ceremony, input.machine_hostname, instanceId, briefId, ...idParams);
+          .run(input.project, input.ceremony, input.machine_hostname, instanceId, briefId, metadata, ...idParams);
     id = Number(info.lastInsertRowid);
   }
 
   // Read back (L-1248): the digest echoes the ROW, not what we meant to write.
   const row = handle
-    .prepare("SELECT id, created_at, duration_ms FROM ceremony_events WHERE id = ?")
-    .get(id) as { id: number; created_at: string; duration_ms: number | null };
+    .prepare("SELECT id, created_at, duration_ms, json_extract(metadata, '$.skill') AS skill FROM ceremony_events WHERE id = ?")
+    .get(id) as { id: number; created_at: string; duration_ms: number | null; skill: string | null };
   return {
     id: row.id,
     created_at: row.created_at,
     paired,
     paired_start_id: pairedStartId,
     duration_ms: row.duration_ms,
+    skill: row.skill,
   };
 }
 

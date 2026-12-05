@@ -3,15 +3,19 @@ obligation: "Every ceremony (/boot, /rest, /register, /hunt INIT) is bracketed b
 mechanism: gate
 status: shipped
 lives_in: "scripts/validate_ceremony_sites.sh + cli/src/lib/kpi-read.ts (the unpaired observer: ceremony_coverage + buildAlarm; rendered by cli/src/verbs/kpi.ts)"
-summary: "FR-268 ceremony-stamp coverage. Two layers. L1 authoring — scripts/validate_ceremony_sites.sh HARD-FAILS in pre-commit when any of core/skills/{boot,rest,register,hunt}/SKILL.md loses its `igris ceremony start|stop --name <n>` pair, names the wrong ceremony, moves the start below the skill's first executable step or the stop above its last (heading-anchored), or lets a site land inside an igris_agent_event window. L2 runtime — `igris kpi` reports ceremony starts without a stop as `unpaired` per project-week, and /scan renders that count on its one KPI line; there is no commit to refuse at a ceremony, so this layer is an OBSERVER, not a refusal. Does NOT cover: an orchestrator that skips the stamp lines at runtime (surfaces only as unpaired / missing counts a week later), --no-verify, a checkout without hooks, and a brain older than instances v4 (the verb degrades with the cause named; the record has a gap)."
+summary: "FR-268 ceremony-stamp coverage. Two layers. L1 authoring — scripts/validate_ceremony_sites.sh HARD-FAILS in pre-commit when any of core/skills/{boot,rest,register,hunt}/SKILL.md loses its `igris ceremony start|stop --name <n>` pair, names the wrong ceremony (hunt's is `brief-open`, TD-495), drops `--skill <dir>` from a brief-open site, moves the start below the skill's first executable step or the stop above its last (heading-anchored), or lets a site land inside an igris_agent_event window. L2 runtime — `igris kpi` reports ceremony starts without a stop as `unpaired` per project-week, and /scan renders that count on its one KPI line; there is no commit to refuse at a ceremony, so this layer is an OBSERVER, not a refusal. Does NOT cover: an orchestrator that skips the stamp lines at runtime (surfaces only as unpaired / missing counts a week later), --no-verify, a checkout without hooks, and a brain older than instances v4 (the verb degrades with the cause named; the record has a gap)."
 ---
 
 # Ceremony-stamp coverage (FR-268)
 
-`igris ceremony start|stop --name <boot|rest|register|hunt-init>` is the
-carrier of the ceremony record (`ceremony_events`, instances migration v4):
+`igris ceremony start|stop --name <boot|rest|register|brief-open|shape>` is
+the carrier of the ceremony record (`ceremony_events`, instances migration v4):
 one brain-timed `start`/`stop` pair per ceremony run, keyed to the project
-and the host. Per-skill invocation telemetry was dropped in June 2026
+and the host (and to the brief when both rows carry one, TD-495). `/hunt`
+INIT stamps `brief-open --skill hunt`; `hunt-init` stays accepted by the verb
+as a legacy name, and `igris kpi` reads it and `brief-open` as one series
+(the stored rows are never rewritten). A `brief-open` row records its
+opening skill in `metadata.skill` (`unknown` when the flag is missing). Per-skill invocation telemetry was dropped in June 2026
 (FR-202 M7) because it was prose the orchestrator was asked to emit, and
 prose is not a control (L-1314; FR-267 measured prose emission at 31 %).
 This obligation replaces the prose with a verb the skill CALLS as its first
@@ -34,7 +38,10 @@ The rule table in `scripts/validate_ceremony_sites.sh` (one row per skill:
 directory, ceremony name, heading anchors). Anchors are headings and marker
 lines, never line numbers — renaming an anchored heading reds the gate,
 which is intended: a renamed anchor IS a moved contract, and the fix is the
-rule table in the same commit.
+rule table in the same commit. Rule (e), TD-495: a `brief-open` site must
+carry `--skill <the skill's directory>`; a `hunt-init` site in `/hunt` is now
+a misnamed site. The table allows one ceremony per skill directory — a skill
+that needs two (FR-279's `/shape`) widens the table first.
 
 ## Red-first
 

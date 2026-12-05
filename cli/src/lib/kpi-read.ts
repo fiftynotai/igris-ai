@@ -73,17 +73,15 @@ export const P75_RANK_SQL = nearestRankSql(3, 4);
 export const DONE_FOLD_SQL =
   "replace(replace(replace(lower(status), ' ', ''), '-', ''), '_', '') = 'done'";
 
-/**
- * The leading size token of `brief_status.effort` (`S-Small (< 4h)` → `S`).
- * Measured 2026-08-27 08:34 UTC over 2,078 rows (1,888 non-NULL, 59 distinct
- * spellings, 190 NULL): 56 spellings start with their token; NULL → `(none)`;
- * the other 3 (`TBD`, `n/a`, `Tracking`) → `(other)`.
- */
+/** The size token of `brief_status.effort` — TD-495's shared token rule (os-kpis.md §2). */
+const EFFORT_T = "upper(trim(effort, char(32,9,10,11,12,13,160)))";
 export const EFFORT_FOLD_SQL =
-  "CASE WHEN effort IS NULL THEN '(none)'" +
-  " WHEN effort LIKE 'XS%' THEN 'XS' WHEN effort LIKE 'XL%' THEN 'XL'" +
-  " WHEN effort LIKE 'S%' THEN 'S' WHEN effort LIKE 'M%' THEN 'M' WHEN effort LIKE 'L%' THEN 'L'" +
+  `CASE WHEN effort IS NULL OR ${EFFORT_T} = '' THEN '(none)'` +
+  ["XS", "XL", "S", "M", "L"].map((k) => ` WHEN (${EFFORT_T} || ' ') GLOB '${k}[^A-Z0-9_]*' THEN '${k}'`).join("") +
   " ELSE '(other)' END";
+
+/** TD-495: KPI 7 reads legacy `hunt-init` as `brief-open`. */
+const CEREMONY_SERIES_SQL = "CASE ceremony WHEN 'hunt-init' THEN 'brief-open' ELSE ceremony END";
 
 const PROJECT_FILTER = "(:project IS NULL OR project = :project)";
 
@@ -211,7 +209,7 @@ SELECT agent, model_requested, n,
   /** 7. Ceremony cost — runs, median / p75 minutes per ceremony per week. */
   ceremony_cost: `
 WITH runs AS (
-  SELECT project, ceremony, ${weekStartSql("ended_at")} AS week_start, minutes
+  SELECT project, ${CEREMONY_SERIES_SQL} AS ceremony, ${weekStartSql("ended_at")} AS week_start, minutes
     FROM ceremony_runs
    WHERE duration_ms IS NOT NULL AND ended_at >= :since AND ${PROJECT_FILTER}),
 ranked AS (
@@ -226,7 +224,7 @@ SELECT project, ceremony, week_start, n AS runs,
 
   /** 7b. Ceremony coverage — starts, stops, unpaired per ceremony per week (the runtime observer). */
   ceremony_coverage: `
-SELECT project, ceremony, ${weekStartSql("created_at")} AS week_start,
+SELECT project, ${CEREMONY_SERIES_SQL} AS ceremony, ${weekStartSql("created_at")} AS week_start,
        SUM(event_type = 'start') AS starts,
        SUM(event_type = 'stop') AS stops,
        SUM(event_type = 'start') - SUM(event_type = 'stop') AS unpaired,

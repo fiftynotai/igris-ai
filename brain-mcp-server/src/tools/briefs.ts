@@ -32,7 +32,9 @@ import {
   normalizePriority,
   normalizeBriefType,
   normalizeStatus,
+  normalizeEffort,
   nonCanonicalBriefTypeNote,
+  nonCanonicalEffortNote,
   nonCanonicalPriorityNote,
   nonCanonicalStatusNote,
   isTerminalBriefStatus,
@@ -298,6 +300,7 @@ function handleBriefSync(args: BriefSyncInput): { content: { type: string; text:
   const storedPriority = normalizePriority(args.priority);
   const storedPhase = normalizePhase(args.phase);
   const storedBriefType = normalizeBriefType(args.brief_type);
+  const storedEffort = normalizeEffort(args.effort); // TD-495
 
   db.prepare(`
     INSERT INTO brief_status
@@ -319,7 +322,7 @@ function handleBriefSync(args: BriefSyncInput): { content: { type: string; text:
     args.title,
     storedStatus,
     storedPriority,
-    args.effort ?? null,
+    storedEffort,
     storedPhase
   );
 
@@ -330,6 +333,7 @@ function handleBriefSync(args: BriefSyncInput): { content: { type: string; text:
   const typeNote = nonCanonicalBriefTypeNote(storedBriefType);
   const priorityNote = nonCanonicalPriorityNote(storedPriority);
   const statusNote = nonCanonicalStatusNote(storedStatus);
+  const effortNote = nonCanonicalEffortNote(storedEffort);
   // TD-325: the fourth note. Same posture as the three above — guarded on the
   // STORED value, informs without rejecting — but it reads the brief's CONTENT
   // rather than a metadata field, so it needs the db handle and the ids. It is
@@ -352,16 +356,15 @@ function handleBriefSync(args: BriefSyncInput): { content: { type: string; text:
         // `Status: Completed` while the row held `Done` — a response that
         // contradicts the store is worse than no response at all. The same was
         // true one line down for `priority` and `phase`, which echoed raw while
-        // storing normalized, so they now follow the same rule. `effort` is
-        // stored verbatim (no normalizer), so echoing the arg IS the stored
-        // value there.
+        // storing normalized, so they now follow the same rule (and `effort`, TD-495).
         `Status: ${storedStatus}`,
         storedPriority ? `Priority: ${storedPriority}` : null,
-        args.effort ? `Effort: ${args.effort}` : null,
+        storedEffort ? `Effort: ${storedEffort}` : null,
         storedPhase ? `Phase: ${storedPhase}` : null,
         typeNote ? `\n${typeNote}` : null,
         priorityNote ? `\n${priorityNote}` : null,
         statusNote ? `\n${statusNote}` : null,
+        effortNote ? `\n${effortNote}` : null,
         acNote ? `\n${acNote}` : null,
       ].filter(Boolean).join('\n'),
     }],
@@ -737,7 +740,7 @@ async function handleBriefCreate(args: BriefCreateInput): Promise<{ content: { t
       args.title,
       status,
       normalizePriority(args.priority),
-      args.effort ?? null,
+      normalizeEffort(args.effort),
       normalizePhase(args.phase),
       now
     );
@@ -806,6 +809,8 @@ async function handleBriefCreate(args: BriefCreateInput): Promise<{ content: { t
   const typeNote = nonCanonicalBriefTypeNote(normalizeBriefType(args.brief_type));
   const priorityNote = nonCanonicalPriorityNote(normalizePriority(args.priority));
   const statusNote = nonCanonicalStatusNote(status);
+  const storedEffort = normalizeEffort(args.effort);
+  const effortNote = nonCanonicalEffortNote(storedEffort);
 
   return {
     content: [{
@@ -817,12 +822,14 @@ async function handleBriefCreate(args: BriefCreateInput): Promise<{ content: { t
         `Brief: ${args.brief_id}`,
         `Title: ${args.title}`,
         `Status: ${status}`,
+        ...(storedEffort ? [`Effort: ${storedEffort}`] : []),
         `Content hash: ${contentHash.substring(0, 12)}...`,
         `Size: ${args.content.length} chars`,
       ].join('\n') + embeddingNote + similarityWarning +
         (typeNote ? `\n\n${typeNote}` : '') +
         (priorityNote ? `\n\n${priorityNote}` : '') +
-        (statusNote ? `\n\n${statusNote}` : ''),
+        (statusNote ? `\n\n${statusNote}` : '') +
+        (effortNote ? `\n\n${effortNote}` : ''),
     }],
   };
 }
@@ -922,7 +929,7 @@ function handleBriefUpdate(args: BriefUpdateInput): { content: { type: string; t
       title: args.title,
       status: args.status !== undefined ? normalizeStatus(args.status) : undefined,
       priority: args.priority !== undefined ? normalizePriority(args.priority) : undefined,
-      effort: args.effort,
+      effort: args.effort !== undefined ? normalizeEffort(args.effort) : undefined,
       phase: args.phase !== undefined ? normalizePhase(args.phase) : undefined,
       brief_type: args.brief_type !== undefined ? normalizeBriefType(args.brief_type) : undefined,
     };
@@ -960,7 +967,7 @@ function handleBriefUpdate(args: BriefUpdateInput): { content: { type: string; t
           normalizeStatus(args.status ?? 'Ready') ?? 'Ready',
           // TD-238: normalize metadata only (phase/brief_type/priority/status).
           normalizePriority(args.priority),
-          args.effort ?? null,
+          normalizeEffort(args.effort),
           normalizePhase(args.phase),
           normalizeBriefType(args.brief_type),
           now
@@ -993,6 +1000,8 @@ function handleBriefUpdate(args: BriefUpdateInput): { content: { type: string; t
       : null;
   const statusNote =
     args.status !== undefined ? nonCanonicalStatusNote(normalizeStatus(args.status)) : null;
+  const storedEffort = args.effort !== undefined ? normalizeEffort(args.effort) : null;
+  const effortNote = nonCanonicalEffortNote(storedEffort);
 
   return {
     content: [{
@@ -1003,9 +1012,11 @@ function handleBriefUpdate(args: BriefUpdateInput): { content: { type: string; t
         `Project: ${args.project}`,
         `Brief: ${args.brief_id}`,
         `Updated fields: ${updated.join(', ')}`,
+        storedEffort ? `Effort: ${storedEffort}` : null,
         typeNote ? `\n${typeNote}` : null,
         priorityNote ? `\n${priorityNote}` : null,
         statusNote ? `\n${statusNote}` : null,
+        effortNote ? `\n${effortNote}` : null,
       ].filter(Boolean).join('\n'),
     }],
   };

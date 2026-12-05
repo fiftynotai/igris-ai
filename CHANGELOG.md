@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Brief-open ceremony and one effort vocabulary (TD-495).** `igris ceremony`
+  accepts `brief-open` (recording the opening skill in `metadata.skill`) and
+  `shape`; `/hunt` INIT stamps `brief-open --skill hunt`, pairing is keyed on
+  the brief, and KPI 7 reads the legacy `hunt-init` rows as `brief-open`
+  without rewriting them. The brain folds `brief_status.effort` to bare
+  `XS`/`S`/`M`/`L`/`XL` at create, sync and update (unknown values are kept
+  and reported); `/register` and its templates name the five sizes; a
+  dry-run-default script folds the existing rows after operator approval.
+
 - **One model tier map picks every core agent's model and effort (FR-277).**
   `harness-manifest.json` gains `model_tiers`: four tiers (`deep` = `fable`,
   `strong` = `opus`, `fast` = `sonnet`, `light` = `haiku` on Claude;

@@ -2,7 +2,7 @@
 
 **Type:** Architecture Cleanup
 **Priority:** [P0-Critical | P1-High | P2-Medium | P3-Low]
-**Effort:** [S-Small (< 4h) | M-Medium (1-2d) | L-Large (3-5d) | XL-Extra Large (>1w)]
+**Effort:** [XS | S | M | L | XL]
 **Assignee:** Igris AI
 **Commanded By:** [User name from ~/.igris/USER.md if available, otherwise "Not specified"]
 **Status:** [Draft | Ready | In Progress | Done]

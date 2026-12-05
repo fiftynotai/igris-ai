@@ -169,7 +169,7 @@ Construct brief markdown content using this structure:
 - **Type:** {Feature | Bug | Migration | Technical Debt | Testing | Process Improvement | Documentation | Acceptance | Performance | Architecture | Dependency Update | Refactor}
 - **Priority:** {priority, default P2}
 - **Status:** Ready
-- **Effort:** {effort if known, otherwise omit}
+- **Effort:** {one of `XS`, `S`, `M`, `L`, `XL` if known, otherwise omit} — the bare size (TD-495). The brain folds other spellings (`S-Small (< 4h)` → `S`) and stores an unknown value as given with a NOTE; write the bare size, never a word form.
 - **Created:** {today's date}
 
 ## Problem
@@ -215,7 +215,7 @@ Call `igris_brief_create` with:
   validator until someone resolves it (TD-328).
 - **status:** "Ready" (or "Draft" if info incomplete)
 - **priority:** the assigned priority (default "P2")
-- **effort:** the assigned effort if known
+- **effort:** the assigned size if known — `XS`, `S`, `M`, `L` or `XL`
 
 **If the response starts with `Refused: brief id collision`** (TD-395):
 another session minted that id between your §3 read and this call, and NOTHING

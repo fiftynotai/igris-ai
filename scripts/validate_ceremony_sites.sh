@@ -32,6 +32,9 @@ set -euo pipefail
 #         (the strictly-deeper-indented continuation lines after that mark —
 #         the FR-267 site validator's rule), so a ceremony line can never be
 #         read as an argument of an agent event.
+#     (e) TD-495: a `brief-open` site carries `--skill <the skill's dir>`, so
+#         the row records which skill opened the brief (`hunt-init`, the legacy
+#         name, is no longer a valid site in any skill).
 #
 # Usage: validate_ceremony_sites.sh [skills_dir]
 #   skills_dir defaults to core/skills under the repo this script lives in and
@@ -62,7 +65,7 @@ RULES=(
   'boot|boot||igris detect|### 7. Update Session|'
   'rest|rest||### 1. Read Current Session|### 3. Update Session File|### 4. Confirm REST MODE'
   'register|register||### 1. Parse Arguments|### 7. Confirm Registration|'
-  'hunt|hunt-init|### Phase 1: INIT|igris_brief_get|**Instance State:**|### Phase 2'
+  'hunt|brief-open|### Phase 1: INIT|igris_brief_get|**Instance State:**|### Phase 2'
 )
 
 AGENT_EVENT_MARK='`igris_agent_event` with:'
@@ -147,6 +150,10 @@ EOF_RULE
       total_sites=$((total_sites + 1))
       if [ "$in_window" -eq 1 ]; then
         violate "$file" "$lineno" "ceremony $action site sits inside an \`igris_agent_event\` window (indent it to top level)"
+      fi
+      # (e) TD-495: brief-open names its opening skill.
+      if [ "$name" = "brief-open" ] && [[ "$ln" != *"--skill $dir "* ]]; then
+        violate "$file" "$lineno" "brief-open site must carry --skill $dir"
       fi
       if [ "$name" != "$ceremony" ]; then
         violate "$file" "$lineno" "site names ceremony '$name' but this skill's ceremony is '$ceremony'"

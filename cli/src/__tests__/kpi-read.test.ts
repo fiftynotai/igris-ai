@@ -681,3 +681,123 @@ describe("kpi-read.ts is pure", () => {
     expect(scanForViolations("// UPDATE INSERT DELETE getDb( .run(\nexport const x = 1;")).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// TD-495 — KPI 7 reads hunt-init and brief-open as ONE series named brief-open
+// ---------------------------------------------------------------------------
+
+describe("TD-495 — the hunt-init → brief-open alias in KPI 7 (stored rows untouched)", () => {
+  /** The reference fixture plus one week (08-17) carrying both names and a shape run. */
+  function seedAlias(db: Database.Database): void {
+    seedReference(db);
+    cer(db, "igris-ai", "hunt-init", "stop", 10, "2026-08-18 12:00:00");
+    cer(db, "igris-ai", "hunt-init", "stop", 30, "2026-08-19 12:00:00");
+    cer(db, "igris-ai", "brief-open", "stop", 20, "2026-08-21 12:00:00");
+    cer(db, "igris-ai", "hunt-init", "start", null, "2026-08-18 11:50:00");
+    cer(db, "igris-ai", "hunt-init", "start", null, "2026-08-19 11:30:00");
+    cer(db, "igris-ai", "brief-open", "start", null, "2026-08-21 11:40:00");
+    cer(db, "igris-ai", "shape", "start", null, "2026-08-21 13:00:00");
+    cer(db, "igris-ai", "shape", "stop", 4, "2026-08-21 13:04:00");
+  }
+
+  it("K1: ceremony_cost gives ONE brief-open row (runs summed, median over the union); boot and rest are unchanged", () => {
+    const db = memDb();
+    seedAlias(db);
+    const cost = digest(db).ceremony_cost;
+    expect(cost.filter((r) => r.ceremony === "hunt-init")).toEqual([]);
+    // [10, 30, 20] → sorted [10, 20, 30]: median rank 2 → 20, p75 rank 3 → 30.
+    expect(cost.filter((r) => r.ceremony === "brief-open")).toEqual([
+      { project: "igris-ai", ceremony: "brief-open", week_start: "2026-08-17", runs: 3, median_min: 20, p75_min: 30 },
+    ]);
+    expect(cost.filter((r) => r.ceremony === "boot" || r.ceremony === "rest")).toEqual([
+      { project: "igris-ai", ceremony: "boot", week_start: "2026-08-17", runs: 2, median_min: 3, p75_min: 5 },
+      { project: "igris-ai", ceremony: "rest", week_start: "2026-08-17", runs: 1, median_min: 2, p75_min: 2 },
+    ]);
+  });
+
+  it("K2: shape is its own series", () => {
+    const db = memDb();
+    seedAlias(db);
+    const d = digest(db);
+    expect(d.ceremony_cost.filter((r) => r.ceremony === "shape")).toEqual([
+      { project: "igris-ai", ceremony: "shape", week_start: "2026-08-17", runs: 1, median_min: 4, p75_min: 4 },
+    ]);
+    expect(d.ceremony_coverage.filter((r) => r.ceremony === "shape")).toEqual([
+      { project: "igris-ai", ceremony: "shape", week_start: "2026-08-17", starts: 1, stops: 1, unpaired: 0, unpaired_stops: 0 },
+    ]);
+  });
+
+  it("K3: ceremony_coverage folds starts, stops and unpaired the same way", () => {
+    const db = memDb();
+    seedAlias(db);
+    const cov = digest(db).ceremony_coverage;
+    expect(cov.filter((r) => r.ceremony === "hunt-init")).toEqual([]);
+    expect(cov.filter((r) => r.ceremony === "brief-open")).toEqual([
+      { project: "igris-ai", ceremony: "brief-open", week_start: "2026-08-17", starts: 3, stops: 3, unpaired: 0, unpaired_stops: 0 },
+    ]);
+  });
+
+  it("K4: --sql carries the alias, and buildKpiDigest leaves ceremony_events' count and checksum unchanged", () => {
+    const listing = kpiSqlListing();
+    expect(listing).toContain("CASE ceremony WHEN 'hunt-init' THEN 'brief-open' ELSE ceremony END");
+    expect(KPI_QUERIES.ceremony_cost).toContain("WHEN 'hunt-init' THEN 'brief-open'");
+    expect(KPI_QUERIES.ceremony_coverage).toContain("WHEN 'hunt-init' THEN 'brief-open'");
+    const db = memDb();
+    seedAlias(db);
+    const stamp = () =>
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n, group_concat(id || '|' || ceremony || '|' || event_type || '|' || created_at || '|' || COALESCE(duration_ms, '') || '|' || metadata, ';') AS sig FROM (SELECT * FROM ceremony_events ORDER BY id)",
+        )
+        .get() as { n: number; sig: string };
+    const before = stamp();
+    const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+    digest(db);
+    const after = stamp();
+    expect(after.n).toBe(before.n);
+    expect(hash(after.sig)).toBe(hash(before.sig));
+    expect(before.sig).toContain("|hunt-init|"); // the stored name is still hunt-init
+  });
+
+  describe("K3b: the transition pair — a hunt-init start, then a brief-open stop (through the real verb)", () => {
+    let tmpRoot: string;
+    let savedEnv: NodeJS.ProcessEnv;
+    beforeEach(() => {
+      tmpRoot = mkdtempSync(join(tmpdir(), "igris-cli-kpi-k3b-"));
+      savedEnv = { ...process.env };
+      process.env.IGRIS_BRAIN_DIR = tmpRoot; // HOME is fenced by the BR-106 setup belt
+    });
+    afterEach(async () => {
+      (await import("../lib/brain-db.js")).closeDb();
+      process.env = savedEnv;
+    });
+
+    it("the stop has duration NULL and coverage shows unpaired_stops = 1 (aliased unpaired reads 0 — unpaired_stops is the signal)", async () => {
+      const file = join(tmpRoot, "memory", "knowledge.db");
+      mkdirSync(join(tmpRoot, "memory"), { recursive: true });
+      const seed = new Database(file);
+      schema(seed);
+      seed.close();
+      const { runCeremony } = await import("../verbs/ceremony.js");
+      const out = process.stdout.write;
+      process.stdout.write = (() => true) as typeof process.stdout.write;
+      let codes: number[];
+      try {
+        codes = [
+          runCeremony({ action: "start", name: "hunt-init", project: "igris-ai", brief: "FR-1" }),
+          runCeremony({ action: "stop", name: "brief-open", skill: "hunt", project: "igris-ai", brief: "FR-1" } as never),
+        ];
+      } finally {
+        process.stdout.write = out;
+      }
+      expect(codes).toEqual([0, 0]);
+      (await import("../lib/brain-db.js")).closeDb();
+      const ro = new Database(file, { readonly: true });
+      const stop = ro.prepare("SELECT ceremony, duration_ms FROM ceremony_events WHERE event_type = 'stop'").get();
+      expect(stop).toEqual({ ceremony: "brief-open", duration_ms: null });
+      const cov = buildKpiDigest(ro, { project: "igris-ai", weeks: 1, alarm: false }).ceremony_coverage;
+      ro.close();
+      expect(cov.map((r) => [r.ceremony, r.starts, r.stops, r.unpaired, r.unpaired_stops])).toEqual([["brief-open", 1, 1, 0, 1]]);
+    });
+  });
+});

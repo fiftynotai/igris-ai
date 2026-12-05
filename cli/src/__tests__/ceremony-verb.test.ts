@@ -183,6 +183,7 @@ describe("igris ceremony — the brain-timed ceremony stamp (FR-268)", () => {
       paired: null,
       paired_start_id: null,
       duration_ms: null,
+      skill: null,
       warnings: [],
       skipped: [],
     });
@@ -299,7 +300,7 @@ describe("igris ceremony — the brain-timed ceremony stamp (FR-268)", () => {
     const bad = await run({ action: "start", name: "coffee", project: SLUG });
     expect(bad.code).toBe(2);
     expect(bad.stderr).toContain("unknown ceremony name 'coffee'");
-    expect(bad.stderr).toContain("boot, rest, register, hunt-init");
+    expect(bad.stderr).toContain("boot, rest, register, hunt-init, brief-open, shape");
     expect(rows()).toHaveLength(0);
 
     const badAction = await run({ action: "pause", name: "boot", project: SLUG });
@@ -394,5 +395,138 @@ describe("BR-100 — ceremony pairing keys on the machine identity, and the stop
     const { digest } = await run({ action: "stop", name: "boot", project: SLUG });
     expect(digest?.paired).toBe(true);
     expect(digest?.duration_ms as number).toBeGreaterThanOrEqual(88_000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// TD-495 — `brief-open` (with the opening skill) and `shape`; brief-keyed pairing
+// ---------------------------------------------------------------------------
+
+describe("TD-495 — brief-open / shape, metadata.skill, and brief-keyed pairing", () => {
+  type MetaRow = Row & { skill: string | null };
+  function metaRows(): MetaRow[] {
+    return withDb(
+      (db) => db.prepare("SELECT *, json_extract(metadata, '$.skill') AS skill FROM ceremony_events ORDER BY id").all() as MetaRow[],
+    );
+  }
+  function seedBriefStart(ceremony: string, brief: string | null, agoSec: number): number {
+    return withDb((db) =>
+      Number(
+        db
+          .prepare(
+            `INSERT INTO ceremony_events (project, ceremony, event_type, machine_hostname, brief_id, created_at)
+             VALUES (?, ?, 'start', ?, ?, datetime('now', ?))`,
+          )
+          .run(SLUG, ceremony, hostname(), brief, `-${agoSec} seconds`).lastInsertRowid,
+      ),
+    );
+  }
+
+  it("C1: each of boot, rest, register, hunt-init, brief-open and shape writes a row and exits 0", async () => {
+    seedSchema();
+    const names = ["boot", "rest", "register", "hunt-init", "brief-open", "shape"];
+    for (const name of names) {
+      const { code, digest } = await run({ action: "start", name, project: SLUG });
+      expect(code, name).toBe(0);
+      expect(digest!.degraded, name).toBe(false);
+    }
+    expect(rows().map((r) => r.ceremony)).toEqual(names);
+  });
+
+  it("C2: unknown 'coffee' exits 2 with no row and stderr lists all six names; a missing --name still exits 2", async () => {
+    seedSchema();
+    const bad = await run({ action: "start", name: "coffee", project: SLUG });
+    expect(bad.code).toBe(2);
+    expect(bad.stderr).toContain("Valid: boot, rest, register, hunt-init, brief-open, shape.");
+    const noName = await run({ action: "stop", project: SLUG });
+    expect(noName.code).toBe(2);
+    expect(rows()).toHaveLength(0);
+  });
+
+  it("C3: brief-open --skill do stores skill 'do' on the start AND the stop, and the digest reads it back; boot keeps '{}'", async () => {
+    seedSchema();
+    const s = await run({ action: "start", name: "brief-open", skill: "do", project: SLUG, brief: "FR-1" });
+    const e = await run({ action: "stop", name: "brief-open", skill: "do", project: SLUG, brief: "FR-1" });
+    await run({ action: "start", name: "boot", project: SLUG });
+    const all = metaRows();
+    expect(all.map((r) => [r.ceremony, r.event_type, r.skill])).toEqual([
+      ["brief-open", "start", "do"],
+      ["brief-open", "stop", "do"],
+      ["boot", "start", null],
+    ]);
+    expect(all[2].metadata).toBe("{}");
+    expect((s.digest as Record<string, unknown>).skill).toBe("do");
+    expect((e.digest as Record<string, unknown>).skill).toBe("do");
+    expect(e.digest!.paired).toBe(true);
+  });
+
+  it("C4: brief-open with no --skill is recorded as 'unknown', not refused", async () => {
+    seedSchema();
+    const { code, digest } = await run({ action: "start", name: "brief-open", project: SLUG, brief: "FR-1" });
+    expect(code).toBe(0);
+    expect(metaRows()[0].skill).toBe("unknown");
+    expect((digest as Record<string, unknown>).skill).toBe("unknown");
+  });
+
+  it("C5: ' HUNT ' is stored as 'hunt'; 'a b;c' and a 40-character value as 'other'; 'fix' as given", async () => {
+    seedSchema();
+    for (const skill of [" HUNT ", "a b;c", "x".repeat(40), "fix"]) {
+      await run({ action: "start", name: "brief-open", skill, project: SLUG });
+    }
+    expect(metaRows().map((r) => r.skill)).toEqual(["hunt", "other", "other", "fix"]);
+  });
+
+  it("C6: --skill on boot is ignored with a warning; metadata stays '{}' and the exit is 0", async () => {
+    seedSchema();
+    const { code, digest } = await run({ action: "start", name: "boot", skill: "x", project: SLUG });
+    expect(code).toBe(0);
+    expect(rows()[0].metadata).toBe("{}");
+    expect(digest!.warnings).toEqual(["--skill applies to brief-open only; ignored for boot"]);
+    expect((digest as Record<string, unknown>).skill).toBeNull();
+  });
+
+  // Run on brief-open AND on the legacy hunt-init: the pairing is brief-keyed for every
+  // ceremony, and the hunt-init arm shows the pre-TD-495 mis-pair on its own.
+  for (const name of ["brief-open", "hunt-init"]) {
+    it(`C7 (${name}): start FR-1, start FR-2, stop FR-1 pairs with FR-1's start; stop FR-2 then pairs with FR-2's start`, async () => {
+      seedSchema();
+      const s1 = seedBriefStart(name, "FR-1", 120);
+      const s2 = seedBriefStart(name, "FR-2", 60);
+      const e1 = await run({ action: "stop", name, project: SLUG, brief: "FR-1" });
+      expect(e1.digest!.paired_start_id).toBe(s1);
+      expect(e1.digest!.duration_ms as number).toBeGreaterThanOrEqual(118_000);
+      const e2 = await run({ action: "stop", name, project: SLUG, brief: "FR-2" });
+      expect(e2.digest!.paired).toBe(true);
+      expect(e2.digest!.paired_start_id).toBe(s2);
+      expect(e2.digest!.duration_ms).not.toBeNull();
+      expect(e2.digest!.duration_ms as number).toBeGreaterThanOrEqual(58_000);
+    });
+  }
+
+  it("C7 controls: a brief-less start is closed by a stop with a brief (register); a brief-less stop closes the latest start", async () => {
+    seedSchema();
+    const reg = seedBriefStart("register", null, 90);
+    const r = await run({ action: "stop", name: "register", project: SLUG, brief: "FR-9" });
+    expect(r.digest!.paired_start_id).toBe(reg);
+    seedBriefStart("brief-open", "FR-1", 120);
+    const latest = seedBriefStart("brief-open", "FR-2", 60);
+    const any = await run({ action: "stop", name: "brief-open", project: SLUG });
+    expect(any.digest!.paired_start_id).toBe(latest);
+  });
+
+  it("C8: all three INSERT arms write metadata — a start, a paired stop and an unpaired stop each carry skill", async () => {
+    seedSchema();
+    await run({ action: "start", name: "brief-open", skill: "hunt", project: SLUG, brief: "FR-1" });
+    await run({ action: "stop", name: "brief-open", skill: "hunt", project: SLUG, brief: "FR-1" });
+    const unpaired = await run({ action: "stop", name: "brief-open", skill: "shape", project: SLUG, brief: "FR-7" });
+    expect(unpaired.digest!.paired).toBe(false);
+    const all = metaRows();
+    expect(all.map((r) => [r.event_type, r.skill])).toEqual([
+      ["start", "hunt"],
+      ["stop", "hunt"],
+      ["stop", "shape"],
+    ]);
+    expect(all[1].duration_ms).not.toBeNull();
+    expect(all[2].duration_ms).toBeNull(); // NULL, never 0
   });
 });

@@ -81,7 +81,7 @@ Execute the complete implementation workflow for a brief, from planning through 
 
 ### Phase 1: INIT
 
-0. **Ceremony start (FR-268):** run `igris ceremony start --name hunt-init --project {project} --brief {BRIEF_ID} --instance-id {instance_id} 2>/dev/null || true` — the brain-timed start of INIT; never blocks. The matching stop follows the Instance State line below.
+0. **Ceremony start (FR-268, TD-495):** run `igris ceremony start --name brief-open --skill hunt --project {project} --brief {BRIEF_ID} --instance-id {instance_id} 2>/dev/null || true` — the brain-timed start of INIT (`brief-open` succeeds the legacy `hunt-init`; `igris kpi` reads both as one series); never blocks. The matching stop follows the Instance State line below.
 1. Load brief via `igris_brief_get` with `project` (the current project slug) and
    `brief_id` (`$ARGUMENTS`) — both are REQUIRED — falling back to cache at
    `~/.igris/projects/{project}/briefs/` matching `$ARGUMENTS`
@@ -187,7 +187,7 @@ Enter the state machine at {RECORDED_PHASE}.
 
 **Instance State:** If Instance ID exists in `~/.igris/projects/{project}/session/instances/<instance_id>.md`, run `igris instance state --project {project} --instance-id {instance_id} --current-brief {brief_id} --current-phase {RECORDED_PHASE} --current-task "loading brief" (on a resumed hunt, `--current-task "resuming at {RECORDED_PHASE}"`) --lease-minutes 120`. See "Instance State and Work Lease" below.
 
-**Ceremony stop (FR-268):** run `igris ceremony stop --name hunt-init --project {project} --brief {BRIEF_ID} --instance-id {instance_id} 2>/dev/null || true` — the brain-timed end of INIT (the brain computes the duration from the step-0 start it pairs with); never blocks. This closes the INIT bracket before the phase machine is entered.
+**Ceremony stop (FR-268, TD-495):** run `igris ceremony stop --name brief-open --skill hunt --project {project} --brief {BRIEF_ID} --instance-id {instance_id} 2>/dev/null || true` — the brain-timed end of INIT (the brain computes the duration from the step-0 start it pairs with); never blocks. This closes the INIT bracket before the phase machine is entered.
 
 **Phase-machine entry (FR-189 — resume-aware):**
 INIT above always ran (re-claim, session update, status sync, heartbeat). Now

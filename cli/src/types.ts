@@ -2315,8 +2315,8 @@ export interface DashboardDigest {
 // FR-268 — the ceremony record and the OS KPI digest
 // ---------------------------------------------------------------------------
 
-/** The four ceremonies `igris ceremony` accepts — a CLI allowlist, not a DDL CHECK. */
-export type CeremonyName = "boot" | "rest" | "register" | "hunt-init";
+/** The ceremonies `igris ceremony` accepts — a CLI allowlist, not a DDL CHECK. `hunt-init` is legacy (TD-495). */
+export type CeremonyName = "boot" | "rest" | "register" | "hunt-init" | "brief-open" | "shape";
 
 /** What `igris ceremony start|stop` prints — every value READ BACK from the row. */
 export interface CeremonyDigest {
@@ -2333,6 +2333,8 @@ export interface CeremonyDigest {
   paired_start_id: number | null;
   /** SQL-computed on a paired stop; NULL on start and on an unpaired stop — never 0. */
   duration_ms: number | null;
+  /** TD-495: `metadata.skill` read back from the row (brief-open only); null otherwise. */
+  skill: string | null;
   warnings: string[];
   skipped: string[];
 }

@@ -103,13 +103,13 @@ teardown() {
 # -----------------------------------------------------------------------------
 @test "(R4) hunt's stop moved below ### Phase 2 -> FAIL 'stop site must be above'" {
   f="$SCRATCH/skills/hunt/SKILL.md"
-  stop_ln="$(grep -n 'igris ceremony stop --name hunt-init' "$f" | head -1 | cut -d: -f1)"
+  stop_ln="$(grep -n 'igris ceremony stop --name brief-open' "$f" | head -1 | cut -d: -f1)"
   phase2_ln="$(grep -n '^### Phase 2' "$f" | head -1 | cut -d: -f1)"
   [ "$stop_ln" -lt "$phase2_ln" ] || return 1
   line="$(sed -n "${stop_ln}p" "$f")"
   awk -v del="$stop_ln" -v after="$phase2_ln" -v text="$line" \
     'NR==del {next} {print} NR==after {print text}' "$f" > "$SCRATCH/m.md" && mv "$SCRATCH/m.md" "$f"
-  [ "$(grep -n 'igris ceremony stop --name hunt-init' "$f" | head -1 | cut -d: -f1)" -gt "$(grep -n '^### Phase 2' "$f" | head -1 | cut -d: -f1)" ] || return 1
+  [ "$(grep -n 'igris ceremony stop --name brief-open' "$f" | head -1 | cut -d: -f1)" -gt "$(grep -n '^### Phase 2' "$f" | head -1 | cut -d: -f1)" ] || return 1
 
   run /bin/bash "$GUARD" "$SCRATCH/skills"
   [ "$status" -eq 1 ] || return 1
@@ -121,16 +121,16 @@ teardown() {
 # -----------------------------------------------------------------------------
 @test "(R5) hunt's stop re-homed inside an igris_agent_event window -> FAIL 'inside an igris_agent_event window'" {
   f="$SCRATCH/skills/hunt/SKILL.md"
-  stop_ln="$(grep -n 'igris ceremony stop --name hunt-init' "$f" | head -1 | cut -d: -f1)"
+  stop_ln="$(grep -n 'igris ceremony stop --name brief-open' "$f" | head -1 | cut -d: -f1)"
   # The first agent-event site in the file and its first continuation line.
   mark_ln="$(grep -n '`igris_agent_event` with:' "$f" | head -1 | cut -d: -f1)"
   [ "$mark_ln" -gt 0 ] || return 1
   mark_indent="$(sed -n "${mark_ln}p" "$f" | sed 's/[^ ].*//' | wc -c)"
   # Insert the stop line right after the mark, indented deeper than the mark.
   pad="$(printf '%*s' "$((mark_indent + 4))" '')"
-  awk -v del="$stop_ln" -v after="$mark_ln" -v text="${pad}igris ceremony stop --name hunt-init --project {project}" \
+  awk -v del="$stop_ln" -v after="$mark_ln" -v text="${pad}igris ceremony stop --name brief-open --skill hunt --project {project}" \
     'NR==del {next} {print} NR==after {print text}' "$f" > "$SCRATCH/m.md" && mv "$SCRATCH/m.md" "$f"
-  [ "$(grep -c '^ *igris ceremony stop --name hunt-init --project {project}$' "$f")" -eq 1 ] || return 1
+  [ "$(grep -c '^ *igris ceremony stop --name brief-open --skill hunt --project {project}$' "$f")" -eq 1 ] || return 1
 
   run /bin/bash "$GUARD" "$SCRATCH/skills"
   [ "$status" -eq 1 ] || return 1
@@ -166,6 +166,46 @@ teardown() {
   run /bin/bash "$GUARD" "$SCRATCH/skills"
   [ "$status" -eq 1 ] || return 1
   [[ "$output" == *"2 start sites (expected exactly one)"* ]] || return 1
+}
+
+# -----------------------------------------------------------------------------
+# (R8) rule (e): a brief-open site must carry `--skill <the skill's dir>` (TD-495).
+# -----------------------------------------------------------------------------
+@test "(R8) hunt's start without --skill hunt -> FAIL 'must carry --skill hunt'" {
+  f="$SCRATCH/skills/hunt/SKILL.md"
+  [ "$(grep -c 'igris ceremony start --name brief-open --skill hunt ' "$f")" -eq 1 ] || return 1
+  sed 's/igris ceremony start --name brief-open --skill hunt /igris ceremony start --name brief-open /' "$f" > "$SCRATCH/m.md" && mv "$SCRATCH/m.md" "$f"
+  [ "$(grep -c 'igris ceremony start --name brief-open --skill hunt ' "$f")" -eq 0 ] || return 1
+  [ "$(grep -c 'igris ceremony start --name brief-open --project' "$f")" -eq 1 ] || return 1
+
+  run /bin/bash "$GUARD" "$SCRATCH/skills"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *"brief-open site must carry --skill hunt"* ]] || return 1
+  [[ "$output" == *"FAIL: 4 skills, 8 sites, 1 violation(s)"* ]] || return 1
+}
+
+@test "(R8b) hunt's start with --skill do -> FAIL (the skill must be the skill's own dir)" {
+  f="$SCRATCH/skills/hunt/SKILL.md"
+  sed 's/igris ceremony start --name brief-open --skill hunt /igris ceremony start --name brief-open --skill do /' "$f" > "$SCRATCH/m.md" && mv "$SCRATCH/m.md" "$f"
+  [ "$(grep -c 'igris ceremony start --name brief-open --skill do ' "$f")" -eq 1 ] || return 1
+
+  run /bin/bash "$GUARD" "$SCRATCH/skills"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *"brief-open site must carry --skill hunt"* ]] || return 1
+}
+
+# -----------------------------------------------------------------------------
+# (R9) the legacy name: a hunt-init site in hunt is now a misnamed site (TD-495).
+# -----------------------------------------------------------------------------
+@test "(R9) hunt's stop renamed back to --name hunt-init -> FAIL naming the wrong ceremony" {
+  f="$SCRATCH/skills/hunt/SKILL.md"
+  sed 's/igris ceremony stop --name brief-open --skill hunt /igris ceremony stop --name hunt-init /' "$f" > "$SCRATCH/m.md" && mv "$SCRATCH/m.md" "$f"
+  [ "$(grep -c 'igris ceremony stop --name hunt-init ' "$f")" -eq 1 ] || return 1
+
+  run /bin/bash "$GUARD" "$SCRATCH/skills"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *"site names ceremony 'hunt-init' but this skill's ceremony is 'brief-open'"* ]] || return 1
+  [[ "$output" == *"hunt/SKILL.md:0 -> no stop site"* ]] || return 1
 }
 
 @test "(C) a comment-only line added to every skill -> still OK: 4 skills, 8 sites" {
