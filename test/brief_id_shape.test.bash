@@ -28,9 +28,10 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #
 # WHAT THIS FILE PROVES:
 #   SH1  the population (files with any hit) equals the ledger below — a NEW
-#        file spelling the shape reds until it joins the ledger (13 files,
-#        2026-11-17: TD-494 deleted core/git-hooks/pre-commit's only capture,
-#        the per-instance-file tier);
+#        file spelling the shape reds until it joins the ledger (15 files,
+#        2026-12-14: TD-499 added its closing-footer parser and the T9d argv
+#        template, both widened; 13 on 2026-11-17, when TD-494 deleted
+#        core/git-hooks/pre-commit's only capture, the per-instance-file tier);
 #   SH2  every ADMIT site carries the widened form on its CODE lines: the
 #        predicate count equals the widened count equals the pinned count;
 #   SH3  every LEAVE site still carries its recorded token exactly once, so
@@ -55,13 +56,16 @@ WIDENED="${PRED}\\+\\[a-z\\]\\?"
 SELF="test/brief_id_shape.test.bash"
 
 # --- THE LEDGER (2026-09-14) --------------------------------------------------
-# ADMIT — extractors and filters, widened by TD-468; <path> <code-line hits>.
+# ADMIT — extractors and filters, widened by TD-468 (the two td499_ files were
+# born widened, TD-499); <path> <code-line hits>.
 ADMIT="core/git-hooks/commit-msg 3
 core/hooks/shared/session_start.sh 1
 core/hooks/shared/pre_compact.sh 1
 scripts/validate_brief_state_reconciliation.sh 1
 brain-mcp-server/src/tools/briefs.ts 1
-brain-mcp-server/scripts/backfill_brief_edges.ts 3"
+brain-mcp-server/scripts/backfill_brief_edges.ts 3
+brain-mcp-server/scripts/td499_weekly_audit.ts 1
+brain-mcp-server/scripts/__tests__/td499_weekly_audit.test.ts 1"
 
 # LEAVE — a recorded token per site (checked in SH3 by exact substring):
 #   core/scripts/brief_ac_check.sh          has_followup: a PRESENCE test,
@@ -81,7 +85,9 @@ brain-mcp-server/scripts/backfill_brief_edges.ts 3"
 #   brain-mcp-server/src/tools/__tests__/extract-parent-brief-id.test.ts
 #   test/validate_brief_state_reconciliation.test.bash
 POPULATION="brain-mcp-server/scripts/__tests__/backfill_brief_edges.test.ts
+brain-mcp-server/scripts/__tests__/td499_weekly_audit.test.ts
 brain-mcp-server/scripts/backfill_brief_edges.ts
+brain-mcp-server/scripts/td499_weekly_audit.ts
 brain-mcp-server/src/engine/components/subconscious/actions/kinds.ts
 brain-mcp-server/src/tools/__tests__/extract-parent-brief-id.test.ts
 brain-mcp-server/src/tools/briefs.ts
@@ -138,7 +144,7 @@ check_admit_site() {
   [ "$n" = "$w" ] && [ "$n" = "$want" ]
 }
 
-@test "(SH1) the population of files spelling the shape equals the ledger (13 files, 2026-11-17)" {
+@test "(SH1) the population of files spelling the shape equals the ledger (15 files, 2026-12-14)" {
   local got
   got="$(population)"
   printf '%s\n' "$got" >&2
