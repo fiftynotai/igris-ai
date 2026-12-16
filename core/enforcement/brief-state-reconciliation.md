@@ -3,7 +3,7 @@ obligation: "Build-state must be consistent across the canonical status, the pha
 mechanism: gate
 status: shipped
 lives_in: "scripts/validate_brief_state_reconciliation.sh"
-summary: "Pre-commit reconciliation validator flags status<->phase<->git contradictions against the canonical brief_status.status source — C1 (Done-but-not-COMPLETE), C2 (Done-but-no-commit), C3 (committed-but-open) — and surfaces them as WARN (does not block); plan docs are intent, never build-state. TD-333 adds the status VOCABULARY observer beside it and widens the terminal arm, which closes a spelling-based exemption that had hidden 26 terminal rows."
+summary: "Pre-commit reconciliation validator flags status<->phase<->git contradictions against the canonical brief_status.status source — C1 (Done-but-not-COMPLETE), C2 (Done-but-no-commit), C3 (committed-but-open) — and surfaces them as WARN (does not block); plan docs are intent, never build-state. C2 and C3 read the class core/scripts/brief_integration.sh gives each brief, so a bare mention of a brief never counts as its close. TD-333 adds the status VOCABULARY observer beside it and widens the terminal arm, which closes a spelling-based exemption that had hidden 26 terminal rows."
 ---
 
 # Brief-state reconciliation (TD-257)
@@ -12,22 +12,32 @@ summary: "Pre-commit reconciliation validator flags status<->phase<->git contrad
 brief/build-state. The validity invariant is:
 
 ```
-status IN ('Done','Archived')  <=>  phase = 'COMPLETE'  <=>  a closing commit
-referencing the brief exists in git log.
+status IN ('Done','Archived')  <=>  phase = 'COMPLETE'  <=>  a commit closes the
+brief with a `closes #<ID>` footer.
 ```
 
 The reconciliation validator reads `brief_status.status`/`phase` from the brain
-DB and cross-checks `git log` for closing commits, flagging three contradiction
-classes:
+DB. For the git half it reads the class that `core/scripts/brief_integration.sh`,
+in the same checkout, gives each brief. The header of that script defines the
+classes. The validator flags three contradictions:
 
 - **C1 Done-but-not-COMPLETE** — `status='Done'`/`'Archived'` AND
   `phase != 'COMPLETE'` (the terminal-COMPLETE-flip drop the producer fix
   addresses in `core/skills/hunt/SKILL.md` Phase 8).
-- **C2 Done-but-no-commit** — `status='Done'`/`'Archived'` AND no commit in
-  `git log` references the brief id.
-- **C3 committed-but-open** — a closing commit exists AND
-  `status IN ('Ready','Draft')` (the #811 inverse — committed work the store
-  still calls unbuilt).
+- **C2 Done-but-no-commit** — `status='Done'`/`'Archived'` AND class `NONE`: no
+  commit closes the brief in this repository or in a declared sibling, no commit
+  names it in a way the `WEAK` class accepts, and the brief does not say that it
+  has no commit by design.
+- **C3 committed-but-open** — a commit in this repository, on any branch, closes
+  the brief AND `status IN ('Ready','Draft')` (the #811 inverse — committed work
+  the store still calls unbuilt). A commit that only names the brief, as in
+  "tracked in TD-9", is never a C3 (TD-311).
+
+Terminal briefs in the other classes are counted on one `Not contradictions`
+line, which never changes the exit code. When `brief_integration.sh` is missing or
+fails, the validator evaluates C1 only and says that C2 and C3 were NOT evaluated.
+When the brain DB is there but cannot be read, it exits 0 and says that nothing was
+evaluated.
 
 In-flight briefs (`In Progress` / `Blocked`, or a `Ready` brief with no commit
 yet) satisfy the invariant vacuously and are NOT flagged — the invariant only
@@ -87,8 +97,9 @@ one:
 | **DOCUMENTED GAP** | `Cancelled` / `Superseded` / `Deferred` | MISSING STATES, non-canonical by decision — folding one would be a STATE EDIT, promoting them changes the lifecycle. Carries its follow-up in the report text. |
 | **STRAY** | everything else | A new spelling, an empty status, or an operator note in the state field. Wants a human now. |
 
-It is **cross-project by default**, and that is load-bearing: this reconciler is
-repo-scoped and structurally cannot see a project whose repo is not on the
+It is **cross-project by default**, and that is load-bearing: this reconciler
+reads one project per run, against that project's repository and its declared
+siblings, so it structurally cannot see a project whose repo is not on the
 machine — which is where 25 of the 29 rows v25 folded actually lived. WARN only,
 fail-open on a missing `sqlite3`/DB, wired into `scripts/git-hooks/pre-commit`.
 
@@ -98,8 +109,18 @@ The validator returns non-zero internally so the bats trio can assert detection,
 but the pre-commit block **downgrades the verdict to WARN**: it prints the
 report and does not veto the commit. This matches `check_contract_consumers.sh`
 — a brain-DB lag or an un-synced COMPLETE flip must not block a legitimate
-commit. Flipping to hard-fail later is a one-line change in the hook once the
-data is proven clean.
+commit.
+
+**C1 stays a warning (TD-311 scope 5).** Only a status or phase edit clears a C1
+row, and each such edit needs a human decision about that brief. While any row is
+left, a blocking C1 would stop unrelated commits. C2 and C3 stay warnings too.
+Flipping to hard-fail later is a one-line change in the hook once the data is
+proven clean.
+
+`core/git-hooks/pre-commit` runs the validator only when one of these is staged:
+`core/skills/hunt/SKILL.md`, `core/scripts/brief_closes.sh`,
+`core/scripts/brief_integration.sh`, `brain-mcp-server/src/tools/briefs.ts` or
+`MAINTAINING.md`.
 
 ## Consumption rule (#811)
 

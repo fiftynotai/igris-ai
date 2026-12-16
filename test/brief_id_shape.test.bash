@@ -28,8 +28,10 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #
 # WHAT THIS FILE PROVES:
 #   SH1  the population (files with any hit) equals the ledger below — a NEW
-#        file spelling the shape reds until it joins the ledger (15 files,
-#        2026-12-14: TD-499 added its closing-footer parser and the T9d argv
+#        file spelling the shape reds until it joins the ledger (16 files,
+#        2026-12-16: FR-278 added core/scripts/brief_closes.sh, which spells
+#        the id once and builds its patterns from it; 15 on 2026-12-14: TD-499
+#        added its closing-footer parser and the T9d argv
 #        template, both widened; 13 on 2026-11-17, when TD-494 deleted
 #        core/git-hooks/pre-commit's only capture, the per-instance-file tier);
 #   SH2  every ADMIT site carries the widened form on its CODE lines: the
@@ -56,11 +58,12 @@ WIDENED="${PRED}\\+\\[a-z\\]\\?"
 SELF="test/brief_id_shape.test.bash"
 
 # --- THE LEDGER (2026-09-14) --------------------------------------------------
-# ADMIT — extractors and filters, widened by TD-468 (the two td499_ files were
-# born widened, TD-499); <path> <code-line hits>.
+# ADMIT — extractors and filters, widened by TD-468 (the two td499_ files and
+# brief_closes.sh were born widened, TD-499 and FR-278); <path> <code-line hits>.
 ADMIT="core/git-hooks/commit-msg 3
 core/hooks/shared/session_start.sh 1
 core/hooks/shared/pre_compact.sh 1
+core/scripts/brief_closes.sh 1
 scripts/validate_brief_state_reconciliation.sh 1
 brain-mcp-server/src/tools/briefs.ts 1
 brain-mcp-server/scripts/backfill_brief_edges.ts 3
@@ -96,6 +99,7 @@ core/git-hooks/commit-msg
 core/hooks/shared/pre_compact.sh
 core/hooks/shared/session_start.sh
 core/scripts/brief_ac_check.sh
+core/scripts/brief_closes.sh
 scripts/validate_brief_state_reconciliation.sh
 test/brief_ac_gate.test.bash
 test/validate_brief_state_reconciliation.test.bash"
@@ -144,7 +148,7 @@ check_admit_site() {
   [ "$n" = "$w" ] && [ "$n" = "$want" ]
 }
 
-@test "(SH1) the population of files spelling the shape equals the ledger (15 files, 2026-12-14)" {
+@test "(SH1) the population of files spelling the shape equals the ledger (16 files, 2026-12-16)" {
   local got
   got="$(population)"
   printf '%s\n' "$got" >&2

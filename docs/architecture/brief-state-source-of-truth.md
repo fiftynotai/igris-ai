@@ -12,7 +12,7 @@ and they drift apart:
 |---|---|---|
 | `brief_status.status` (brain DB) | The recorded lifecycle state (`Draft` / `Ready` / `In Progress` / `Blocked` / `Done` / `Archived`) | **AUTHORITATIVE — the canonical answer** |
 | `brief_status.phase` (brain DB) | The hunt state-machine phase (`INIT`…`COMPLETE`, `BLOCKED`) | Supporting — MUST agree with `status` |
-| `git log` (a closing commit) | Whether the work physically landed | Physical ground truth — MUST agree |
+| `git log` (a commit with a `closes #<ID>` footer) | Whether the work was committed. Whether that commit reached the integration branch is a separate question: see "Closing-commit detection" | Physical ground truth — MUST agree |
 | Plan docs (`~/.igris/projects/{project}/plans/*.md`) | What was INTENDED to be built | **Intent, NOT state** |
 | Brief content / goal | The objective the brief set out to achieve | Goal, NOT state |
 
@@ -42,11 +42,14 @@ consumers trust.
 ## The validity invariant
 
 ```
-status IN ('Done','Archived')  ⇔  phase = 'COMPLETE'  ⇔  a closing commit
-referencing the brief exists in git log.
+status IN ('Done','Archived')  ⇔  phase = 'COMPLETE'  ⇔  a commit closes the
+brief with a `closes #<ID>` footer.
 ```
 
-A brief is "done" only when all three agree. The terminal phase is `COMPLETE`
+A brief is "done" only when all three agree. The git half has three accepted
+exceptions for terminal briefs, described under "Closing-commit detection": a
+close in a declared sibling repository, work that makes no commit by design, and
+a commit that names the brief without a footer (class `WEAK`). The terminal phase is `COMPLETE`
 (the last phase in the hunt state machine `INIT → PLANNING → APPROVAL →
 BUILDING → TESTING → REVIEWING → DOCUMENTING → COMMITTING → COMPLETE`, plus
 `BLOCKED`). The canonical phase enum is defined once, for *reading*, as the
@@ -63,7 +66,8 @@ fires for terminal states.
 
 The reconciliation validator
 (`scripts/validate_brief_state_reconciliation.sh`) reads `brief_status` from the
-brain DB and cross-checks `git log`, flagging:
+brain DB. For the git half it reads the class that
+`core/scripts/brief_integration.sh` gives each brief. It flags:
 
 - **C1 Done-but-not-COMPLETE** — `status='Done'`/`'Archived'` AND
   `phase != 'COMPLETE'`. This is the bug the FR-195/196/197/200 rows exhibited:
@@ -72,12 +76,17 @@ brain DB and cross-checks `git log`, flagging:
   called `igris_brief_sync`, so the terminal flip never reached the brain DB.
   TD-257 fixes that producer (an explicit `igris_brief_sync` with
   `phase="COMPLETE"` in Phase 8).
-- **C2 Done-but-no-commit** — `status='Done'`/`'Archived'` AND no commit in
-  `git log` references the brief id. Either the brief is not actually done, or
-  the closing commit was never made / never referenced the brief.
-- **C3 committed-but-open** — a closing commit exists AND
-  `status IN ('Ready','Draft')`. The #811 inverse: committed work the store
-  still calls unbuilt.
+- **C2 Done-but-no-commit** — `status='Done'`/`'Archived'` AND class `NONE`.
+  The brief is not actually done, or its commit has no `closes #<ID>` footer, or
+  that commit is in a repository that is not declared, or the work makes no
+  commit and the brief does not say so.
+- **C3 committed-but-open** — a commit in this repository, on any branch, closes
+  the brief AND `status IN ('Ready','Draft')`. The #811 inverse: committed work
+  the store still calls unbuilt. A commit that only names the brief is never a
+  C3.
+
+The other classes of terminal briefs are counted on a `Not contradictions` line
+and do not change the exit code.
 
 ## The status vocabulary (TD-333)
 
@@ -144,8 +153,8 @@ edit.
 - **`Done(Resolvedbydec8d1f)` (1) — a WELDED PAYLOAD.** The trailing token is a
   commit sha with no other copy, so a mechanical fold would destroy operator
   data. Its correct home is the brief's own content as a `## Resolution` line:
-  the sha is closing-commit evidence, which is exactly what C2 checks. Migrated
-  by hand, payload first, then retyped.
+  the sha says which commit did the work. It is a record for a reader, and C2
+  does not read it. Migrated by hand, payload first, then retyped.
 - **The two `Split (see FR-...)` rows — SENTENCES.** A parent brief's split
   lineage crammed into the state field. `Done`, `Archived` and `Superseded` are
   all defensible readings and the operator chose none of them, so picking one
@@ -209,18 +218,71 @@ rows are handed to a human, which is what TD-311 demands.
 | `scripts/validate_brief_status_vocabulary.sh` | ACCUMULATION across the whole corpus, cross-project | WARN only |
 
 The vocabulary validator is **cross-project by default**, and that is
-load-bearing rather than a convenience: the reconciliation validator below is
-repo-scoped and structurally cannot see a project whose repo is not on this
+load-bearing rather than a convenience: the reconciliation validator below reads
+one project per run, against that project's repository and its declared siblings,
+so it structurally cannot see a project whose repo is not on this
 machine — which is exactly where 25 of the 29 folded rows lived.
 
 ### Closing-commit detection
 
-A commit "closes" a brief when its message references the brief id — via the
-`closes #<ID>` footer convention (`core/os/standards.md`) OR a bare
-`<ID>` token anywhere in the subject or body. `git log --grep` searches the
-whole message, so both conventions are matched. A missed match produces a noisy
-C2 line, not a blocked commit (the gate is WARN), so the false-positive cost is
-bounded.
+A commit closes a brief when its message holds the footer the `commit-msg` hook
+gates on: `closes #<ID>`, `fixes #<ID>` and their spellings
+(`core/os/standards.md`). A bare `<ID>` elsewhere in the message does not close
+it, so "follow-up tracked in TD-9" is not a close. `core/scripts/brief_closes.sh`
+reads this from history for every shell script that needs it, and its header lists
+what it misses.
+
+`core/scripts/brief_integration.sh` uses that reader to give every brief one
+class. The first that applies wins:
+
+| Class | Meaning |
+|---|---|
+| `INTEGRATED` | A closing commit is on the integration branch, in its local or its `origin` copy |
+| `UNCHECKED` | It has a closing commit, none is known to be on the branch, and git could not answer: the branch does not exist, or git failed |
+| `NOT_INTEGRATED` | It has closing commits, and none is on the integration branch |
+| `NO_COMMIT` | The brief says that its work makes no commit |
+| `SIBLING` | A declared sibling repository holds a closing commit |
+| `WEAK` | A terminal brief that a commit names without a closing footer: in parentheses in the subject, or at the start of a later line after a word such as `Refs`. The header of `brief_closes.sh` has the exact rule |
+| `NONE` | None of the above |
+
+```bash
+bash core/scripts/brief_integration.sh                 # this project's Done briefs that are not integrated
+bash core/scripts/brief_integration.sh --tsv           # the class of every brief, whatever its status
+bash core/scripts/brief_integration.sh --all-projects  # every row of the projects table, with a total
+```
+
+It is read-only, and `/scan` shows its rows (§6.12). Exit 0 means that it ran,
+whatever it found. Exit 3 means that it could not check, with the reason on
+stderr.
+
+**Declare the integration branch** in the project's repository:
+`git config igris.integrationBranch <branch>`. Unset, the first of these that
+exists is used: `develop`, `dev`, `staging`, the branch `origin/HEAD` names,
+`main`, `master`. Do not use `projects.knowledge_branch` for this: it records the
+branch that was checked out at a session end.
+
+**Declare a repository that holds some of the work:**
+`git config --add igris.siblingRepo <absolute path>`, once per repository. Only
+declared repositories are read, because brief ids repeat across projects.
+
+Both commands write to one clone's git config, which does not sync. Linked
+worktrees share it.
+
+**Declare work that makes no commit.** If this brief's work makes no commit in any
+repository, first put this line at the start of a line in the brief:
+`**Commit:** none — <reason>`. A line that starts with `DONE-verified:` counts
+too. A marker never hides a stranded close, because `UNCHECKED` and
+`NOT_INTEGRATED` come first.
+
+**The closing branch.** The `commit-msg` hook adds `Closed-on: <branch>` to a
+closing commit, and the check prints that branch as `recorded`. A commit without
+the line gets a branch that holds it today, marked `inferred`. The hook header
+lists the cases with no line.
+
+The check can be wrong in both directions. Work squashed onto the branch without
+its footer reads as not integrated. One landed close hides a stranded one, and a
+close that was later reverted still reads as integrated. The full list is in the
+script header.
 
 ## Enforcement — read-side, WARN posture
 
@@ -238,9 +300,17 @@ non-zero internally so the bats trio can assert detection; the hook downgrades
 it. Flipping to hard-fail once the data is proven clean is a one-line change in
 the hook.
 
+C1 stays a warning as well (TD-311 scope 5). On 2026-12-16 igris-ai had four C1
+rows: BR-096, FR-054, TD-437 and TD-515. Only a status or phase edit clears them,
+and TD-311 left such edits out of its scope. A blocking C1 would stop unrelated
+commits until someone decides each row.
+
 The validator fails open (exit 0, silent) when `sqlite3` is absent, the brain
 DB is missing, or there are no rows — so it never breaks commits in projects
-that don't use the hunt workflow.
+that don't use the hunt workflow. A brain DB that is there but cannot be read also
+exits 0, with one line that says nothing was evaluated. When `brief_integration.sh` is missing or fails,
+it evaluates C1 only and prints that C2 and C3 were NOT evaluated, with the
+reason.
 
 ## The consumption rule (#811)
 
@@ -306,6 +376,9 @@ step 5 and under Agent Log Format. Session files are out of this scope
 ## See also
 
 - `scripts/validate_brief_state_reconciliation.sh` — the validator.
+- `core/scripts/brief_closes.sh` — which commit closes a brief.
+- `core/scripts/brief_integration.sh` — the class of each brief, and the list of
+  Done briefs that are not integrated.
 - `core/enforcement/brief-state-reconciliation.md` — the FR-199 obligation def.
 - `MAINTAINING.md` — the `brief_status.status` (canonical build-state) contract
   row + the `brief_status.phase / .status / .claimed_by` consumer row.

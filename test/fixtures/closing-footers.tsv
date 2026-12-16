@@ -1,0 +1,45 @@
+# The closing-footer table: which brief ids a commit message closes. HAND-WRITTEN, never generated from a parser.
+# Readers: test/brief_closes.test.bash (the commit-msg hook's extractor, and brief_closes.sh `ids` and `scan`), and
+# brain-mcp-server/scripts/__tests__/td499_weekly_audit.test.ts T7 (parseClosingIds). A grammar change edits this table,
+# the hook, brief_closes.sh and parseClosingIds together. A message shape with no row here can still differ between them.
+#
+# Columns (one TAB between them):
+#   ids      the ids the message closes, sorted, separated by one space; `-` for none
+#   message  the commit message on one line. \n \t \v \f \r are escapes and the only backslashes allowed, so bash
+#            `printf '%b'` and a five-entry map in TypeScript decode it alike. ASCII only: a non-ASCII letter beside a
+#            keyword is a word character in some locales and not in others.
+#
+FR-3 FR-3e	fix(x): y\n\ncloses #FR-3, #FR-3e
+-	fix(x): y\n\ncloses #FR-003and
+-	fix(x): y\n\ncloses #FR-003E
+TD-9	fix(x): y\n\nfixes #TD-9
+-	feat(x): wip\n\n# closes #FR-9\n# On branch develop
+FR-1	fix(x): y\n\ncloses FR-1
+FR-212	fix(x): y\n\ncloses #FR-212 and more
+FR-212a	fix(x): y\n\ncloses #FR-212a.
+TD-347	fix(x): y\n\nCloses #TD-347
+TD-330 TD-347	fix(x): y\n\ncloses #TD-347\ncloses #TD-330
+-	fix: FR-1 crashes
+-	wip\n\nRefs #FR-1
+-	fix(x): y\n\ndisclosed FR-9
+-	fix(x): y\n\nprefixes #TD-4
+FR-6	fix(x): y\n\nclose #FR-6
+FR-8	fix(x): y\n\nclosed #FR-8
+TD-5	fix(x): y\n\nfixed #TD-5
+-	fix(x): y\n\nfix #FR-6
+TD-5 TD-6	fix(x): y\n\nCloses: TD-5, #TD-6
+FR-4	fix(x): y\n\nFixes\tFR-4
+FR-7	fix(x): y\n\ncloses\v\f\r #FR-7
+ABC-1	fix(x): y\n\ncloses #ABC-1
+-	fix(x): y\n\ncloses #ABCD-1
+-	fix(x): y\n\ncloses #fr-12
+-	fix(x): y\n\n  # closes #FR-9
+FR-1	fix(x): y\n\ncloses #FR-1, #FR-1
+-	fix(x): y\n\nclosesFR-1
+FR-2 FR-4	fix(x): y\n\nBrief closes #FR-2\nRefs: FR-3 closes #FR-4
+FR-5	fix(x): y\n\n@@ x closes #FR-5
+FR-6	closes #FR-6 (FR-7)
+-	fix(x): y\n\nfixing #FR-9
+-	fix(x): y\n\nclosing #FR-9
+-	fix(x): y\n\nresolves #FR-9
+FR-1	fix(x): y\n\ncloses #FR-1 #FR-2

@@ -34,7 +34,10 @@ Documentation workflow for writing and maintaining project documentation.
 3. **Code Comments** - Add/update inline documentation
 4. **Architecture Docs** - Document system design decisions
 5. **Migration Guides** - Write upgrade instructions
-6. **Changelog Entries** - Document changes per version
+6. **Changelog Text** - Write the brief's changelog fragment (in a `changelog.d/`
+   folder with a `TARGETS` file) and run
+   `bash ~/.igris/core/scripts/changelog_fragments.sh check` on it, or write the
+   text in the project's changelog where it keeps no fragments
 
 ## Workflow
 

@@ -240,7 +240,7 @@ _(Finished tasks)_
 - [ ] README: [update if user-facing]
 
 ### Announcement
-- [ ] Changelog entry: [what to announce]
+- [ ] Changelog fragment (in a `changelog.d/` folder with a `TARGETS` file), or the project's changelog where it keeps no fragments: [what to announce]
 - [ ] Release notes: [highlight in release]
 - [ ] User communication: [notify existing users]
 

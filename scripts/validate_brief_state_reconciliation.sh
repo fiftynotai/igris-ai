@@ -4,8 +4,8 @@ set -e
 # Description: Brief-state reconciliation validator (TD-257). Read-only check
 #   that flags contradictions between the canonical build-state source
 #   (brief_status.status in the brain DB), the supporting phase field
-#   (brief_status.phase), and physical ground truth (a closing commit in
-#   git log). Surfaces the status<->phase<->git invariant violations C1/C2/C3.
+#   (brief_status.phase), and physical ground truth (a closing commit in git
+#   history). Surfaces the status<->phase<->git invariant violations C1/C2/C3.
 #
 #   Modeled on scripts/validate_brain_stewardship_enums.sh (header convention,
 #   env overrides, exit-code contract) and on the phase-guard's brain-DB read
@@ -17,16 +17,29 @@ set -e
 #   See docs/architecture/brief-state-source-of-truth.md.
 #
 # The invariant (per TD-257 Goal #2):
-#   status IN ('Done','Archived')  <=>  phase = 'COMPLETE'  <=>  a closing
-#   commit referencing the brief exists in git log.
+#   status IN ('Done','Archived')  <=>  phase = 'COMPLETE'  <=>  a commit
+#   closes the brief with a `closes #<ID>` footer.
+#
+# The git half is not decided here. core/scripts/brief_integration.sh in this
+# same checkout gives every brief one class (its header defines them), and C2
+# and C3 read that class. The runtime copy under ~/.igris is never used, so this
+# file and the check it reads are always one version. When the check is missing
+# or cannot run, only C1 is evaluated and the output says so.
 #
 # Contradiction classes flagged:
 #   C1 Done-but-not-COMPLETE: status='Done' (or 'Archived') AND phase != 'COMPLETE'.
-#   C2 Done-but-no-commit:    status='Done' (or 'Archived') AND no commit in
-#                             git log references the brief id.
-#   C3 committed-but-open:    a closing commit exists for the brief AND
-#                             status IN ('Ready','Draft') (the #811 inverse —
-#                             committed work the store still calls unbuilt).
+#   C2 Done-but-no-commit:    status='Done' (or 'Archived') AND class NONE: no
+#                             commit closes the brief in this repository or in
+#                             a declared sibling, no commit names it as the
+#                             weak rule requires, and the brief does not say
+#                             that it has no commit by design.
+#   C3 committed-but-open:    this repository holds a closing commit, on any
+#                             branch, AND status IN ('Ready','Draft') (the #811
+#                             inverse — committed work the store still calls
+#                             unbuilt). A commit that only names the brief, as
+#                             in "tracked in TD-9", is never a C3.
+# The other classes of terminal briefs are counted on one `Not contradictions`
+# line, which never changes the exit code.
 #
 # In-flight briefs satisfy the invariant vacuously and are NOT flagged: a
 # brief mid-hunt is correctly 'In Progress'/phase='BUILDING' with no commit
@@ -51,12 +64,15 @@ set -e
 # Usage: scripts/validate_brief_state_reconciliation.sh
 # Env overrides (test injection):
 #   BRAIN_DB   override brain DB path (default: ~/.igris/memory/knowledge.db)
-#   REPO_DIR   override git repo to scan for closing commits
-#              (default: the repo containing this script)
+#   REPO_DIR   override the git repo whose history is read (default: the repo
+#              containing this script). Its git config declares the sibling
+#              repos, whose closing commits count too.
 #   PROJECT    override the project slug to query (default: the project
 #              REPO_DIR resolves to via _gate.sh, else its basename; TD-510)
 # Exit codes:
-#   0 - No contradictions (clean), OR fail-open (sqlite3/DB absent, no rows).
+#   0 - No contradictions among the classes evaluated, OR fail-open
+#       (sqlite3/DB absent, no rows). A DB that is there but cannot be read is
+#       also 0, with one line that says nothing was evaluated.
 #   1 - One or more contradictions (C1/C2/C3) detected. The pre-commit hook
 #       block decides WARN vs block — TD-257 ships it as WARN.
 
@@ -91,21 +107,6 @@ if [ ! -f "$BRAIN_DB" ]; then
   exit 0
 fi
 
-# --- has_closing_commit <brief_id> -> 0 if a commit references the brief ------
-# A closing commit references the brief id via the `closes #<ID>` footer
-# convention (00-igris-universal.md) OR a bare `<ID>` token anywhere in the
-# message (subject or body). `git log --grep` searches the whole message; the
-# brief id (e.g. FR-200) is a fixed token, so a fixed-string grep is correct
-# and injection-safe. Returns 0 (true) when at least one commit matches.
-has_closing_commit() {
-  local brief_id="$1"
-  local matches
-  # -F fixed-string (the id is literal); -i case-insensitive for safety; the id
-  # shape ([A-Z]+-[0-9]+[a-z]?) is validated by the caller before this is reached.
-  matches="$(git -C "$REPO_DIR" log --grep="$brief_id" -F -i --format='%H' 2>/dev/null | head -1)"
-  [ -n "$matches" ]
-}
-
 # --- Resolve the project (TD-510) --------------------------------------------
 # With PROJECT unset (the pre-commit hook passes none) the slug is the project
 # REPO_DIR resolves to, through the one resolver (_gate.sh; MAINTAINING "project
@@ -137,16 +138,49 @@ fi
 # an UNQUOTED assignment: under /bin/bash 3.2 the quoted form keeps its
 # backslashes and the query fails OPEN (TD-453 idiom; BR-104 fixed this site).
 PROJECT_SQL=${PROJECT//\'/\'\'}
-rows="$(sqlite3 -separator '|' "$BRAIN_DB" \
+if ! rows="$(sqlite3 -separator '|' "$BRAIN_DB" \
   "SELECT brief_id, status, COALESCE(phase, '') FROM brief_status
      WHERE project='$PROJECT_SQL'
      ORDER BY brief_id;" \
-  2>/dev/null || true)"
+  2>&1)"; then
+  echo "Brief-state reconciliation was NOT evaluated (project '$PROJECT'): cannot read $BRAIN_DB: $(printf '%s\n' "$rows" | tail -1)"
+  exit 0
+fi
 
 # Fail-open on no rows (empty DB / unmigrated project / wrong project slug).
 if [ -z "$rows" ]; then
   exit 0
 fi
+
+# --- Ask the check for each brief's class ------------------------------------
+# Its stderr is merged in: a line without a tab that starts with the script's
+# name is the reason for a failure, or a declared sibling it could not read.
+# no_commit_ids and closed_ids hold one id per line; the loop below looks an id
+# up in them without starting a process.
+CHECK="$REPO_ROOT/core/scripts/brief_integration.sh"
+git_unknown="" git_warnings="" no_commit_ids="" closed_ids="" other_classes=""
+if [ ! -f "$CHECK" ]; then
+  git_unknown="core/scripts/brief_integration.sh is missing from this checkout"
+elif ! classes="$("${BASH:-bash}" "$CHECK" --repo "$REPO_DIR" --project "$PROJECT" --db "$BRAIN_DB" --tsv 2>&1)"; then
+  git_unknown="$(printf '%s\n' "$classes" | awk '{ sub(/^brief_integration: /, ""); last = $0 } END { print last }')"
+else
+  git_warnings="$(printf '%s\n' "$classes" | awk '/^brief_integration: /')"
+  no_commit_ids="$(printf '%s\n' "$classes" | awk -F'\t' '$1 == "NONE" { print $2 }')"
+  closed_ids="$(printf '%s\n' "$classes" | awk -F'\t' \
+    '$1 == "INTEGRATED" || $1 == "NOT_INTEGRATED" || $1 == "UNCHECKED" { print $2 }')"
+  other_classes="$(printf '%s\n' "$classes" | awk -F'\t' '
+    $3 == "done" || $3 == "archived" || $3 == "completed" || $3 == "complete" {
+      n[$1]++; if ($1 == "WEAK" && $8 == "off the branch") off++
+    }
+    END { printf "not integrated %d, unchecked %d, no commit by design %d, sibling %d, weak %d (%d off the branch)",
+            n["NOT_INTEGRATED"], n["UNCHECKED"], n["NO_COMMIT"], n["SIBLING"], n["WEAK"], off }')"
+fi
+
+# listed <id> <ids> — 0 when <id> is one of the lines of <ids>.
+listed() {
+  case $'\n'"$2"$'\n' in *$'\n'"$1"$'\n'*) return 0 ;; esac
+  return 1
+}
 
 # --- Evaluate the invariant per row ------------------------------------------
 contradictions=0
@@ -156,7 +190,7 @@ while IFS='|' read -r brief_id status phase; do
   [ -n "$brief_id" ] || continue
 
   # Only evaluate well-formed brief ids ([A-Z]+-[0-9]+[a-z]?); skip anything
-  # else so the git grep is never fed an unexpected token. Defense-in-depth.
+  # else, since no closing footer can name it. Defense-in-depth.
   # The optional letter is TD-468: a lettered sub-brief (FR-212a) is a brief,
   # and the digits-only shape had EXEMPTED every one of them from C1/C2/C3.
   if ! [[ "$brief_id" =~ ^[A-Z]+-[0-9]+[a-z]?$ ]]; then
@@ -204,9 +238,9 @@ while IFS='|' read -r brief_id status phase; do
         report+="  CONTRADICTION C1 (Done-but-not-COMPLETE): $brief_id status='$status' phase='${phase:-<none>}' — expected phase='$TERMINAL_PHASE'"$'\n'
         contradictions=$((contradictions + 1))
       fi
-      # C2 Done-but-no-commit: terminal status, no closing commit in git.
-      if ! has_closing_commit "$brief_id"; then
-        report+="  CONTRADICTION C2 (Done-but-no-commit): $brief_id status='$status' — no commit in git log references the brief"$'\n'
+      # C2 Done-but-no-commit: terminal status, class NONE.
+      if listed "$brief_id" "$no_commit_ids"; then
+        report+="  CONTRADICTION C2 (Done-but-no-commit): $brief_id status='$status' — no commit closes the brief, and it does not say that this is by design"$'\n'
         contradictions=$((contradictions + 1))
       fi
       ;;
@@ -217,8 +251,8 @@ while IFS='|' read -r brief_id status phase; do
       # and not a normalisation one. C3's count must be identical before and
       # after the v25 fold — it is the cheapest tripwire TD-333 has.
 
-      # C3 committed-but-open: a closing commit exists, store still calls it open.
-      if has_closing_commit "$brief_id"; then
+      # C3 committed-but-open: a commit here closes it, store still calls it open.
+      if listed "$brief_id" "$closed_ids"; then
         report+="  CONTRADICTION C3 (committed-but-open): $brief_id status='$status' — a closing commit exists but the canonical status is not terminal (#811 inverse)"$'\n'
         contradictions=$((contradictions + 1))
       fi
@@ -239,17 +273,32 @@ while IFS='|' read -r brief_id status phase; do
   esac
 done <<< "$rows"
 
+[ -z "$git_warnings" ] || printf '%s\n' "$git_warnings"
+
 if [ "$contradictions" -gt 0 ]; then
   echo "Brief-state reconciliation: $contradictions contradiction(s) found (project '$PROJECT')"
   printf '%s' "$report"
+  if [ -n "$git_unknown" ]; then
+    echo "  C2 and C3 were NOT evaluated: $git_unknown"
+  else
+    echo "  Not contradictions (terminal briefs): $other_classes"
+  fi
   echo ""
   echo "The canonical build-state source is brief_status.status. Resolve each row:"
   echo "  C1 -> sync the terminal phase: igris_brief_sync with phase='$TERMINAL_PHASE'"
-  echo "  C2 -> either the brief is not actually done (re-open) or the closing commit is missing/un-referenced"
+  echo "  C2 -> the brief is not actually done (re-open it), its commit has no closes #<ID> footer, or that commit"
+  echo "        is in a repository not declared here (git config --add igris.siblingRepo <absolute path>)."
+  echo "        If the work of this brief makes no commit in any repository, put this line at the start of a"
+  echo "        line in the brief: **Commit:** none — <reason>"
   echo "  C3 -> the work is committed; advance the canonical status to a terminal state"
   echo "See docs/architecture/brief-state-source-of-truth.md for the invariant."
   exit 1
 fi
 
+if [ -n "$git_unknown" ]; then
+  echo "OK: brief-state reconciliation clean (project '$PROJECT') for C1 only. C2 and C3 were NOT evaluated: $git_unknown"
+  exit 0
+fi
 echo "OK: brief-state reconciliation clean (project '$PROJECT') — status<->phase<->git invariant holds"
+echo "  Not contradictions (terminal briefs): $other_classes"
 exit 0

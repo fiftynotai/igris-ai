@@ -209,7 +209,37 @@ Semantic versioning decision tree:
 
 ### Step 3: Generate Changelog Entry
 
-Format for CHANGELOG.md:
+A project keeps changelog fragments when it has a `changelog.d/` folder with a
+`TARGETS` file. Each fragment holds one brief's text for one changelog, and
+this step collates them all. `<changelog_fragments>` is
+`core/scripts/changelog_fragments.sh` in the project checkout, or
+`~/.igris/core/scripts/changelog_fragments.sh` at runtime. If neither exists
+and the project keeps fragments, STOP and tell the operator. If it keeps none,
+write the entry by hand in the format below.
+
+1. Run `bash <changelog_fragments> check` and act on its exit code:
+   - `0`: every fragment is well formed. Continue.
+   - `1`: fix each file a `MALFORMED` line names, or what stderr says when it
+     refused. Commit the fix, and run it again.
+   - `2`: usage error. Fix the call.
+   - `3`: the project keeps no fragments. Write the entry by hand in the format
+     below, and skip the rest of this list.
+2. Run `bash <changelog_fragments> collate --version X.Y.Z --date YYYY-MM-DD`.
+   It moves the text under `## [Unreleased]` and every fragment into
+   `## [X.Y.Z] - YYYY-MM-DD`, then deletes the fragments. Exit `1` means it
+   refused and wrote nothing: stderr says why. Fix that and run it again.
+   Never collate by hand to get past a refusal.
+3. Add the intro, if the release has one, and the `> RELEASE AUDIT BYPASSED …`
+   line, if Step 0 was bypassed, directly under the new version heading.
+   A `SKIPPED` line names a changelog that had no entries and was not changed.
+   Add the version heading and intro there by hand if the release needs one.
+4. Put every path on a `CHANGED` or `REMOVED` line in the release commit, with
+   any `SKIPPED` changelog you edited. `core/scripts/scoped_commit.sh` in the
+   checkout, or its `~/.igris/core/scripts/` copy, commits a deleted path like
+   any other. A fragment deleted from disk but left out of the commit comes
+   back on the next checkout and is released twice.
+
+Format of a version section:
 ```markdown
 ## [X.Y.Z] - YYYY-MM-DD
 
@@ -246,7 +276,10 @@ User-friendly release notes highlighting:
 3. **ALWAYS reference briefs** - Traceability matters
 4. **NEVER skip version determination** - Always calculate the bump
 5. **ALWAYS include date** - ISO format YYYY-MM-DD
+6. **ALWAYS commit the collated changelogs and the deleted fragments together**
 
 ## Output
 
-Updated CHANGELOG.md and release notes draft.
+- Each changelog a `CHANGED` line names, or the one you edited by hand.
+- The fragments the collation deleted, where the project keeps fragments.
+- The release notes draft.

@@ -130,6 +130,10 @@ doc, and `.gitleaks.toml` itself. Gitignored carried-not-committed state
 (`.claude/agent-memory/`, `.claude/settings.local.json`) is also allowlisted so
 the ad-hoc `--no-git` scan stays clean; those paths never enter a commit anyway.
 
+Changelog fragments under `docs/changelog.d/` are not allowlisted. They are
+scanned before they are collated into an exempt `CHANGELOG.md`, so write a
+placeholder in a fragment, never the secret-shaped string.
+
 ---
 
 ## How to remediate a real leak
@@ -157,9 +161,12 @@ compromised. For the brain API key: regenerate it on the VPS and update
 credential and does not need rotation — scrubbing + the new scanner rule is the
 remediation.)
 
-**Step 4 — Document in CHANGELOG `### Security`.**
-Record the leak + remediation under a `### Security` heading
-(Keep-a-Changelog convention), so the audit trail is durable.
+**Step 4 — Document it in a changelog fragment under `### Security`.**
+Record the leak and its remediation in the fragment
+`docs/changelog.d/root/<BRIEF_ID>.md`, under a `### Security` heading
+(Keep-a-Changelog convention). `/release` moves the text into `CHANGELOG.md`,
+so the audit trail is durable. Never quote the secret: fragments are scanned
+like any other file.
 
 ---
 

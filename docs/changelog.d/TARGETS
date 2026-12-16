@@ -1,0 +1,3 @@
+# <subfolder> <changelog it is collated into>
+root CHANGELOG.md
+cli cli/CHANGELOG.md

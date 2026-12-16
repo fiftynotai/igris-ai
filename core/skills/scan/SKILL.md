@@ -199,6 +199,9 @@ X agents registered (Y skills available)
 ### Harness Drift
 [The §6.7 line — or omit if the guard / manifest is absent]
 
+### Not Integrated
+[The §6.12 rows — or omit when every close it could check is on the integration branch]
+
 ### Recommendations
 1. [Primary recommendation]
 2. [Secondary recommendation]
@@ -730,3 +733,61 @@ If the command errors, prints nothing, returns `[]`, or the latest run's
 conclusion is `success` or empty (a run still in progress), omit the section
 entirely. Do NOT block `/scan`, do NOT print an error. Exactly one line —
 never a table, never a second line (the run URL is where the detail lives).
+
+### 6.12. Not integrated (FR-278)
+
+Lists Done briefs whose closing commit is not on the project's integration
+branch. The command is read-only and reports; it never changes a brief.
+
+Run from the project folder:
+
+```bash
+bash ~/.igris/core/scripts/brief_integration.sh --limit 10 2>&1
+```
+
+Act on the exit code:
+
+| Exit | Render |
+|---|---|
+| `0` | Only when the `project ...` line says `not integrated` or `unchecked` above 0: that line and the rows under it. Otherwise omit the section. |
+| `3` | One line, with the text after `brief_integration: ` on the last line of output as the reason. Omit the section when that text starts with `not a git repository` or `no brain database`. |
+| anything else | Omit the section. `127` means the script is not installed. |
+
+On exit `0`:
+
+```
+### Not Integrated
+project <slug>  branch <branch> (default)  Done N: integrated N, not integrated N, ...
+  <id>  <short sha>  <date>  <age>d  <branch> (recorded)
+  +N more
+```
+
+On exit `3`:
+
+```
+### Not Integrated
+Not integrated: not checked (<reason>)
+```
+
+Read the rows this way:
+
+- `recorded` is the branch the commit-msg hook wrote into the closing commit.
+  `inferred` is a branch that holds the commit today. `on no branch` means that
+  no branch holds it, `branch not known` that git could not say.
+- A brief that waits for its merge is listed too. The age says how long.
+- A `brief_integration: sibling skipped...` line names a declared repository
+  that could not be read. When you render the section, show that line too.
+- `unchecked` briefs are counted, not listed. `--tsv` names them, as the rows
+  that start with `UNCHECKED`.
+
+The word after the branch name says where the name came from. Unless it is
+`(declared)`, add this line once:
+`To declare the branch: git config igris.integrationBranch <branch>`.
+
+- `(default)`: nothing is declared, and the branch is the first one that exists
+  in a fixed order.
+- `(none)`: nothing is declared, and no branch of that order exists.
+- `(declared, not found)`: the declared branch does not exist. Say so.
+
+Do NOT block `/scan`, and do not change a brief's status from this list. The
+script header states the classes and what the check misses.

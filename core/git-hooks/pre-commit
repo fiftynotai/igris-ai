@@ -786,12 +786,13 @@ fi
 
 # TD-257: trigger the brief-state reconciliation validator when a brief-state
 # surface is staged — the hunt skill (the producer of the phase->COMPLETE flip),
-# the brief tools (the write path), or MAINTAINING.md (the contract home). Keeps
-# it off the hot path; the validator scans the whole DB regardless of which file
-# changed, so the trigger only decides whether to run at all. The validator
-# exists only if TD-257 is adopted in this repo.
+# the brief tools (the write path), the two scripts that decide its C2 and C3
+# classes (FR-278), or MAINTAINING.md (the contract home). Keeps it off the hot
+# path; the validator scans the whole DB regardless of which file changed, so the
+# trigger only decides whether to run at all. The validator exists only if TD-257
+# is adopted in this repo.
 if [ -f "$REPO_ROOT/scripts/validate_brief_state_reconciliation.sh" ]; then
-  if echo "$staged" | grep -qE '^(core/skills/hunt/SKILL\.md|brain-mcp-server/src/tools/briefs\.ts|MAINTAINING\.md)$'; then
+  if echo "$staged" | grep -qE '^(core/skills/hunt/SKILL\.md|core/scripts/brief_(closes|integration)\.sh|brain-mcp-server/src/tools/briefs\.ts|MAINTAINING\.md)$'; then
     needs_reconciliation_check=1
   fi
 fi

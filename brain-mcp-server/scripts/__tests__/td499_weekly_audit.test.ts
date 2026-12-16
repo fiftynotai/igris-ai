@@ -566,34 +566,22 @@ describe('TD-499 §4 diffstat vs registered size (AC4)', () => {
 // ---------------------------------------------------------------------------
 
 describe('TD-499 T7 parseClosingIds mirrors commit-msg', () => {
-  const table: [string, string[]][] = [
-    ['fix(x): y\n\ncloses #FR-3, #FR-3e', ['FR-3', 'FR-3e']],
-    ['fix(x): y\n\ncloses #FR-003and', []],
-    ['fix(x): y\n\ncloses #FR-003E', []],
-    ['fix(x): y\n\nfixes #TD-9', ['TD-9']],
-    ['feat(x): wip\n\n# closes #FR-9\n# On branch develop', []],
-    ['fix(x): y\n\ncloses FR-1', ['FR-1']],
-    ['fix(x): y\n\ncloses #FR-212 and more', ['FR-212']],
-    ['fix(x): y\n\ncloses #FR-212a.', ['FR-212a']],
-    ['fix(x): y\n\nCloses #TD-347', ['TD-347']],
-    ['fix(x): y\n\ncloses #TD-347\ncloses #TD-330', ['TD-330', 'TD-347']],
-    ['fix: FR-1 crashes', []],
-    ['wip\n\nRefs #FR-1', []],
-    ['fix(x): y\n\ndisclosed FR-9', []],
-    ['fix(x): y\n\nprefixes #TD-4', []],
-    ['fix(x): y\n\nclose #FR-6', ['FR-6']],
-    ['fix(x): y\n\nclosed #FR-8', ['FR-8']],
-    ['fix(x): y\n\nfixed #TD-5', ['TD-5']],
-    ['fix(x): y\n\nfix #FR-6', []],
-    ['fix(x): y\n\nCloses: TD-5, #TD-6', ['TD-5', 'TD-6']],
-    ['fix(x): y\n\nFixes\tFR-4', ['FR-4']],
-    ['fix(x): y\n\ncloses\v\f\r #FR-7', ['FR-7']],
-    ['fix(x): y\n\ncloses #ABC-1', ['ABC-1']],
-    ['fix(x): y\n\ncloses #ABCD-1', []],
-    ['fix(x): y\n\ncloses #fr-12', []],
-    ['fix(x): y\n\n  # closes #FR-9', []],
-    ['fix(x): y\n\ncloses #FR-1, #FR-1', ['FR-1']],
-  ];
+  // The table is shared with test/brief_closes.test.bash, which runs it through the hook's own
+  // extractor and through core/scripts/brief_closes.sh. Its header states the format.
+  const ESCAPES: Record<string, string> = { '\\n': '\n', '\\t': '\t', '\\v': '\v', '\\f': '\f', '\\r': '\r' };
+  const rows = readFileSync(resolve(import.meta.dirname, '../../../test/fixtures/closing-footers.tsv'), 'utf8')
+    .split('\n')
+    .filter((line) => line !== '' && !line.startsWith('#'));
+  const table = rows.map((line): [string, string[]] => {
+    const [ids, message] = line.split('\t');
+    return [message.replace(/\\[ntvfr]/g, (e) => ESCAPES[e]), ids === '-' ? [] : ids.split(' ')];
+  });
+
+  it('T7 the shared table was read: 34 rows, and no escape was left undecoded', () => {
+    expect(table).toHaveLength(34);
+    expect(table.filter(([message]) => message.includes('\\'))).toEqual([]);
+  });
+
   it.each(table)('T7 %j', (msg, ids) => {
     expect(parseClosingIds(msg)).toEqual(ids);
   });

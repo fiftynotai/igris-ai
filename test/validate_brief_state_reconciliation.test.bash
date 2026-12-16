@@ -3,10 +3,11 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 # Tests for scripts/validate_brief_state_reconciliation.sh (TD-257).
 #
 # The validator reads brief_status.status/phase from a brain DB and cross-checks
-# git log for closing commits, flagging status<->phase<->git contradictions:
+# git history for closing commits, flagging status<->phase<->git contradictions:
 #   C1 Done-but-not-COMPLETE  (status=Done, phase != COMPLETE)
-#   C2 Done-but-no-commit     (status=Done, no commit references the brief)
+#   C2 Done-but-no-commit     (status=Done, class NONE in brief_integration.sh)
 #   C3 committed-but-open      (closing commit exists, status IN (Ready,Draft))
+# The classes themselves are tested in test/brief_integration.test.bash.
 #
 # It is fail-open (exit 0 silent) when sqlite3/DB absent or no rows, and honors
 # BRAIN_DB / REPO_DIR / PROJECT env overrides for test injection. Each test
@@ -710,4 +711,244 @@ stage_in_worktree() {
   run_recon "$mutant"
   [ "$status" -eq 0 ] || return 1
   [ -z "$output" ] || return 1
+}
+
+# =============================================================================
+# TD-311 and FR-278: C2 and C3 read the closing footer, not a bare mention.
+#
+# The validator asks core/scripts/brief_integration.sh, in its own checkout, for
+# each brief's class. C2 is a terminal brief of class NONE. C3 is a Ready or
+# Draft brief that this repository closes.
+#   G1   the seven commit texts that were reported as C3 give none; a footer does
+#   G2   a declared sibling's close clears C2; without the declaration it is back
+#   G3   both marker forms clear C2; indented or mid-line they do not
+#   G4   a commit that only names the brief clears C2 and never gives a C3
+#   G5   a Done brief closed off the branch is counted, not reported
+#   G6   the check is missing or fails: C1 still runs, the output says C2 and C3
+#        were not evaluated, and the clean line does not claim the invariant
+#   G7   a declared sibling that cannot be read is named
+#   G8   the pre-commit hook runs the validator when either script is staged
+#   G9   an open brief with a closing commit is a C3 when git cannot say whether
+#        the commit landed (UNCHECKED), and when it did not land
+#   G10  a database that is there but cannot be read is said to be unread
+# =============================================================================
+
+# mention <text>: a commit whose body is <text>.
+mention() {
+  git -C "${FIXTURE_REPO:?}" commit -q --allow-empty -m "feat(x): earlier work" -m "$1"
+}
+
+# brief_body <id> <content>: the stored content of one brief.
+brief_body() {
+  sqlite3 "$FIXTURE_DB" "CREATE TABLE IF NOT EXISTS brief_files (project TEXT, brief_id TEXT, content TEXT);
+    INSERT INTO brief_files VALUES ('$FIXTURE_PROJECT', '$1', '$(sql_q "$2")');"
+}
+
+# stage_validator: a checkout holding the validator and the two scripts it
+# needs. Prints the validator's path.
+stage_validator() {
+  mkdir -p "$SCRATCH/co/scripts" "$SCRATCH/co/core/scripts"
+  cp "$VALIDATOR" "$SCRATCH/co/scripts/"
+  cp "$IGRIS_ROOT/core/scripts/brief_closes.sh" "$IGRIS_ROOT/core/scripts/brief_integration.sh" "$SCRATCH/co/core/scripts/"
+  echo "$SCRATCH/co/scripts/${VALIDATOR##*/}"
+}
+
+# reported <class> <id>: the report holds that contradiction.
+reported() { printf '%s\n' "$output" | grep -qF "CONTRADICTION $1 (" && printf '%s\n' "$output" | grep -F "CONTRADICTION $1 (" | grep -qwF -- "$2"; }
+
+@test "(G1) TD-311: the seven quoted forward references give no C3; a closing footer does" {
+  init_fixture_db
+  init_fixture_repo
+  local id
+  for id in FR-112 FR-147 FR-234 TD-158; do seed_brief "$id" "Ready" "INIT"; done
+  for id in TD-185 TD-260 TD-288; do seed_brief "$id" "Draft" "INIT"; done
+  mention "reusable by FR-112 brief clustering"
+  mention "Scaffold. Deferred (FR-147 / fast-follow)"
+  mention "Cursor stays off. Promotion tracked in FR-234"
+  mention "VPS hardening follow-up tracked as TD-158"
+  mention "WARDEN APPROVE (3 minor follow-ups -> TD-185)"
+  mention "Portable restore is tracked in TD-260"
+  mention "Hardening follow-ups are tracked in TD-288"
+  run_validator
+  echo "$output"
+  assert_success
+  assert_output_contains "reconciliation clean"
+
+  # Control: a footer for one of them is a C3, for that brief only.
+  make_closing_commit "TD-260"
+  run_validator
+  assert_failure
+  reported C3 TD-260 || return 1
+  [ "$(printf '%s\n' "$output" | grep -c 'CONTRADICTION')" -eq 1 ]
+}
+
+@test "(G2) TD-311: a close in a declared sibling repo clears C2; without the declaration C2 is back" {
+  init_fixture_db
+  init_fixture_repo
+  mention "base"
+  seed_brief "BR-036" "Done" "COMPLETE"
+  local sib="$SCRATCH/sibling"
+  git init -q "$sib"
+  git -C "${sib:?}" -c user.name=t -c user.email=t@igris.invalid commit -q --allow-empty -m s -m "closes #BR-036"
+  git -C "${FIXTURE_REPO:?}" config --add igris.siblingRepo "$(cd "$sib" && pwd -P)"
+  run_validator
+  echo "$output"
+  assert_success
+  assert_output_contains "sibling 1"
+  git -C "${FIXTURE_REPO:?}" config --unset-all igris.siblingRepo
+  run_validator
+  assert_failure
+  reported C2 BR-036 || return 1
+}
+
+@test "(G3) TD-311: both commit-less markers clear C2; indented or mid-line they do not" {
+  init_fixture_db
+  init_fixture_repo
+  mention "base"
+  seed_brief "TD-207" "Done" "COMPLETE"; brief_body "TD-207" $'# t\n**Commit:** none — runtime only'
+  seed_brief "TD-116" "Done" "COMPLETE"; brief_body "TD-116" $'# t\nDONE-verified: no change needed'
+  run_validator
+  echo "$output"
+  assert_success
+  assert_output_contains "no commit by design 2"
+  seed_brief "TD-208" "Done" "COMPLETE"; brief_body "TD-208" $'# t\n  **Commit:** none — indented'
+  seed_brief "TD-209" "Done" "COMPLETE"; brief_body "TD-209" $'# t\nsee DONE-verified: mid-line'
+  run_validator
+  assert_failure
+  reported C2 TD-208 || return 1
+  reported C2 TD-209 || return 1
+  [ "$(printf '%s\n' "$output" | grep -c 'CONTRADICTION')" -eq 2 ]
+  # The advice names the marker.
+  [[ "$output" == *"**Commit:** none — <reason>"* ]] || return 1
+}
+
+@test "(G4) TD-311: a commit that names a brief without closing it clears C2 and never gives a C3" {
+  init_fixture_db
+  init_fixture_repo
+  seed_brief "FR-310" "Done" "COMPLETE"
+  seed_brief "FR-311" "Ready" "INIT"
+  mention "Refs: FR-310, FR-311"
+  run_validator
+  echo "$output"
+  assert_success
+  [[ "$output" == *"weak 1 (0 off the branch)"* ]] || return 1
+}
+
+@test "(G5) FR-278: a Done brief closed off the integration branch is counted, not a contradiction" {
+  init_fixture_db
+  init_fixture_repo
+  git -C "${FIXTURE_REPO:?}" checkout -q -b develop
+  mention "base"
+  git -C "${FIXTURE_REPO:?}" checkout -q -b feature/x
+  make_closing_commit "FR-320"
+  git -C "${FIXTURE_REPO:?}" checkout -q develop
+  seed_brief "FR-320" "Done" "COMPLETE"
+  run_validator
+  echo "$output"
+  assert_success
+  assert_output_contains "not integrated 1,"
+}
+
+@test "(G6) the check missing or failing: C1 still runs and the output says C2 and C3 were not evaluated" {
+  init_fixture_db
+  init_fixture_repo
+  mention "base"
+  seed_brief "FR-330" "Done" "COMPLETE"   # a C2 when the check runs
+  local copy
+  copy="$(stage_validator)"
+  # Control: staged whole, the copy does evaluate C2.
+  run_with "$copy"
+  assert_failure
+  reported C2 FR-330 || return 1
+
+  rm "$SCRATCH/co/core/scripts/brief_integration.sh"
+  run_with "$copy"
+  echo "$output"
+  assert_success
+  assert_output_contains "reconciliation clean"
+  assert_output_contains "C2 and C3 were NOT evaluated: core/scripts/brief_integration.sh is missing"
+  [[ "$output" != *"invariant holds"* ]] || return 1
+
+  copy="$(stage_validator)"
+  rm "$SCRATCH/co/core/scripts/brief_closes.sh"   # the check exits 3
+  run_with "$copy"
+  echo "$output"
+  assert_success
+  assert_output_contains "C2 and C3 were NOT evaluated: brief_closes.sh is missing beside this script"
+
+  seed_brief "FR-331" "Done" "COMMITTING"
+  run_with "$copy"
+  assert_failure
+  reported C1 FR-331 || return 1
+  assert_output_contains "C2 and C3 were NOT evaluated: brief_closes.sh"
+}
+
+@test "(G7) a declared sibling that cannot be read is named in the validator's output" {
+  init_fixture_db
+  init_fixture_repo
+  seed_brief "FR-340" "Done" "COMPLETE"
+  make_closing_commit "FR-340"
+  git -C "${FIXTURE_REPO:?}" config --add igris.siblingRepo "$SCRATCH/gone"
+  run_validator
+  echo "$output"
+  assert_success
+  assert_output_contains "sibling skipped: not a git repository: $SCRATCH/gone"
+}
+
+@test "(G9) FR-278: an open brief with a closing commit is a C3 whether the commit landed or not, or is unknown" {
+  init_fixture_db
+  init_fixture_repo
+  git -C "${FIXTURE_REPO:?}" checkout -q -b develop
+  mention "base"
+  git -C "${FIXTURE_REPO:?}" checkout -q -b feature/x
+  make_closing_commit "FR-350"
+  make_closing_commit "FR-351"
+  seed_brief "FR-350" "Ready" "INIT"
+  seed_brief "FR-351" "Done" "COMPLETE"   # its count names the class both have
+  run_validator
+  echo "$output"
+  assert_failure
+  assert_output_contains "not integrated 1, unchecked 0,"
+  reported C3 FR-350 || return 1
+
+  git -C "${FIXTURE_REPO:?}" config igris.integrationBranch gone
+  run_validator
+  echo "$output"
+  assert_failure
+  assert_output_contains "not integrated 0, unchecked 1,"
+  reported C3 FR-350 || return 1
+  [ "$(printf '%s\n' "$output" | grep -c 'CONTRADICTION')" -eq 1 ]
+}
+
+@test "(G10) FR-278: a database that cannot be read exits 0 and says that nothing was evaluated" {
+  init_fixture_db
+  init_fixture_repo
+  mention "base"
+  seed_brief "FR-360" "Done" "COMMITTING"
+  # Control: the readable database holds a contradiction.
+  run_validator
+  assert_failure
+  reported C1 FR-360 || return 1
+  echo "not a database, and long enough to be read as one" > "$FIXTURE_DB"
+  run_validator
+  echo "$output"
+  assert_success
+  # The reason is sqlite3's own; these words are in the text of every version.
+  [[ "$output" == *"was NOT evaluated (project 'repo'): cannot read $FIXTURE_DB: "*"is not a database"* ]] || return 1
+  [[ "$output" != *"clean"* ]] || return 1
+}
+
+@test "(G8) the pre-commit trigger: the two scripts, the hunt skill, the brief tools and the map; nothing else" {
+  local hook="$IGRIS_ROOT/core/git-hooks/pre-commit" block="$SCRATCH/trigger.sh" f
+  # The hook's own lines, from the validator's file test to the closing `fi`.
+  sed -n '/^if \[ -f "\$REPO_ROOT\/scripts\/validate_brief_state_reconciliation\.sh" \]; then$/,/^fi$/p' "$hook" > "$block"
+  [ "$(grep -c 'needs_reconciliation_check=1' "$block")" -eq 1 ] || { echo "trigger block not found"; return 1; }
+  triggers() { REPO_ROOT="$IGRIS_ROOT" staged="$1" bash -c '. "$1"; [ "${needs_reconciliation_check:-0}" = 1 ]' x "$block"; }
+  for f in core/scripts/brief_closes.sh core/scripts/brief_integration.sh core/skills/hunt/SKILL.md \
+           brain-mcp-server/src/tools/briefs.ts MAINTAINING.md; do
+    triggers "README.md"$'\n'"$f" || { echo "does not trigger: $f"; return 1; }
+  done
+  for f in README.md core/scripts/brief_ac_check.sh core/scripts/brief_closes.sh.bak docs/MAINTAINING.md; do
+    ! triggers "$f" || { echo "triggers: $f"; return 1; }
+  done
 }

@@ -220,7 +220,7 @@ _(Finished tasks)_
 - Tests updated: [Yes/No]
 
 ### Documentation
-- [ ] CHANGELOG.md: [Add entry]
+- [ ] Changelog fragment (in a `changelog.d/` folder with a `TARGETS` file), or the project's changelog where it keeps no fragments: [text to write]
 - [ ] README.md: [Update if dependency version matters]
 - [ ] Setup guide: [Update if installation changed]
 

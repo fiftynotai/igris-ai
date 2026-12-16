@@ -163,7 +163,9 @@ Git is only read: the script runs `rev-parse`, `log`, `show` and `config
   such as TD-499 and FR-279 quote the token there.
 - **Closing commit:** a footer matched by a TS port of
   `core/git-hooks/commit-msg`'s two-stage grammar (`closes|fixes #ID`, with the
-  ids validated as whole words). `Refs #X` is not a footer.
+  ids validated as whole words). `Refs #X` is not a footer. The hook, the shell
+  reader `core/scripts/brief_closes.sh` and this port are tested on one table,
+  `test/fixtures/closing-footers.tsv`.
 - **Dates:**
   - The Done date is `brief_status.updated_at` of a Done row, so an edit after
     Done moves it.
@@ -235,7 +237,8 @@ commits appear in list 3.
   list 3.
 
 The contract row is in `MAINTAINING.md` (TD-499). A footer-grammar change in
-`commit-msg` sweeps `parseClosingIds` and its T7 table.
+`commit-msg` sweeps `core/scripts/brief_closes.sh`, `parseClosingIds` and the
+shared table `test/fixtures/closing-footers.tsv`, which T7 reads.
 
 ---
 

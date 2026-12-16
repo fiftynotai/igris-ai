@@ -911,8 +911,10 @@ Agent tool parameters:
    **Build the path set** from these sources, and only these:
    - every path in the forger's `Changes:` list, from every BUILDING round
      (fix rounds included);
-   - every path you wrote yourself during this hunt (DOCUMENTING edits, the
-     CHANGELOG line, a fix you applied directly);
+   - every path you wrote yourself during this hunt: DOCUMENTING edits, a fix
+     you applied directly, and the brief's changelog fragment (in a
+     `changelog.d/` folder with a `TARGETS` file), or the project's changelog
+     where it keeps no fragments;
    - every path you edited applying APPROVE-WITH-EDITS (Phase 5 step 6.5).
      Reviewers write only in their discarded review worktree.
 
@@ -977,7 +979,9 @@ rc=$?; rm -f "$f"; echo "scoped_commit exit=$rc"; [ "$rc" -eq 0 ]
      the operator. Do not amend or reset on your own.
 
 3. Verify the commit succeeded: `git show --stat HEAD` lists exactly the set.
-4. Update brief: Status = "Done", Completed = today
+4. Update brief: Status = "Done", Completed = today. If this brief's work makes
+   no commit in any repository, first put this line at the start of a line in
+   the brief: `**Commit:** none — <reason>`.
 5. Call `igris_brief_sync` with the SAME `project`, `brief_id`, `brief_type`,
    `title`, `priority` and `effort` you passed in Phase 1 step 8, plus
    status="Done", phase="COMMITTING". `project`, `brief_id`, `title` and
