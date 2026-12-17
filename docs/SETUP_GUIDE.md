@@ -520,42 +520,59 @@ Restart Claude Code once the install completes. To confirm the fix, re-run
 the verification check from
 [Native dependencies (built at install time)](#native-dependencies-built-at-install-time).
 
-### Issue: Brain MCP stack traces name `dist/…/*.js`, not `src/…/*.ts`
+### Issue: Stack traces name `dist/…/*.js`, not `src/…/*.ts`
 
-**Symptom:** An error thrown inside the bundled brain
-(`$(npm root -g)/igris-ai/dist/brain-mcp-server/dist/**`) reports a frame like
-`at Module.sanitizeFts5Query (…/dist/utils/fts5.js:32:27)`. With the source
-map present the same frame reads `…/src/utils/fts5.ts:33:25`.
+**Symptom:** An error from an npm-installed Igris names the compiled file, with
+or without `node --enable-source-maps`:
 
-**Cause:** Since TD-444 (2026-09-06) the published tarball ships no `.js.map`
-for the bundled brain. Their `sources` named a `src/` directory the tarball
-never shipped and carried no `sourcesContent`, so no consumer could resolve
-them anyway; dropping the 139 of them recovered 155.4 KB (159,151 B) of packed size. Two
-bounds on what was lost: nothing in Igris spawns the brain with
-`--enable-source-maps`, so those frames named `dist/*.js` already unless you
-opted in; and the maps stay on disk in a repo checkout and on the VPS
-(`scripts/igris_brain_deploy.sh` builds from source) — only a tarball install
-lacks them. The CLI's own maps (`dist/index.js.map`, `dist/lib/*.js.map`)
-still ship.
+- CLI: `at Module.validateSlug (…/igris-ai/dist/lib/slug.js:17:15)`
+- Brain: `at Module.sanitizeFts5Query (…/igris-ai/dist/brain-mcp-server/dist/utils/fts5.js:32:27)`
 
-**Solution:** Recover the original position against the published tag. The
-bundle's version is the tag:
+**Cause:** The npm package ships no `.js.map` files. TD-444 (2026-09-06)
+dropped the bundled brain's, and TD-520 (2026-12-17) dropped the CLI's own.
+Version 7.4.0 and earlier still carry the CLI's. The maps pointed at a `src/`
+folder that the package never shipped. They are still built: a repo checkout
+has them, and so does the VPS (`scripts/igris_brain_deploy.sh` builds from
+source).
 
-```bash
-version="$(node -p "require('$(npm root -g)/igris-ai/dist/brain-mcp-server/package.json').version")"
-git clone https://github.com/fiftynotai/igris-ai && cd igris-ai
-git checkout "v$version"
-cd brain-mcp-server && npm ci && npm run build
-```
+**Solution:** Build the same version from its tag, then look the frame up in
+the rebuilt map. The steps are the same for the CLI and the brain.
 
-On Linux x64, prefix that `npm ci` with `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`
-(BR-119), or it fails on a CUDA download that now returns 404.
+1. Build the tag:
 
-Then read the frame against the rebuilt `dist/` and its maps — run the
-reproduction with `node --enable-source-maps`, or open the sibling
-`dist/utils/fts5.js.map` and look up the position by hand. The frame's
-`dist/…/*.js:line:col` is the same on both machines because the tag is the
-same build input.
+   ```bash
+   pkg="$(npm root -g)/igris-ai"
+   version="$(node -p "require('$pkg/package.json').version")"
+   git clone --branch "v$version" --depth 1 https://github.com/fiftynotai/igris-ai && cd igris-ai
+   npm ci --ignore-scripts
+   npx tsc -p cli && npx tsc -p brain-mcp-server
+   ```
+
+2. Find the rebuilt file for the one in your frame:
+
+   | Installed file | Rebuilt file |
+   |---|---|
+   | `$pkg/dist/brain-mcp-server/dist/X` | `brain-mcp-server/dist/X` |
+   | `$pkg/dist/X` (any other file) | `cli/dist/X` |
+
+3. Check that the two files are the same. `cmp` must print nothing. If it
+   prints a difference, the positions do not match and the lookup is wrong.
+
+   ```bash
+   cmp cli/dist/lib/slug.js "$pkg/dist/lib/slug.js"
+   ```
+
+4. Look up the line and column from the frame:
+
+   ```bash
+   node -e 'const [f,l,c]=process.argv.slice(1);const {SourceMap}=require("node:module");
+   console.log(new SourceMap(JSON.parse(require("node:fs").readFileSync(f,"utf8"))).findOrigin(+l,+c))' \
+     cli/dist/lib/slug.js.map 17 15
+   ```
+
+For the CLI frame above, on 7.4.0, this prints `fileName:
+'../../src/lib/slug.ts'`, `lineNumber: 18` and `columnNumber: 11`. That is
+`cli/src/lib/slug.ts:18`, the `throw` in `validateSlug`.
 
 ### Issue: Global surfaces stale after moving Igris AI repo or upgrading
 

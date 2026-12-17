@@ -1701,8 +1701,10 @@ interface PackReport {
  *     - `scripts/**`                  FREE. Outside `package.json` `files`.
  *     - `docs/**`, `MAINTAINING.md`   FREE. Same reason.
  *     - `cli/CHANGELOG.md`            CHARGED, verbatim — `files` ships it.
- *     - a comment on RUNTIME code     CHARGED ONCE in the `.js`, plus a small
- *                                     `mappings` shift in the `.js.map`.
+ *     - a comment on RUNTIME code     CHARGED ONCE, in the `.js`. It also
+ *                                     shifts the `mappings` in the `.js.map`;
+ *                                     that costs 0 B since TD-520, because
+ *                                     no map is packed.
  *                                     Verified: TD-373's note on `RSYNC_EXCLUDES`
  *                                     (a `const`) appears in `dist/lib/sync/code.js`.
  *                                     (READ TWICE UNTIL TD-443 — grep
@@ -1735,7 +1737,8 @@ interface PackReport {
  *   +1_123 against +17. A few percent, not a second copy. The brain side is
  *   identical: all 138 vendored `.d.ts.map` carry that same six-key set and no
  *   `sourcesContent`, so the 138 TD-443 dropped from `files` were pointer files
- *   rather than a second copy of the prose.
+ *   rather than a second copy of the prose. Since TD-520 (2026-12-17) no map is
+ *   packed, so the shift costs 0 B and the charge is the `.js` copy alone.
  *
  *   THE CENSUS, KEYED TO HEAD SO IT CANNOT COUNT ITSELF. This correction block
  *   adds occurrences of the phrase it is about, so every figure in THIS BLOCK is
@@ -3828,6 +3831,69 @@ interface PackReport {
  *   4_659 = 1_066 + 610 + 713 − 35 + 656 + 635 + 243 + 153 + 36 + 265 + 148 +
  *   104 + 65; 150_610 + 1_394 = 152_004; 153_600 − 152_004 = 1_596.
  *
+ * TD-520 MEASURED LAST (2026-12-17), after its final shipped change: one line
+ * in `cli/package.json` `files`. The negation that dropped the bundled brain's
+ * `.js.map` now drops every `.js.map` under `dist/`. OPERATOR DECISION
+ * 2026-12-17, recorded in the brief before the work; it replaces TD-444's
+ * decision to keep the cli's own maps. Everything else the brief touched packs
+ * 0 B: this file, `docs/`, MAINTAINING, the changelog fragments, and the
+ * comment in `lib/brain-db.ts`, which is not emitted (`dist/lib/brain-db.js`
+ * is `cmp`-identical to CONTROL's). Same method as TD-495 (`git archive
+ * 5fd52b1f cli brain-mcp-server harness-manifest.json package.json
+ * package-lock.json` scratch builds, `node_modules` symlinked, the full `npm
+ * run build` in both arms so `copy-templates.sh` ran with brain `dist` absent
+ * and rebuilt it, smoke `(sandboxed)`, `npm pack --dry-run --json
+ * --ignore-scripts` twice per arm, identical); FINAL is that archive with the
+ * two changed packed inputs, `cli/package.json` and `cli/src/lib/brain-db.ts`,
+ * copied over it. CONTROL = develop `5fd52b1f`, which reproduced TD-495's FINAL
+ * byte- and sha-identically (1_995_280 / 7_343_638 / 615 / `72e9761b…`). FINAL
+ * is sha-identical to the worktree's own `npm run build`; a third arm taken
+ * the same way after this row was written (this file copied over too) packed
+ * sha-identically, twice. npm 10.9.8, node v22.23.2, darwin/arm64.
+ *   packed              1_800_264    unpacked 6_128_134, 491 entries (−124),
+ *                                    shasum
+ *                                    `a50e21a29f7f09f45a8de18ea62cf9f10a9ff21c`.
+ *                                    Census: 0 `.js.map` and 0 `.d.ts.map`
+ *                                    under any prefix.
+ *   this round's share  −195_016 B   packed. Unpacked −1_215_504, reconciling
+ *                                    exactly: the 124 maps −1_215_487, and
+ *                                    `package.json` −17 (the shorter line).
+ *   delta at OLD floor  −43_012 B    (1_800_264 − 1_843_276), so the floor is
+ *                                    re-based in this change (THE RULE, in the
+ *                                    provenance block).
+ *   RE-BASED            1_800_264    `PACK_BASELINE_PACKED` 1_843_276 →
+ *                                    1_800_264, on the operator's yes,
+ *                                    2026-12-17. Grant unchanged at 153_600;
+ *                                    absolute cap 1_996_876 → 1_953_864.
+ *                                    Older rows convert with new_delta =
+ *                                    old_delta + 43_012.
+ *   cumulative delta    0 B          by construction
+ *   headroom remaining  153_600 B    the whole grant
+ *   RED FIRST: with the old `files` line the whole-tarball pin failed, listing
+ *   the 124 cli-own maps (1 failed / 44 passed).
+ *   THE 2×2, whole file each time:
+ *                          OLD floor 1_843_276        NEW floor 1_800_264
+ *     maps EXCLUDED        45 / 45 on −43_012 (M3)    45 / 45 on 0 — shipped
+ *     cli maps RESTORED    ceiling GREEN on +152_004  ceiling RED on +195_016
+ *                          (M2)                       (M1)
+ *     The exclusion pin is red in both cells of the second row. M3 survives by
+ *     design: it is the quiet ceiling that the re-base removes.
+ *   BATTERY, scratch only, 45 tests per run, restored `cmp`-identical each time:
+ *     M4  negation removed             exclusion pin red (124 cli + 165 brain
+ *                                      maps), ceiling red on +390_231
+ *     M5  typo `.js*`                  13 red, both `.js` pins among them
+ *     M6  extra rule dropping the      only the every-`.js` pin red (91 paths)
+ *         `.js` under `dist/lib`
+ *     M7  `sourceMap: false` in        only the tsconfig pin red
+ *         `cli/tsconfig.json`
+ *     C   comment-only edit in the     45 / 45; pack sha unchanged
+ *         TD-520 describe
+ *   TD-444's FOLLOW-UP CANDIDATE is closed: the `lib/brain-db.ts` comment no
+ *   longer says prose is paid for twice.
+ *   RE-DERIVED: 1_995_280 − 1_800_264 = 195_016; 7_343_638 − 6_128_134 =
+ *   1_215_504 = 1_215_487 + 17; 615 − 124 = 491; 1_843_276 − 1_800_264 =
+ *   43_012 = 195_016 − 152_004; 1_800_264 + 153_600 = 1_953_864.
+ *
  * FR-243 MEASURED LAST (2026-09-07), after its final code-touching step —
  * LANDED. MEASURED ON A SCRATCH BUILD THAT RAN `copy-templates.sh`, BOTH
  * arms (the BR-101 / TD-444 method): `git archive <rev> cli brain-mcp-server
@@ -5002,12 +5068,11 @@ interface PackReport {
  * falsified the direction and the figure in one edit and left the sentence that
  * OPENS WITH AN INSTRUCTION TO THE NEXT PLANNER overstating headroom by more
  * than 10x. A direction word cannot survive an append, so this copy carries a
- * BRIEF, a DATE and no direction: **as of TD-495, measured
- * 2026-12-05, 1_596 B (1.5 KB) is what is left on PACKED — TD-444's
- * re-based grant minus the 152_004 B spent since (BR-100, at 6_715 B, was the
- * grant's first consumer).** Grep `TD-495 MEASURED LAST` in this
- * file for that reading and
- * the method behind it (TD-444 is the floor and the re-base, BR-101 the
+ * BRIEF, a DATE and no direction: **as of TD-520, measured
+ * 2026-12-17, 153_600 B (150 KB) is what is left on PACKED — the whole grant,
+ * because TD-520 re-based the floor to its own measured total.** Grep
+ * `TD-520 MEASURED LAST` in this file for that reading and
+ * the method behind it (TD-520 is the floor and the re-base, BR-101 the
  * copy-step method every reading since uses), and treat the 84_262 B above
  * as TD-378's historical figure, not a budget. THE ONE "above" IN THIS
  * PARENTHETICAL IS THE STATED EXCEPTION, and it is safe for a reason the ban
@@ -5023,11 +5088,14 @@ interface PackReport {
  * part 1 from TD-518 + TD-519's 23_898 B, TD-496 part 2 from part 1's
  * 9_367 B, BR-121 from part 2's 9_313 B, TD-525 from BR-121's
  * 6_985 B, TD-497 from TD-525's 3_498 B, FR-277 from TD-497's
- * 3_379 B, and TD-495 from FR-277's 2_990 B). The
+ * 3_379 B, TD-495 from FR-277's 2_990 B, and TD-520 from TD-495's
+ * 1_596 B). The
  * figure goes UP only on a recovery row — TD-443's packlist cut, FR-276's
- * `CHANGELOG.md` trim (−70_543 B) — or a shorter rewrite (TD-510, −8 B), so
- * do not read such a jump as a ceiling change; both constants are still
- * untouched. **But packed is NOT the binding ceiling any more:**
+ * `CHANGELOG.md` trim (−70_543 B), TD-520's packlist cut (−195_016 B) — or a
+ * shorter rewrite (TD-510, −8 B), so do not read such a jump as a bigger
+ * grant: `PACK_HARD_CEILING_DELTA` is unchanged. TD-520's cut went below the
+ * floor, so it also lowered `PACK_BASELINE_PACKED`.
+ * **But packed is NOT the binding ceiling any more:**
  * `dashboard-chunks.test.ts`'s TOTAL_JS has **516 B** (586_407 of 586_923,
  * FR-276's figure, re-read in TD-510's build logs on 2026-11-18), and any
  * brief with a UI will hit that first. Read both — the
@@ -5134,6 +5202,16 @@ interface PackReport {
  * considered and NOT added — at delta 0 it would red the next net-negative
  * docblock trim and make this constant a hot edit (the TD-444 plan, §4).
  *
+ * RE-BASED A THIRD TIME (TD-520, 2026-12-17, on `5fd52b1f` plus this brief's
+ * diff), by the rule stated with the second. Dropping the cli's own 124
+ * `.js.map` took the packed total 43_012 B below the TD-444 floor. With the
+ * old floor the gate would have stayed green through 196_612 B of growth
+ * (1_996_876 − 1_800_264).
+ *   new floor  1_800_264  (was 1_843_276) — grep `TD-520 MEASURED LAST`
+ *   grant      153_600    unchanged; absolute cap 1_996_876 → 1_953_864,
+ *                         DOWN 43_012 B
+ *   older rows new_delta = old_delta + 43_012   (1_843_276 − 1_800_264)
+ *
  * THE CEILING — +150 KB, operator grant, 2026-08-10
  * ─────────────────────────────────────────────────
  * Raised from +550 KB over the old baseline. In absolute terms the cap moves
@@ -5152,7 +5230,8 @@ interface PackReport {
  *                                    per brief, and prose in shipped files is
  *                                    charged ONCE via .js plus a small
  *                                    .js.map mappings shift — TD-443
- *                                    corrected "twice" here. THE GRANT DOES
+ *                                    corrected "twice" here, and the map
+ *                                    half ended with TD-520. THE GRANT DOES
  *                                    NOT MOVE WITH THE CORRECTION: the
  *                                    2.5-4.4 KB was MEASURED per brief, not
  *                                    derived by doubling anything, so the
@@ -5168,13 +5247,13 @@ interface PackReport {
  * for sources that no longer existed, and that deletion happened FIRST,
  * deliberately, so this grant is spent on features rather than on leftovers.
  */
-// TD-444 (2026-09-06): re-based from 1_863_420 (TD-374, measured clean on
-// bd49525) to the floor measured on a scratch build of c1aee95 after the
-// vendored brain .js.map exclusion — grep `TD-444 MEASURED LAST`. RULE: a
+// TD-520 (2026-12-17): re-based from 1_843_276 (TD-444) to the total measured
+// on a scratch build of 5fd52b1f after the cli's own .js.map stopped shipping
+// — grep `TD-520 MEASURED LAST`. RULE: a
 // recovery whose cumulative delta would go NEGATIVE re-bases this constant in
 // the SAME change, on an operator decision recorded before the work; a
 // negative delta is a ceiling that has gone quiet, and quiet is not a pass.
-const PACK_BASELINE_PACKED = 1_843_276;
+const PACK_BASELINE_PACKED = 1_800_264;
 const PACK_HARD_CEILING_DELTA = 150 * 1024; // TD-374, operator, 2026-08-10
 
 /**
@@ -5478,8 +5557,8 @@ describe("FR-238 — dist/dashboard ships in the npm tarball", () => {
  * the third test below PINS that flag so this stays true by gate rather than
  * by claim.
  *
- * WHY THIS PIN CARRIES NO PATH SCOPE, and why the `.js.map` class cannot have
- * one (TD-444 then wrote that pin PATH-SCOPED — the next describe).
+ * WHY THIS PIN CARRIES NO PATH SCOPE. (The `.js.map` pin in the TD-520 describe
+ * carries none either, since TD-520.)
  * `cli/tsconfig.json:14` sets `declaration: false`, so `cli` emits no
  * declarations of its own, and the staged `dist/brain-mcp-server/scripts/`
  * holds `.ts` sources rather than compiled output (12 entries, zero maps). The
@@ -5487,15 +5566,8 @@ describe("FR-238 — dist/dashboard ships in the npm tarball", () => {
  * directly off the pack manifest, and corroborated by 807 − 138 = 669 entries
  * after the exclusion. So "no packed entry ends in `.d.ts.map`" is true of the
  * whole tarball with zero exceptions. A `.js.map` pin could not be written that
- * way: 246 `.js.map` ship and only 138 are the brain's, because
- * `cli/tsconfig.json:15` sets `sourceMap: true` and the 108 cli-own maps carry
- * the identical defect (`dist/lib/slug.js.map` reads
- * `"sources":["../../src/lib/slug.ts"]`, and `src` is not in `files`). Such a
- * pin would have to be path-scoped, and a later reader would take a scoped pin
- * for a whole-tarball guarantee it is not — which is why TD-444's carries the
- * scope in its NAME and a presence pin on cli's own map beside it. The
- * narrower exclusion buys the
- * stronger invariant, and that inversion is the reason it is the one taken.
+ * way at TD-443, because the cli's own maps still shipped. TD-444 scoped its pin
+ * to the brain's maps; TD-520 dropped the cli's too and removed the scope.
  * The full argument, including the option NOT taken, is in this file's pack
  * ledger — grep `TD-443 MEASURED LAST`.
  *
@@ -5595,160 +5667,110 @@ describe("TD-443 — no dangling declaration maps ship", () => {
 });
 
 /**
- * TD-444 — the `.js.map` half of the dangling-sourcemap class, PATH-SCOPED.
+ * TD-520 — no `.js.map` ships at all.
  *
- * TD-443 dropped the 138 `.d.ts.map` and left the `.js.map` class alone; this
- * is the remainder, and it is NARROWER on purpose. Two tsconfigs emit `.js.map`
- * into this tarball: `brain-mcp-server/tsconfig.json` (vendored under
- * `dist/brain-mcp-server/dist/**` — 139 files, 938_411 unpacked B, measured
- * 2026-09-06 on the operator's 2026-09-04 build) and `cli/tsconfig.json:15`
- * `sourceMap: true` (108 cli-own maps: `dist/index.js.map`,
- * `dist/lib/slug.js.map`, …). The operator decided, 2026-09-06 and recorded in
- * the brief BEFORE the work, to drop the VENDORED brain maps only and keep
- * cli's. So the negation in `cli/package.json` `files` matches `.js.map` at
- * any depth under `dist/brain-mcp-server/` (the literal is in test 1's
- * failure message), and the first pin below filters on that prefix. Every
- * vendored map was dangling: `sources` name a `../../src/….ts`, there is no
- * `sourcesContent`, and `files` ships no
- * `src` — TD-443's defect on the sibling class (grep `THE DEFECT` in its
- * row), true of the repo's own `cli/dist` too because `copy-templates.sh`
- * stages `dist/**` only.
+ * TD-444 dropped the bundled brain's maps and kept the cli's own, so its pin
+ * was scoped to `dist/brain-mcp-server/`. TD-520 drops the cli's too (operator
+ * decision, 2026-12-17). The scope is gone: the pin now reads the whole
+ * tarball, like TD-443's `.d.ts.map` pin.
  *
- * WHAT IS GIVEN UP, at its measured size (TD-443's `EVIDENCE FOR THE
- * FOLLOW-ON`): `node --enable-source-maps` importing a `.js` whose map is
- * absent is SILENT (exit 0, both streams empty); the whole difference is one
- * resolved frame — `…/src/utils/fts5.ts:33:25` with the map,
- * `…/dist/utils/fts5.js:32:27` without. Nothing in Igris spawns the brain
- * with `--enable-source-maps`, so a consumer's frames already named `dist/`;
- * an operator who needs the `src/` position checks out the tag in
- * `dist/brain-mcp-server/package.json` and builds. `sourceMap` stays ON (test
- * 4) and every map stays on disk: a packlist change, as TD-443's was. The
- * VPS keeps its maps too — `scripts/igris_brain_deploy.sh` builds from source.
+ * Both packages' maps were dangling for a consumer: `sources` name a
+ * `../../src/….ts`, there is no `sourcesContent`, and `files` ships no `src`.
  *
- * A LATER READER MUST NOT TAKE THIS PIN FOR A WHOLE-TARBALL GUARANTEE — it is
- * not one, and test 3 is the proof: it pins that cli's OWN `dist/index.js.map`
- * STILL SHIPS. The two mutations that tell the scope from a glob accident are
- * in the TD-444 row (grep `TD-444 MEASURED LAST`): widen the ASSERTION to the
- * whole tarball and it reds on the 108 cli-own maps (M3); widen the GLOB to
- * `.js.map` at any depth under `dist/` and test 1 stays green while test 3
- * reds (M4). One
- * mutation per direction of the boundary.
+ * WHAT IS GIVEN UP: one resolved position per stack frame, and only under
+ * `node --enable-source-maps`. A `.js` whose map is absent loads without a
+ * message. The maps stay on disk in a repo checkout, because `sourceMap` stays
+ * on (test 4). `docs/SETUP_GUIDE.md` § Troubleshooting shows how to look up a
+ * position from the published tag.
  *
- * THE CEILING WAS RE-BASED IN THE SAME CHANGE. The negation alone recovers
- * 159_151 packed B, which takes the total BELOW the TD-374 floor of
- * `1_863_420`: the old constant would have read a NEGATIVE delta, and
- * `toBeLessThan(150 KB)` passes on a negative through every byte of growth up
- * to the old cap without a word. TD-443 named that trap and stayed narrow to
- * avoid it; this brief crosses the floor, so `PACK_BASELINE_PACKED` above now
- * holds the measured post-exclusion floor and the rule is stated beside it.
+ * THE FLOOR WAS RE-BASED IN THE SAME CHANGE, for TD-444's reason: the total
+ * fell below `PACK_BASELINE_PACKED`, and a ceiling on a negative delta is
+ * quiet. The rule is stated beside the constant.
  *
  * RELATION, NOT COUNT — `toEqual([])` on the filtered list, TD-443's shape.
  */
-describe("TD-444 — no vendored brain .js.map ships (path-scoped)", () => {
-  const VENDORED_BRAIN_PREFIX = "dist/brain-mcp-server/";
-
-  it("packs no .js.map under dist/brain-mcp-server/ — PATH-SCOPED, and the scope is a decision", () => {
-    // `startsWith` is the scope, and it is LOAD-BEARING: drop it and this test
-    // reds on the 108 cli-own maps that ship by operator decision (M3 in the
-    // TD-444 row). It is not a whole-tarball claim; test 3 pins the boundary
-    // from the other side.
-    const stray = [...packedPaths()].filter(
-      (p) => p.startsWith(VENDORED_BRAIN_PREFIX) && p.endsWith(".js.map"),
-    );
+describe("TD-520 — no .js.map ships at all (whole tarball)", () => {
+  it("packs no .js.map at all — whole tarball, no path scope", () => {
+    const stray = [...packedPaths()].filter((p) => p.endsWith(".js.map"));
     expect(
       stray,
-      "vendored brain source maps are back in the published tarball " +
-        "(TD-444). Every path listed is a `.js.map` under " +
-        "dist/brain-mcp-server/ whose `sources` name a `src/` the tarball " +
-        "does not ship, with no `sourcesContent` — 139 files / 938_411 " +
-        "unpacked B on the 2026-09-04 build, 159_151 packed B. The operator " +
-        "chose (2026-09-06) to drop the VENDORED maps only; cli's own " +
-        "`.js.map` are OUT of this pin's scope on purpose. Restore the " +
-        '`"!dist/brain-mcp-server/**/*.js.map"` negation in cli/package.json ' +
-        "`files`, after the `dist` entry it narrows.",
+      "source maps are back in the published tarball (TD-520). Their " +
+        "`sources` name a `src/` the tarball does not ship, and there is no " +
+        "`sourcesContent`, so no consumer can resolve them. TD-444 dropped " +
+        "the bundled brain's only; TD-520 widened that to the cli's own by " +
+        "operator decision, 2026-12-17. Restore the " +
+        '`"!dist/**/*.js.map"` negation in cli/package.json `files`.',
     ).toEqual([]);
   }, PACK_TIMEOUT_MS);
 
   it("still ships the vendored .js those maps described", () => {
-    // The glob-typo inverse, TD-443's shape: `!dist/brain-mcp-server/**/*.js*`
-    // would take the whole compiled brain along with its maps and the pin
-    // above would stay GREEN on a far larger regression. The FR-238 presence
-    // pins would fire too, but without naming the cause; this one does.
+    // The inverse guard: a glob typo, `!dist/**/*.js*`, would take the code
+    // with the maps, and the pin above would stay green.
     const compiled = [...packedPaths()].filter(
       (p) => p.startsWith("dist/brain-mcp-server/dist/") && p.endsWith(".js"),
     );
     expect(
       compiled.length,
-      "the compiled brain is gone from the tarball. TD-444 excluded source " +
+      "the compiled brain is gone from the tarball. TD-520 excludes source " +
         "MAPS only; if this is red, the exclusion glob widened past `.js.map` " +
         "and took the `.js` with it.",
     ).toBeGreaterThan(0);
   }, PACK_TIMEOUT_MS);
 
-  it("still ships cli's OWN .js.map — the scope boundary is a decision, not a glob accident", () => {
-    // The pin that makes "cli keeps its maps" a GATE rather than a sentence.
-    // Widen the negation to `!dist/**/*.js.map` and test 1 cannot see the
-    // loss (it filters on the brain prefix); this one reds on
-    // `dist/index.js.map` (M4 in the TD-444 row). `dist/index.js.map` is the
-    // CLI entrypoint's own map — the one name that survives any module
-    // rename under lib/ — and the `some` beside it keeps the relation honest
-    // if that file is ever renamed.
+  it("still ships dist/index.js and every other .js on disk under cli/dist", () => {
+    // Every file, not one name: a rule that drops only `dist/lib/**/*.js`
+    // leaves `dist/index.js` and the vendored brain in place.
     const paths = packedPaths();
     expect(
-      paths.has("dist/index.js.map"),
-      "cli's own entrypoint map `dist/index.js.map` is no longer in the " +
-        "tarball. TD-444's negation is scoped to dist/brain-mcp-server/ by " +
-        "operator decision (2026-09-06); a `!dist/**/*.js.map` spelling, or " +
-        "`sourceMap: false` in cli/tsconfig.json, widened the drop past that " +
-        "scope.",
+      paths.has("dist/index.js"),
+      "the CLI entrypoint `dist/index.js` is not in the tarball.",
     ).toBe(true);
+
+    const cliRoot = join(__dirname, "..", "..");
+    const missing: string[] = [];
+    const walk = (rel: string): void => {
+      for (const entry of readdirSync(join(cliRoot, rel), { withFileTypes: true })) {
+        const child = `${rel}/${entry.name}`;
+        // The one directory `files` excludes; postinstall restores it.
+        if (child === "dist/brain-mcp-server/node_modules") continue;
+        if (entry.isDirectory()) walk(child);
+        else if (child.endsWith(".js") && !paths.has(child)) missing.push(child);
+      }
+    };
+    walk("dist");
     expect(
-      [...paths].some(
-        (p) => p.endsWith(".js.map") && !p.startsWith(VENDORED_BRAIN_PREFIX),
-      ),
-      "no cli-own `.js.map` ships at all — the path scope of TD-444's " +
-        "exclusion has been lost.",
-    ).toBe(true);
+      missing,
+      "these `.js` files are built but not packed. A negation in " +
+        "cli/package.json `files` is too wide (TD-520 excludes `.js.map` only).",
+    ).toEqual([]);
   }, PACK_TIMEOUT_MS);
 
-  it("keeps `sourceMap` ON in the brain's tsconfig — the CHANGELOG sentence's durable half", () => {
-    // TD-443's third-test pattern. Both packlist pins above are OUTCOME pins:
-    // flip `sourceMap` to false, rebuild, delete the negation — no map is
-    // emitted, none packs, test 1 stays green, the `.js` still ship. The
-    // tarball is still correct; the shipped cli/CHANGELOG.md sentence
-    // "`sourceMap` stays on and every map stays on disk" is FALSE with the
-    // suite green. This pin reads SOURCE, so it fires without a build. The
-    // on-disk half is deliberately NOT pinned: `brain-mcp-server/dist` is
-    // gitignored, so a count there measures whether someone built the brain.
-    const tsconfigPath = join(
-      __dirname,
-      "..",
-      "..",
-      "..",
-      "brain-mcp-server",
-      "tsconfig.json",
-    );
-    const raw = readFileSync(tsconfigPath, "utf8");
-    let opts: Record<string, unknown>;
-    try {
-      opts = (JSON.parse(raw) as { compilerOptions: Record<string, unknown> })
-        .compilerOptions;
-    } catch {
-      throw new Error(
-        "brain-mcp-server/tsconfig.json is no longer plain JSON and this pin " +
-          "parses it with JSON.parse (the TD-443 pin has the same shape). " +
-          "Teach both a tolerant parser — do not delete either.",
-      );
+  it("keeps `sourceMap` ON in both tsconfigs", () => {
+    // Without this, the first pin could pass because maps are no longer built.
+    // It reads SOURCE, so it needs no build. The maps on disk are not pinned:
+    // `dist` is gitignored, so that would only measure who has built it.
+    const repoRoot = join(__dirname, "..", "..", "..");
+    for (const pkg of ["brain-mcp-server", "cli"]) {
+      const raw = readFileSync(join(repoRoot, pkg, "tsconfig.json"), "utf8");
+      let opts: Record<string, unknown>;
+      try {
+        opts = (JSON.parse(raw) as { compilerOptions: Record<string, unknown> })
+          .compilerOptions;
+      } catch {
+        throw new Error(
+          `${pkg}/tsconfig.json is no longer plain JSON and this pin parses ` +
+            "it with JSON.parse (the TD-443 pin has the same shape). Teach " +
+            "both a tolerant parser — do not delete either.",
+        );
+      }
+      expect(
+        opts.sourceMap,
+        `${pkg}/tsconfig.json no longer sets \`sourceMap: true\`. TD-444 and ` +
+          "TD-520 took the maps out of the PACKLIST and left the compiler " +
+          "alone, so that a repo checkout keeps its maps and the recovery " +
+          "step in docs/SETUP_GUIDE.md works.",
+      ).toBe(true);
     }
-    expect(
-      opts.sourceMap,
-      "brain-mcp-server/tsconfig.json no longer sets `sourceMap: true`. " +
-        "TD-444 excluded the vendored `.js.map` from the PACKLIST and left " +
-        "the compiler alone on purpose, so that in-repo debugging keeps its " +
-        "maps; turning the flag off is a DIFFERENT change (the brief's Out " +
-        "of Scope), and on its own it leaves every packlist pin in this file " +
-        "green while making the shipped TD-444 CHANGELOG entry false.",
-    ).toBe(true);
   });
 });
 

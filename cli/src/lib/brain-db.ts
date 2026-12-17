@@ -3187,7 +3187,7 @@ export function readOutputCounts(outputExpr: string): number | null {
 // A NOTE ON WHERE THE PROSE LIVES IN THIS FILE, because it looks uneven and is
 // not. `tsc` ERASES a type-only declaration together with its JSDoc but
 // PRESERVES a comment on a function or a const into `dist/` — and `cli/dist` is
-// packed, so a function docblock is paid for TWICE (`.js` and `.js.map`)
+// packed, so a function docblock is paid for ONCE, in the `.js`, and that counts
 // against `tarball.test.ts`'s asserted packed-size ceiling. TD-423 trimmed the
 // function docblocks below and moved their content up here and onto the
 // interfaces, where it is free. Read the interfaces for the argument; the
