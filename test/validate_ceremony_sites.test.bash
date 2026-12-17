@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" || exit 2
 # validate_ceremony_sites.test.bash — FR-268. Tests for the authoring control
-# scripts/validate_ceremony_sites.sh over the four ceremony skills'
+# scripts/validate_ceremony_sites.sh over the six ceremony skills'
 # `igris ceremony start|stop --name <n>` call sites.
 #
 # Why a guard and not prose: a ceremony's cost is a brain-timed pair written
@@ -23,8 +23,8 @@ SKILLS="$IGRIS_ROOT/core/skills"
 setup() {
   [ -f "$GUARD" ] || { echo "guard not found at $GUARD"; return 1; }
   SCRATCH="$(mktemp -d "${BATS_TMPDIR:-/tmp}/ces.XXXXXX")"
-  # A verbatim copy of the four skills, the shape the guard reads.
-  for s in boot rest register hunt; do
+  # A verbatim copy of the six skills, the shape the guard reads.
+  for s in boot rest register hunt "do" shape; do
     mkdir -p "$SCRATCH/skills/$s"
     cp "$SKILLS/$s/SKILL.md" "$SCRATCH/skills/$s/SKILL.md"
   done
@@ -35,16 +35,16 @@ teardown() {
   cleanup_test_temp_dir
 }
 
-@test "(G) the real skill tree passes with 4 skills and 8 sites" {
+@test "(G) the real skill tree passes with 6 skills and 12 sites" {
   run /bin/bash "$GUARD"
   [ "$status" -eq 0 ] || return 1
-  [ "$output" = "OK: 4 skills, 8 sites" ] || return 1
+  [ "$output" = "OK: 6 skills, 12 sites" ] || return 1
 }
 
 @test "(G2) an explicit skills-dir argument is honoured (same verdict on a verbatim copy)" {
   run /bin/bash "$GUARD" "$SCRATCH/skills"
   [ "$status" -eq 0 ] || return 1
-  [ "$output" = "OK: 4 skills, 8 sites" ] || return 1
+  [ "$output" = "OK: 6 skills, 12 sites" ] || return 1
 }
 
 # -----------------------------------------------------------------------------
@@ -60,7 +60,7 @@ teardown() {
   run /bin/bash "$GUARD" "$SCRATCH/skills"
   [ "$status" -eq 1 ] || return 1
   [[ "$output" == *"boot/SKILL.md:0 -> no stop site"* ]] || return 1
-  [[ "$output" == *"FAIL: 4 skills, 7 sites, 1 violation(s)"* ]] || return 1
+  [[ "$output" == *"FAIL: 6 skills, 11 sites, 1 violation(s)"* ]] || return 1
 }
 
 # -----------------------------------------------------------------------------
@@ -181,7 +181,7 @@ teardown() {
   run /bin/bash "$GUARD" "$SCRATCH/skills"
   [ "$status" -eq 1 ] || return 1
   [[ "$output" == *"brief-open site must carry --skill hunt"* ]] || return 1
-  [[ "$output" == *"FAIL: 4 skills, 8 sites, 1 violation(s)"* ]] || return 1
+  [[ "$output" == *"FAIL: 6 skills, 12 sites, 1 violation(s)"* ]] || return 1
 }
 
 @test "(R8b) hunt's start with --skill do -> FAIL (the skill must be the skill's own dir)" {
@@ -208,14 +208,131 @@ teardown() {
   [[ "$output" == *"hunt/SKILL.md:0 -> no stop site"* ]] || return 1
 }
 
-@test "(C) a comment-only line added to every skill -> still OK: 4 skills, 8 sites" {
-  for s in boot rest register hunt; do
+# -----------------------------------------------------------------------------
+# (R10) FR-279: /do's stop site deleted.
+# -----------------------------------------------------------------------------
+@test "(R10) do's stop line deleted -> FAIL: 6 skills, 11 sites" {
+  f="$SCRATCH/skills/do/SKILL.md"
+  [ "$(grep -c 'igris ceremony stop --name brief-open --skill do ' "$f")" -eq 1 ] || return 1
+  grep -v 'igris ceremony stop --name brief-open --skill do ' "$f" > "$SCRATCH/m.md" && mv "$SCRATCH/m.md" "$f"
+  [ "$(grep -c 'igris ceremony stop --name brief-open --skill do ' "$f")" -eq 0 ] || return 1
+
+  run /bin/bash "$GUARD" "$SCRATCH/skills"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *"do/SKILL.md:0 -> no stop site"* ]] || return 1
+  [[ "$output" == *"FAIL: 6 skills, 11 sites, 1 violation(s)"* ]] || return 1
+}
+
+# -----------------------------------------------------------------------------
+# (R11) FR-279: /shape's start moved below its first `igris_brief_get`.
+# -----------------------------------------------------------------------------
+@test "(R11) shape's start below igris_brief_get -> FAIL 'start site must be above'" {
+  f="$SCRATCH/skills/shape/SKILL.md"
+  start_ln="$(grep -n 'igris ceremony start --name shape ' "$f" | cut -d: -f1)"
+  get_ln="$(grep -n '^1\. `igris_brief_get`' "$f" | cut -d: -f1)"
+  [ "$start_ln" -lt "$get_ln" ] || return 1
+  line="$(sed -n "${start_ln}p" "$f")"
+  awk -v del="$start_ln" -v after="$get_ln" -v text="$line" \
+    'NR==del {next} {print} NR==after {print text}' "$f" > "$SCRATCH/m.md" && mv "$SCRATCH/m.md" "$f"
+  [ "$(grep -n 'igris ceremony start --name shape ' "$f" | cut -d: -f1)" -eq "$get_ln" ] || return 1
+
+  run /bin/bash "$GUARD" "$SCRATCH/skills"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *"start site must be above the first 'igris_brief_get' line"* ]] || return 1
+}
+
+# -----------------------------------------------------------------------------
+# (R12) FR-279: /shape's stop directly under its last heading, above the steps.
+# -----------------------------------------------------------------------------
+@test "(R12) shape's stop above its last step -> FAIL 'stop site must be below'" {
+  f="$SCRATCH/skills/shape/SKILL.md"
+  stop_ln="$(grep -n 'igris ceremony stop --name shape ' "$f" | cut -d: -f1)"
+  head_ln="$(grep -n '^## 7\. Hand over' "$f" | cut -d: -f1)"
+  [ "$head_ln" -lt "$stop_ln" ] || return 1
+  line="$(sed -n "${stop_ln}p" "$f")"
+  awk -v del="$stop_ln" -v after="$head_ln" -v text="$line" \
+    'NR==del {next} {print} NR==after {print text}' "$f" > "$SCRATCH/m.md" && mv "$SCRATCH/m.md" "$f"
+  [ "$(grep -n 'igris ceremony stop --name shape ' "$f" | cut -d: -f1)" -eq "$((head_ln + 1))" ] || return 1
+
+  run /bin/bash "$GUARD" "$SCRATCH/skills"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *"stop site must be below 'Print the next command'"* ]] || return 1
+}
+
+# -----------------------------------------------------------------------------
+# (R13-R15) FR-279: each bound of /do's rule. R10 covers a deleted stop only.
+# move_line <file> <line> <after>: the line moved to just below line <after>.
+# -----------------------------------------------------------------------------
+move_line() {
+  local text; text="$(sed -n "$2p" "$1")"
+  awk -v del="$2" -v after="$3" -v text="$text" \
+    'NR==del {next} {print} NR==after {print text}' "$1" > "$SCRATCH/m.md" && mv "$SCRATCH/m.md" "$1"
+}
+
+@test "(R13) do's start below its first igris_brief_get -> FAIL 'start site must be above'" {
+  f="$SCRATCH/skills/do/SKILL.md"
+  start_ln="$(grep -n 'igris ceremony start --name brief-open --skill do ' "$f" | cut -d: -f1)"
+  get_ln="$(grep -n '^1\. `igris_brief_get`' "$f" | cut -d: -f1)"
+  [ "$start_ln" -lt "$get_ln" ] || return 1
+  move_line "$f" "$start_ln" "$get_ln"
+  [ "$(grep -n 'igris ceremony start --name brief-open --skill do ' "$f" | cut -d: -f1)" -eq "$get_ln" ] || return 1
+
+  run /bin/bash "$GUARD" "$SCRATCH/skills"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *"do/SKILL.md"*"start site must be above the first 'igris_brief_get' line"* ]] || return 1
+}
+
+@test "(R14) do's stop above the instance-state step -> FAIL 'stop site must be below'" {
+  f="$SCRATCH/skills/do/SKILL.md"
+  stop_ln="$(grep -n 'igris ceremony stop --name brief-open --skill do ' "$f" | cut -d: -f1)"
+  state_ln="$(grep -n -- '--current-brief {ID}' "$f" | head -1 | cut -d: -f1)"
+  [ "$state_ln" -lt "$stop_ln" ] || return 1
+  move_line "$f" "$stop_ln" "$((state_ln - 1))"
+  [ "$(grep -n 'igris ceremony stop --name brief-open --skill do ' "$f" | cut -d: -f1)" -eq "$state_ln" ] || return 1
+
+  run /bin/bash "$GUARD" "$SCRATCH/skills"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *"do/SKILL.md"*"stop site must be below '--current-brief {ID}'"* ]] || return 1
+}
+
+@test "(R15) do's stop below '## 2. Check the premise' -> FAIL 'stop site must be above'" {
+  f="$SCRATCH/skills/do/SKILL.md"
+  stop_ln="$(grep -n 'igris ceremony stop --name brief-open --skill do ' "$f" | cut -d: -f1)"
+  head_ln="$(grep -n '^## 2\. Check the premise' "$f" | cut -d: -f1)"
+  [ "$stop_ln" -lt "$head_ln" ] || return 1
+  move_line "$f" "$stop_ln" "$head_ln"
+  [ "$(grep -n 'igris ceremony stop --name brief-open --skill do ' "$f" | cut -d: -f1)" -eq "$head_ln" ] || return 1
+
+  run /bin/bash "$GUARD" "$SCRATCH/skills"
+  [ "$status" -eq 1 ] || return 1
+  [[ "$output" == *"do/SKILL.md"*"stop site must be above '## 2. Check the premise'"* ]] || return 1
+}
+
+# -----------------------------------------------------------------------------
+# (T) FR-279: the pre-commit hook runs this guard when any of the six skills is
+# staged, and not for other files.
+# -----------------------------------------------------------------------------
+@test "(T) the pre-commit trigger: each of the six SKILL.md files; nothing else" {
+  local hook="$IGRIS_ROOT/core/git-hooks/pre-commit" block="$SCRATCH/trigger.sh" s f
+  sed -n '/^if \[ -f "\$REPO_ROOT\/scripts\/validate_ceremony_sites\.sh" \]; then$/,/^fi$/p' "$hook" > "$block"
+  [ "$(grep -c 'needs_ceremony_sites_check=1' "$block")" -eq 1 ] || { echo "trigger block not found"; return 1; }
+  triggers() { REPO_ROOT="$IGRIS_ROOT" staged="$1" bash -c '. "$1"; [ "${needs_ceremony_sites_check:-0}" = 1 ]' x "$block"; }
+  for s in boot rest register hunt "do" shape; do
+    triggers "README.md"$'\n'"core/skills/$s/SKILL.md" || { echo "does not trigger: $s"; return 1; }
+  done
+  for f in README.md core/skills/do/review-and-land.md core/skills/dox/SKILL.md core/skills/search/SKILL.md; do
+    ! triggers "$f" || { echo "triggers: $f"; return 1; }
+  done
+}
+
+@test "(C) a comment-only line added to every skill -> still OK: 6 skills, 12 sites" {
+  for s in boot rest register hunt "do" shape; do
     printf '\n<!-- FR-268 control line: no site here -->\n' >> "$SCRATCH/skills/$s/SKILL.md"
   done
   [ "$(grep -c 'FR-268 control line' "$SCRATCH/skills/boot/SKILL.md")" -eq 1 ] || return 1
   run /bin/bash "$GUARD" "$SCRATCH/skills"
   [ "$status" -eq 0 ] || return 1
-  [ "$output" = "OK: 4 skills, 8 sites" ] || return 1
+  [ "$output" = "OK: 6 skills, 12 sites" ] || return 1
 }
 
 @test "(E) unreadable skills dir -> exit 2" {
@@ -223,7 +340,7 @@ teardown() {
   [ "$status" -eq 2 ] || return 1
 }
 
-@test "(E2) a skills dir missing one of the four skills -> exit 2" {
+@test "(E2) a skills dir missing one of the six skills -> exit 2" {
   rm "$SCRATCH/skills/register/SKILL.md"
   run /bin/bash "$GUARD" "$SCRATCH/skills"
   [ "$status" -eq 2 ] || return 1

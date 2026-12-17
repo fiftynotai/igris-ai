@@ -143,15 +143,16 @@ set -e
 #       skill prose. HARD-fails — clean-tree output is one `OK: <n> sites`.
 #   - validate_ceremony_sites.sh  (FR-268)
 #       Triggers if: core/skills/boot/SKILL.md OR core/skills/rest/SKILL.md OR
-#                    core/skills/register/SKILL.md OR core/skills/hunt/SKILL.md
+#                    core/skills/register/SKILL.md OR core/skills/hunt/SKILL.md OR
+#                    core/skills/do/SKILL.md OR core/skills/shape/SKILL.md
 #                    is staged.
-#       Authoring control over the four ceremony skills' `igris ceremony
+#       Authoring control over the six ceremony skills' `igris ceremony
 #       start|stop --name <n>` call sites: exactly one start and one stop per
 #       skill, named for that skill's ceremony, the start above the first
 #       executable step and the stop below the last (heading-anchored), and
 #       never inside an igris_agent_event window. A ceremony's cost is a
 #       brain-timed pair written by a VERB; this keeps the skill calling it.
-#       HARD-fails — clean-tree output is `OK: 4 skills, 8 sites`.
+#       HARD-fails — clean-tree output is `OK: 6 skills, 12 sites`.
 #   - validate_harness_tier_claims.sh  (TD-367)
 #       Triggers if: harness-manifest.json OR README.md OR cli/README.md OR
 #                    docs/multi-cli.md OR docs/SETUP_GUIDE.md OR
@@ -857,13 +858,13 @@ if [ -f "$REPO_ROOT/scripts/validate_hunt_agent_event_sites.sh" ]; then
   fi
 fi
 
-# FR-268: trigger the ceremony-site guard on the four skills that carry a
+# FR-268: trigger the ceremony-site guard on the six skills that carry a
 # ceremony pair. The verb's allowlist (cli/src/verbs/ceremony.ts) and this
 # validator's rule table are the two places a ceremony is named; a skill that
 # loses or moves a site would otherwise ship green and the record would gain
 # a silent gap (visible only a week later as `unpaired` in `igris kpi`).
 if [ -f "$REPO_ROOT/scripts/validate_ceremony_sites.sh" ]; then
-  if echo "$staged" | grep -qE '^core/skills/(boot|rest|register|hunt)/SKILL\.md$'; then
+  if echo "$staged" | grep -qE '^core/skills/(boot|rest|register|hunt|do|shape)/SKILL\.md$'; then
     needs_ceremony_sites_check=1
   fi
 fi

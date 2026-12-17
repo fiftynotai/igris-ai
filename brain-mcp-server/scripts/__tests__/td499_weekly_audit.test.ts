@@ -123,6 +123,14 @@ function seedBrain(path: string): void {
   // FR-40: Done under igris-ai with no file; its file (with a record) is under 'other'.
   brief.run(PROJECT, 'FR-40', 'Done', 'S', '2026-12-02 10:00:00');
   done('FR-40', content('FR-40', '', '| 2026-12-01 12:00 | orchestrator | independence: none (operator accepted) |\n'), 'S', '2026-12-02 10:00:00', 'other');
+  // FR-50: /do's fix after the last review (a BUILDING mark). FR-51: its control, a REVIEWING mark.
+  // FR-52: an orchestrator stop is not a mark. FR-53: a record in neither known wording.
+  for (const id of ['FR-50', 'FR-51', 'FR-52']) done(id);
+  done('FR-53', content('FR-53', '', '| 2026-12-01 12:00 | operator | independence: none |\n'));
+  // FR-54: the heading and the record are only quoted, above the real Agent Log.
+  done('FR-54', content('FR-54', 'Write a row under the `## Agent Log` heading, for example\n`| t | operator | independence: none (operator accepted) |`.', ''));
+  // FR-55: a record under a `### Agent Log` heading, a shape that real briefs use.
+  done('FR-55', '# FR-55: fixture\n\n## Problem\nfixture problem.\n\n### Agent Log\n\n| Time | Agent | Event |\n|---|---|---|\n| 2026-12-01 12:00 | operator | independence: none (operator accepted) |\n');
   // misc.1: not a brief id (no closing lookup), effort NULL.
   done('misc.1', content('misc.1'), null);
   // AC4 sizes (not Done, so never in section 1).
@@ -190,6 +198,12 @@ function seedBrain(path: string): void {
   e('FR-35', 'mender', 'stop', null, '12:00'); e('FR-35', 'warden', 'stop', 'REVIEWING', '12:00');
   // FR-39: no build row at all; any counted review qualifies.
   e('FR-39', 'warden', 'stop', 'REVIEWING', '11:00');
+  // FR-50..52: built by the session itself; warden passes at 11:00, then one orchestrator row.
+  for (const [id, type, phase] of [['FR-50', 'start', 'BUILDING'], ['FR-51', 'start', 'REVIEWING'], ['FR-52', 'stop', 'BUILDING']] as const) {
+    e(id, 'orchestrator', 'start', 'BUILDING', '10:00');
+    e(id, 'warden', 'stop', 'REVIEWING', '11:00');
+    e(id, 'orchestrator', type, phase, '12:00');
+  }
   // FR-17 (Done out of window): filtered and unresolvable stops OUTSIDE the window
   // are not in the window's diagnostics.
   e('FR-17', 'sentinel', 'stop', 'SHADOW', '11:00', { day: '2026-11-20' });
@@ -378,7 +392,7 @@ describe('TD-499 §1 unreviewed closes (AC1)', () => {
     expect(auditError).toBeUndefined();
     // FR-30 sorts first: its Done date is the bare '2026-11-30'.
     expect(listed()).toEqual(['FR-30', 'FR-10', 'FR-12', 'FR-14', 'FR-15', 'FR-16', 'FR-19', 'FR-2', 'FR-29', 'FR-34',
-      'FR-35', 'FR-36', 'FR-40', 'FR-5', 'FR-6', 'FR-7', 'FR-9', 'misc.1']);
+      'FR-35', 'FR-36', 'FR-40', 'FR-5', 'FR-50', 'FR-54', 'FR-6', 'FR-7', 'FR-9', 'misc.1']);
   });
   it('T1 a warden stop after the last build: not listed', () => {
     expect(listed()).not.toContain('FR-1');
@@ -394,6 +408,11 @@ describe('TD-499 §1 unreviewed closes (AC1)', () => {
   });
   it('T1d forger in DOCUMENTING after the review is not a build anchor: not listed', () => {
     expect(listed()).not.toContain('FR-4');
+  });
+  it('T1e a /do BUILDING mark after the review is a build: listed; a REVIEWING mark or a stop is not', () => {
+    expect(row1('FR-50')?.last_build_at).toBe('2026-12-01 12:00:00');
+    expect(listed()).not.toContain('FR-51');
+    expect(listed()).not.toContain('FR-52');
   });
   it('T2 no reviewer event: listed, effort folded, no closing commit', () => {
     expect(row1('FR-5')).toMatchObject({ size: 'S', raw_effort: 'S', note: '', closing_sha: '(none on develop)' });
@@ -428,11 +447,23 @@ describe('TD-499 §1 unreviewed closes (AC1)', () => {
   it('T2g a Done brief outside the window is not read', () => {
     expect(listed()).not.toContain('FR-17');
   });
-  it('T3 independence: operator — not in §1, not in §2', () => {
+  it('T3 independence: operator — not in §1, in §2 as solo', () => {
     expect(listed()).not.toContain('FR-11');
     const ids2 = audit.no_review.map((r) => r.brief_id);
-    expect(ids2).not.toContain('FR-11');
+    expect(audit.no_review.find((r) => r.brief_id === 'FR-11')?.kind).toBe('solo');
     for (const id of ['FR-29', 'FR-33', 'FR-40']) expect(ids2, id).not.toContain(id);
+  });
+  it('T3c a record in another wording leaves §1 but is named in §2, so no record hides a brief', () => {
+    expect(listed()).not.toContain('FR-53');
+    expect(audit.no_review.find((r) => r.brief_id === 'FR-53')?.kind).toBe('other');
+  });
+  it('T3d a record quoted under a quoted heading is not a record: listed in §1, absent from §2', () => {
+    expect(listed()).toContain('FR-54');
+    expect(audit.no_review.map((r) => r.brief_id)).not.toContain('FR-54');
+  });
+  it('T3e a record under a `### Agent Log` heading is read: not in §1, in §2 as no-review', () => {
+    expect(listed()).not.toContain('FR-55');
+    expect(audit.no_review.find((r) => r.brief_id === 'FR-55')?.kind).toBe('no-review');
   });
   it('T3b independence quoted only in prose, not in the Agent Log: listed', () => {
     expect(listed()).toContain('FR-12');
@@ -457,12 +488,15 @@ describe('TD-499 §1 unreviewed closes (AC1)', () => {
   });
 });
 
-describe('TD-499 §2 --no-review uses (AC2)', () => {
+describe('TD-499 §2 closes without a fresh reviewer (AC2; FR-279 AC17)', () => {
   it('T4 independence: none (operator accepted) is listed with its closing sha, and not in §1', () => {
     // FR-32 (bare-date since boundary) first; FR-13's MOST RECENT closing commit.
     expect(audit.no_review).toEqual([
-      { brief_id: 'FR-32', updated_at: '2026-11-30', closing_sha: '(none on develop)' },
-      { brief_id: 'FR-13', updated_at: '2026-12-02 10:00:00', closing_sha: sha.c13b },
+      { brief_id: 'FR-32', updated_at: '2026-11-30', kind: 'no-review', closing_sha: '(none on develop)' },
+      { brief_id: 'FR-11', updated_at: '2026-12-02 10:00:00', kind: 'solo', closing_sha: '(none on develop)' },
+      { brief_id: 'FR-13', updated_at: '2026-12-02 10:00:00', kind: 'no-review', closing_sha: sha.c13b },
+      { brief_id: 'FR-53', updated_at: '2026-12-02 10:00:00', kind: 'other', closing_sha: '(none on develop)' },
+      { brief_id: 'FR-55', updated_at: '2026-12-02 10:00:00', kind: 'no-review', closing_sha: '(none on develop)' },
     ]);
     expect(listed()).not.toContain('FR-13');
   });
@@ -992,11 +1026,11 @@ describe('TD-499 CLI', { timeout: 30_000 }, () => {
   it('T15 the markdown carries the header contract and the four sections', () => {
     const md = renderAuditMarkdown(audit);
     for (const s of ['query_only=1', 'Blind spot', 'JUDGMENT', 'unattributed-review', 'DOCUMENTING',
-      '## 1. Unreviewed closes', '## 2. --no-review uses', '## 3. Brief-less commits', '## 4. Diffstat vs registered size',
+      '## 1. Unreviewed closes', '## 2. Closes without a fresh reviewer', '## 3. Brief-less commits', '## 4. Diffstat vs registered size',
       '## Diagnostics', `HEAD ${sha.late}`, '(none on develop)', 'OVER(>10)',
       '- Window: 2026-11-30 .. 2026-12-07 (UTC, until exclusive)',
       `- Generated: ${audit.generated_at}`,
-      '## 1. Unreviewed closes (18)', '## 2. --no-review uses (2)', '## 3. Brief-less commits (5)',
+      '## 1. Unreviewed closes (20)', '## 2. Closes without a fresh reviewer (5)', '## 3. Brief-less commits (5)',
       '## 4. Diffstat vs registered size (15)',
       'reviewer stops excluded by the phase or shadow filter in window: 6',
       'reviewer stops with unresolvable project in window: 3',
@@ -1005,14 +1039,14 @@ describe('TD-499 CLI', { timeout: 30_000 }, () => {
       // One full row per section (cell escaping, short shas, effort cell, shared(n)).
       '| misc.1 | 2026-12-02 10:00:00 | (none) (null) | (no build row) | (not a brief id) |  |',
       '| FR-5 | 2026-12-02 10:00:00 | S (S) | 2026-12-01 10:00:00 | (none on develop) |  |',
-      `| FR-13 | 2026-12-02 10:00:00 | ${short(sha.c13b)} |`,
+      `| FR-13 | no-review | 2026-12-02 10:00:00 | ${short(sha.c13b)} |`,
       `| ${short(sha.ten)} | ${chore('ten')?.date} | chore: ten \\| c | 10 | 0 | 1 |  |  |`,
       `| ${short(sha.start)} | FR-27 FR-28 shared(2) | 400 | M | M, S | ok |`]) {
       expect(md, s).toContain(s);
     }
   });
   it('T15b an empty section renders (none)', () => {
-    expect(renderAuditMarkdown({ ...audit, no_review: [] })).toContain('## 2. --no-review uses (0)\n(none)');
+    expect(renderAuditMarkdown({ ...audit, no_review: [] })).toContain('## 2. Closes without a fresh reviewer (0)\n(none)');
   });
   it('T16 --json emits the audit object', () => {
     let out = '';

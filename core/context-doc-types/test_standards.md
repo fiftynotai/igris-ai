@@ -37,8 +37,8 @@ Testing decisions the project stands by (a chosen runner, a mock-vs-real policy,
 rejected approach) — each with its why.
 
 ## Reviewer checks
-Optional; omit it if the project has none. `/hunt` reads it, up to the next
-`## ` heading, when it opens a review worktree for the tester and reviewer:
+Optional; omit it if the project has none. `/hunt` and `/do` read it, up to the next
+`## ` heading, when they open a review worktree for the tester and reviewer:
 - `Review worktree links: <path>...` — gitignored dependency or build
   directories (for example `node_modules`) linked into the review worktree from
   the main checkout, so suites can run there without an install.

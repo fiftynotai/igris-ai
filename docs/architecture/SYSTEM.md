@@ -106,7 +106,7 @@ These are intentional, not bugs — documented openly because a stated limitatio
 stateDiagram-v2
     [*] --> Draft
     Draft --> Ready: info filled
-    Ready --> InProgress: /hunt or manual claim
+    Ready --> InProgress: /do, /hunt or manual claim
     InProgress --> Done: phases complete
     Done --> Archived: /archive
     InProgress --> Blocked: max retries
@@ -143,14 +143,16 @@ flowchart LR
     APPROVAL --> BUILDING
     PLANNING -->|"S/M"| BUILDING
     BUILDING --> TESTING
-    TESTING -->|"fail, retry &lt; 3"| BUILDING
-    TESTING -->|"retry ≥ 3"| BLOCKED
+    TESTING -->|"fail, testing count &lt; 3"| BUILDING
+    TESTING -->|"fail with only record findings, testing count &lt; 3: edits applied, narrow re-check"| TESTING
+    TESTING -->|"fail, testing count ≥ 3"| BLOCKED
     TESTING -->|"no verdict, or review-worktree check failed"| BLOCKED
     TESTING -->|"pass"| REVIEWING
-    REVIEWING -->|"reject, retry &lt; 2"| BUILDING
-    REVIEWING -->|"reject, retry ≥ 2"| BLOCKED
-    REVIEWING -->|"approve with edits, retry &lt; 2: edits applied, narrow re-check"| REVIEWING
-    REVIEWING -->|"approve with edits, retry ≥ 2"| BLOCKED
+    REVIEWING -->|"reject, review count &lt; 2"| BUILDING
+    BUILDING -->|"after a review fix: narrow re-check"| REVIEWING
+    REVIEWING -->|"reject, review count ≥ 2"| BLOCKED
+    REVIEWING -->|"approve with edits, review count &lt; 2: edits applied, narrow re-check"| REVIEWING
+    REVIEWING -->|"approve with edits, review count ≥ 2"| BLOCKED
     REVIEWING -->|"no verdict, or review-worktree check failed"| BLOCKED
     REVIEWING -->|"approve + docs"| DOCUMENTING
     REVIEWING -->|"approve, no docs"| COMMITTING
@@ -158,7 +160,9 @@ flowchart LR
     COMMITTING --> COMPLETE
 ```
 
-Agents per phase: `PLANNING` → architect; `BUILDING` → forger; `TESTING` → sentinel (with mender on self-heal diagnosis; orchestrator applies the suggested fix); `REVIEWING` → warden; `DOCUMENTING` → `/document` skill (orchestrator-level, not delegated to an agent). `COMMITTING` is owned by the orchestrator, not forger (see L-248, PI-004). Full state-machine reference: `core/skills/hunt/SKILL.md`.
+Agents per phase: `PLANNING` → architect; `BUILDING` → forger; `TESTING` → sentinel (with mender first for a `mechanism` finding); `REVIEWING` → warden; `DOCUMENTING` → `/document` skill (orchestrator-level, not delegated to an agent). `COMMITTING` is owned by the orchestrator, not forger (see L-248, PI-004). The finding's tag decides the fix and the re-check, and testing and review have separate counts: `core/docs/verdict-policy.md`. Full state-machine reference: `core/skills/hunt/SKILL.md`.
+
+**`/do` and `/shape` (FR-279).** `/do` is the shorter route for XS, S and M briefs: the session builds, warden reviews in a review worktree on another model, sentinel joins by the triggers in `core/skills/do/review-and-land.md`, and `core/scripts/land_commit.sh` merges the commit into the local integration branch before the brief is Done. L and XL briefs, and release, schema and security work, go to `/hunt`. `/shape` decides and plans a brief without code and sets it Ready.
 
 **Escape hatches** (one-shot, never `export`, loud + event-logged):
 - `IGRIS_BYPASS_BRIEF_GATE=1` — bypass the brief-gate hook for one command.
@@ -276,7 +280,7 @@ Each agent's own CONTEXT PROTOCOL (in `core/agents/<name>.md`) names the context
 
 | Group | Skills |
 |-------|--------|
-| **Lifecycle** | `/setup`, `/boot`, `/rest`, `/hunt`, `/igris-doctor` |
+| **Lifecycle** | `/setup`, `/boot`, `/rest`, `/shape`, `/do`, `/hunt`, `/igris-doctor` |
 | **Brief management** | `/register`, `/archive`, `/scan` |
 | **Documentation & quality** | `/document`, `/audit`, `/ground` |
 | **Knowledge & reuse** | `/harvest`, `/promote`, `/reuse` |
@@ -298,7 +302,7 @@ still projects exactly as before.
 
 | Tier | Skills | Meaning |
 |------|--------|---------|
-| **essential** (13) | `/boot`, `/rest`, `/register`, `/hunt`, `/scan`, `/archive`, `/harvest`, `/promote`, `/reuse`, `/ground`, `/sync`, `/igris-doctor`, `/ops` | The core workflow, diagnostics, and cross-project command center — shipped to every default install (FR-191's filter target). |
+| **essential** (17) | `/setup`, `/boot`, `/rest`, `/register`, `/shape`, `/do`, `/hunt`, `/scan`, `/search`, `/archive`, `/harvest`, `/promote`, `/reuse`, `/ground`, `/sync`, `/igris-doctor`, `/ops` | The core workflow, diagnostics, and cross-project command center — shipped to every default install (FR-191's filter target). |
 | **opt-in** (8) | `/team`, `/audit`, `/document`, `/release`, `/ideate`, `/migrate-analyze`, `/visualize`, `/handoff` | Useful but not core — distributed opt-in (FR-206's channel target); FR-205 only classifies them, does NOT remove them from projection. |
 | **personal** (1) | `fifty-kit` | Machine/operator-personal; moved out of `core/skills/` to the FR-155 project-scoped personal overlay (no longer in consumer projection). |
 | **pending** (1) | `/onboard-harness` (TD-266) | Tiering DEFERRED to the owning brief — left untagged by FR-205. |
@@ -309,7 +313,7 @@ consumer skill surface and now lives only in the operator's personal overlay.
 
 ### 7.3 Orchestrator-delegates principle
 
-The orchestrator does not implement; it routes. On a `/hunt`, the orchestrator parses intent, loads the skill, and calls each agent via the `Agent` tool with the brief content + context files. Each agent completes and returns a structured result; the orchestrator evaluates and routes to the next phase. The full Subagent Delegation Protocol is the `delegation` module at `core/os/delegation.md`.
+On a `/hunt` the orchestrator does not implement; it routes. It parses intent, loads the skill, and calls each agent via the `Agent` tool with the brief content + context files. Each agent completes and returns a structured result; the orchestrator evaluates and routes to the next phase. On a `/do` the session builds the change itself, unless it is over the forger limits, and delegates the review. The full Subagent Delegation Protocol is the `delegation` module at `core/os/delegation.md`.
 
 ---
 

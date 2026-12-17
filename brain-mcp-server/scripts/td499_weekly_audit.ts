@@ -3,7 +3,7 @@
  * TD-499 — the weekly review-coverage audit (Phase 0-lite, REPORT §4.9).
  *
  * Three read-only lists over a window: (1) briefs closed without review,
- * (2) `--no-review` uses, (3) brief-less commits, plus (4) diffstat against the
+ * (2) closes without a fresh reviewer (`--no-review` and solo), (3) brief-less commits, plus (4) diffstat against the
  * registered size. It never gates anything (Phase 0-full is out of scope).
  *
  * READ-ONLY BY CONNECTION. The brain opens `{readonly: true, fileMustExist: true}`
@@ -63,8 +63,14 @@ function eventProject(a: string): string {
 
 /** The build anchor's agent set (A2: a DOCUMENTING-phase row is not a build). */
 const BUILD_AGENTS = "('forger', 'mender')";
+/**
+ * A build row: forger or mender outside DOCUMENTING, or the BUILDING mark that `/do` writes
+ * when the session itself builds (FR-279: agent orchestrator, start only). The outer
+ * parentheses matter: the fragment is joined to other conditions with AND.
+ */
 function isBuild(a: string): string {
-  return `${a}.agent IN ${BUILD_AGENTS} AND COALESCE(${a}.phase, '') <> 'DOCUMENTING'`;
+  return `((${a}.agent IN ${BUILD_AGENTS} AND COALESCE(${a}.phase, '') <> 'DOCUMENTING')
+             OR (${a}.agent = 'orchestrator' AND ${a}.event_type = 'start' AND ${a}.phase = 'BUILDING'))`;
 }
 
 /** AC8: a TD-501 shadow marker on metadata. */
@@ -87,11 +93,15 @@ function passesReviewFilter(a: string): string {
 
 /** The text from the first `## agent log` heading on, lowercased; '' without one. */
 function agentLogTail(c: string): string {
-  return `CASE WHEN instr(lower(${c}), '## agent log') > 0 THEN lower(substr(${c}, instr(lower(${c}), '## agent log'))) ELSE '' END`;
+  // Only a heading line counts: a brief that quotes "## Agent Log" in its text has no record there.
+  const text = `replace(char(10) || lower(${c}), char(10) || '### agent log', char(10) || '## agent log')`;
+  const at = `instr(${text}, char(10) || '## agent log')`;
+  return `CASE WHEN ${at} > 0 THEN substr(${text}, ${at}) ELSE '' END`;
 }
 
 const ANY_RECORD = "'| independence:'";
 const NO_REVIEW_RECORD = "'| independence: none (operator accepted)'";
+const SOLO_RECORD = "'| independence: operator'";
 
 // ---------------------------------------------------------------------------
 // The statements. Bind :project, :since, :until ('YYYY-MM-DD', until exclusive);
@@ -129,12 +139,17 @@ SELECT brief_id, done_at, size, raw_effort, last_build_at, unattributed_reviews,
  ORDER BY done_at, brief_id`,
 
   no_review: `
-SELECT bs.brief_id, bs.updated_at
-  FROM brief_status bs
-  JOIN brief_files bf ON bf.project = bs.project AND bf.brief_id = bs.brief_id
- WHERE bs.project = :project AND bs.updated_at >= :since AND bs.updated_at < :until
-   AND instr(${agentLogTail('bf.content')}, ${NO_REVIEW_RECORD}) > 0
- ORDER BY bs.updated_at, bs.brief_id`,
+WITH recorded AS (
+  SELECT bs.brief_id, bs.updated_at, ${agentLogTail('bf.content')} AS log_tail
+    FROM brief_status bs
+    JOIN brief_files bf ON bf.project = bs.project AND bf.brief_id = bs.brief_id
+   WHERE bs.project = :project AND bs.updated_at >= :since AND bs.updated_at < :until)
+SELECT brief_id, updated_at,
+       CASE WHEN instr(log_tail, ${NO_REVIEW_RECORD}) > 0 THEN 'no-review'
+            WHEN instr(log_tail, ${SOLO_RECORD}) > 0 THEN 'solo' ELSE 'other' END AS kind
+  FROM recorded
+ WHERE instr(log_tail, ${ANY_RECORD}) > 0
+ ORDER BY updated_at, brief_id`,
 
   brief_sizes: `
 SELECT brief_id, effort AS raw, ${EFFORT_FOLD_SQL} AS size
@@ -259,10 +274,11 @@ export interface UnreviewedRow {
   note: string;
   closing_sha: string;
 }
-/** §2: a brief carrying `independence: none (operator accepted)`. */
+/** §2: a brief with an `independence:` record. `other` is a record in neither known wording. */
 export interface NoReviewRow {
   brief_id: string;
   updated_at: string;
+  kind: 'no-review' | 'solo' | 'other';
   closing_sha: string;
 }
 /** §3: a non-merge commit with no closing footer. */
@@ -527,12 +543,12 @@ export function buildAudit(db: Database.Database, opts: AuditOptions): Audit {
 
 /** The definitions, blind spots and JUDGMENT thresholds — printed in every report and in `--sql`. */
 export const DEFINITIONS: readonly string[] = [
-  'Last diff change = MAX(created_at) of any agent_events row with agent forger or mender for the brief, excluding phase DOCUMENTING. No build row: any counted review qualifies.',
+  'Last diff change = MAX(created_at) of any agent_events row with agent forger or mender for the brief, excluding phase DOCUMENTING, or of a start row with agent orchestrator and phase BUILDING (/do writes one when a build or a fix begins). No build row: any counted review qualifies.',
   'Counted review = agent warden or sentinel, event_type stop, phase TESTING or REVIEWING, no metadata.shadow (AC8: a TD-501 shadow record carries agent shadow-sentinel, phase SHADOW or metadata.shadow and is never counted). A FAIL or REJECT result on a stop still counts (AC1 is literal).',
   'Event project = COALESCE(agent_events.project, instances.project_slug via instance_id). A reviewer stop whose project resolves to NULL is not counted; a listed brief with one after its anchor is noted unattributed-review.',
-  'Record = a "| independence:" cell under the first "## agent log" heading (lowercased). Section 2 lists "| independence: none (operator accepted)".',
+  'Record = a "| independence:" cell under the first "## agent log" heading (lowercased). Section 2 lists every brief with one: kind no-review is "| independence: none (operator accepted)", kind solo is "| independence: operator", and other is any other wording.',
   'Closing commit = a footer matched by the commit-msg grammar (closes|fixes #ID). Done date = brief_status.updated_at of a Done row; a post-Done edit moves it. The window filters on committer date in the script; git returns the ref\'s whole history (--since would stop at the first older-dated commit).',
-  'Blind spot: edits that emit no forger or mender event are invisible — orchestrator-built changes (/do-lite, FR-279), APPROVE-WITH-EDITS record edits, document-agent and DOCUMENTING-phase forger edits, COMMITTING-phase CHANGELOG/MAINTAINING edits, and hand edits between the last review and the commit. Brain event times are not compared with git commit times. A merge commit\'s closing footer gets no §4 row (non-merge commits only); its brief\'s closing sha may be the merge, and the merged work commits appear in §3.',
+  'Blind spot: edits that emit no build row are invisible — a /do build or fix whose BUILDING mark was not written, APPROVE-WITH-EDITS record edits, document-agent and DOCUMENTING-phase forger edits, COMMITTING-phase CHANGELOG/MAINTAINING edits, and hand edits between the last review and the commit. Brain event times are not compared with git commit times. A merge commit\'s closing footer gets no §4 row (non-merge commits only); its brief\'s closing sha may be the merge, and the merged work commits appear in §3.',
   `JUDGMENT (section 3): lines = added + deleted excluding lockfiles (${LOCKFILES.join(', ')}); binary entries count 0; a rename counts as a full delete plus a full add (--no-renames); paths are read unquoted (-z); over ${CHORE_CAP} lines is marked OVER(>${CHORE_CAP}). Until FR-280 ships its marker, this lists every brief-less commit.`,
   'JUDGMENT (section 4): source lines exclude tests (__tests__/ test/ tests/ fixtures/ spec/ segments, *.test.*, *.spec.*, *.bats), docs (docs/**, CHANGELOG*, README*, LICENSE*, MAINTAINING.md, CONTRIBUTING.md) and lockfiles; other .md counts. Bands XS 30, S 150, M 500, L 1500, XL unbounded. OVER > 2x the band; UNDER = L or XL with <= 30 lines; NOSIZE = no canonical size. A commit closing several ids is judged on its total against the largest registered size. A rename counts as a full delete plus a full add (--no-renames); paths are read unquoted (-z).',
 ];
@@ -561,8 +577,8 @@ export function renderAuditMarkdown(a: Audit): string {
     ...table(['brief', 'done_at', 'effort', 'last_build_at', 'closing sha', 'note'],
       a.unreviewed.map((r) => [r.brief_id, r.done_at, `${r.size} (${r.raw_effort ?? 'null'})`, r.last_build_at ?? '(no build row)', short(r.closing_sha), r.note])),
     '',
-    `## 2. --no-review uses (${a.no_review.length})`,
-    ...table(['brief', 'updated_at', 'closing sha'], a.no_review.map((r) => [r.brief_id, r.updated_at, short(r.closing_sha)])),
+    `## 2. Closes without a fresh reviewer (${a.no_review.length})`,
+    ...table(['brief', 'kind', 'updated_at', 'closing sha'], a.no_review.map((r) => [r.brief_id, r.kind, r.updated_at, short(r.closing_sha)])),
     '',
     `## 3. Brief-less commits (${a.chores.length})`,
     ...table(['sha', 'date', 'subject', 'lines', 'lock', 'bin', 'cap', 'refs'],

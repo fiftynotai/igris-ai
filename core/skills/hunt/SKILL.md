@@ -1,7 +1,7 @@
 ---
 name: hunt
 tier: essential
-description: "Implement a brief with full workflow - usage: /hunt BR-008"
+description: "Full hunt: plan, build, test, review for L/XL, release, schema or security briefs. Usage: /hunt BR-008"
 disable-model-invocation: false
 allowed-tools:
   - Read
@@ -21,11 +21,7 @@ allowed-tools:
   - mcp__igris-brain__igris_agent_event
 triggers:
   - "HUNT"
-  - "implement brief"
-  - "fix brief"
-  - "build brief"
-  - "start working on"
-  - "implement"
+  - "full hunt"
   - "ENGAGE"
 ---
 
@@ -62,15 +58,16 @@ Execute the complete implementation workflow for a brief, from planning through 
 | APPROVAL | User approves | BUILDING |
 | BUILDING | Code complete | TESTING |
 | TESTING | Tests pass | REVIEWING |
-| TESTING | Tests fail (retry < 3) | BUILDING (self-heal via mender) |
-| TESTING | Tests fail (retry >= 3) | BLOCKED |
+| TESTING | FAIL with a `mechanism` or `behavior-claim` finding (testing count < 3) | BUILDING (mender first for `mechanism`), then TESTING (narrow re-check) |
+| TESTING | FAIL with only `record` findings (testing count < 3) | TESTING (edits applied, narrow re-check) |
+| TESTING | FAIL (testing count >= 3) | BLOCKED |
 | TESTING | No verdict, or the review-worktree check failed | BLOCKED |
 | REVIEWING | APPROVE (docs needed) | DOCUMENTING |
 | REVIEWING | APPROVE (no docs needed) | COMMITTING |
-| REVIEWING | REJECT (retry < 2) | BUILDING (fix issues) |
-| REVIEWING | REJECT (retry >= 2) | BLOCKED |
-| REVIEWING | APPROVE-WITH-EDITS (retry < 2), every edit applied verbatim | REVIEWING (narrow re-check) |
-| REVIEWING | APPROVE-WITH-EDITS (retry >= 2) | BLOCKED |
+| REVIEWING | REJECT (review count < 2) | BUILDING (fix by tag), then REVIEWING (narrow re-check) |
+| REVIEWING | REJECT (review count >= 2) | BLOCKED |
+| REVIEWING | APPROVE-WITH-EDITS (review count < 2), every edit applied verbatim | REVIEWING (narrow re-check) |
+| REVIEWING | APPROVE-WITH-EDITS (review count >= 2) | BLOCKED |
 | REVIEWING | APPROVE-WITH-EDITS, an edit that cannot land verbatim | as REJECT |
 | REVIEWING | No verdict, or the review-worktree check failed | BLOCKED |
 | DOCUMENTING | Docs updated | COMMITTING |
@@ -170,13 +167,15 @@ Execute the complete implementation workflow for a brief, from planning through 
    - Do NOT block the hunt workflow — continue to next step after warning.
 
 **Update brief Workflow State:** On a resumed hunt (RESUMED = true) do NOT
-overwrite `**Phase:**` with INIT — write the preserved RECORDED_PHASE.
+overwrite `**Phase:**` with INIT: write the preserved RECORDED_PHASE. Keep the
+recorded `**Retry Count:**` line too; a single number from an older brief
+counts for both.
 ```markdown
 ## Workflow State
 
 **Phase:** {RECORDED_PHASE}
 **Active Agent:** none
-**Retry Count:** 0
+**Retry Count:** testing 0, review 0
 
 ### Current Work
 Loading brief and preparing for implementation.
@@ -450,7 +449,8 @@ Agent tool parameters:
      Skip silently if unavailable.
    - Update brief: Active Agent = none
    - Update Agent Log with result
-   - Proceed to TESTING
+   - Proceed to TESTING. After a fix round, go back to the phase whose findings
+     you fixed, for the narrow re-check in `~/.igris/core/docs/verdict-policy.md`.
 
 ### Phase 4: TESTING
 
@@ -511,6 +511,10 @@ Agent tool parameters:
   Author's commands, exit codes and red-first proof: [verbatim from the forger's report]
   Triggers to probe: [the plan's risk list, or none]
   Project checks: [the step 3.6 Tester part, verbatim, or none]
+  Tag every `claim` finding a second time, as `behavior-claim` (it says the
+  system does something it does not do) or `record` (a wrong figure, date or
+  reference). For `record`, give the exact new text, or a search pattern if the
+  wording can occur in more places.
 
   Role lessons: [the step 3.5 digest output for sentinel, verbatim]
 
@@ -537,12 +541,13 @@ Agent tool parameters:
      - brief_id: {brief ID}
      - phase: "TESTING"
      - result: the bare verdict token, "PASS" or "FAIL", or "NO-VERDICT"
-     - error_message: {the failure details, the close output when it exited 1, or the report's opening lines when there is no verdict}
+     - error_message: {every finding of this round, word for word, with tag and file:line, blocking or not, also on a pass; plus the close output when it exited 1, or the report's opening lines when there is no verdict}
      Skip silently if unavailable.
    - Update brief: Active Agent = none
    - Update Agent Log with result
 
 6. **If PASS:**
+   - If the report has a tagged finding, take step 7 or 8 instead: it blocks.
    - If this PASS follows a mender-guided retry and mender returned an Error
      Memory Handoff, store the verified recovery before leaving TESTING:
      call `igris_error_lookup` with `project={current project slug}`,
@@ -553,8 +558,10 @@ Agent tool parameters:
      unavailable, skip silently; never block a passing hunt on memory storage.
    - Proceed to REVIEWING
 
-7. **If FAIL and Retry Count < 3:**
-   - Increment Retry Count
+7. **If FAIL and the testing count is below 3:**
+   - Follow `~/.igris/core/docs/verdict-policy.md` for every finding. Its tag
+     decides the fix and the re-check. Never change a tag to a lighter one.
+   - Add 1 to the testing count on the `**Retry Count:**` line.
    - **Emit agent event (retry):** Call `igris_agent_event` with:
      - instance_id: {Instance ID}
      - agent: "sentinel"
@@ -562,8 +569,10 @@ Agent tool parameters:
      - model_requested: {the per-run model you requested for this agent, else the model named by the agent definition your harness loaded for it, else "inherit:<your own model id>"}
      - brief_id: {brief ID}
      - phase: "TESTING"
-     - metadata: '{"attempt": {retry_count}, "reason": "test failure"}'
+     - metadata: '{"attempt": {testing count}, "reason": "test failure"}'
      Skip silently if unavailable.
+   - Without a `mechanism` finding, skip mender. With only `record` findings,
+     skip BUILDING too.
    - **Emit agent event (start):** Call `igris_agent_event` with:
      - instance_id: {Instance ID}
      - agent: "mender"
@@ -590,9 +599,11 @@ Agent tool parameters:
      - phase: "TESTING"
      - result: {the handoff's Root Cause + Proposed Solution, one line}
      Skip silently if unavailable.
-   - Return to BUILDING with fix instructions
+   - Apply the `record` edits yourself. Return to BUILDING with fix instructions:
+     every other finding with its tag, and mender's handoff when there is one.
+   - Then run this phase again from step 1 as the policy's narrow re-check.
 
-8. **If FAIL and Retry Count >= 3:**
+8. **If FAIL and the testing count is 3 or more:**
    - Set Phase: BLOCKED
    - Display: "Tests failing after 3 attempts. Manual intervention required."
    - Add blocker to `~/.igris/projects/{project}/session/BLOCKERS.md`
@@ -751,35 +762,31 @@ Agent tool parameters:
      - brief_id: {brief ID}
      - phase: "REVIEWING"
      - result: the bare verdict token, "APPROVE", "APPROVE-WITH-EDITS" or "REJECT", or "NO-VERDICT"
-     - error_message: {the blocking findings, the close output when it exited 1, or the report's opening lines when there is no verdict}
+     - error_message: {every finding of this round, word for word, with tag and file:line, blocking or not, also on a pass; plus the close output when it exited 1, or the report's opening lines when there is no verdict}
      Skip silently if unavailable.
    - Update brief: Active Agent = none
    - Update Agent Log with result, including warden's R1 and R4 answers
 
 6. **If APPROVE:**
+   - If the report has a tagged finding, take step 7 or 8 instead: it blocks.
    - Evaluate if documentation updates are needed (see Phase 6 conditions)
    - If docs needed: Proceed to DOCUMENTING
    - If no docs needed: Proceed to COMMITTING
 
 6.5. **If APPROVE-WITH-EDITS:** every blocking finding is a `record` edit.
-   - If Retry Count >= 2: Set Phase: BLOCKED, show the edits, stop workflow.
-   - Otherwise increment Retry Count and apply each edit exactly as written,
-     changing nothing else:
-     - a point edit: the cited current text must occur once at its
-       file:line; replace it, or delete it, then show with `grep -nF` that
-       the old text is gone and the new text is present;
-     - a class edit: run its pattern over its scope, fix every hit, run it
-       again and keep the zero-hit output.
-     Paste each check into the Agent Log as an `EVIDENCE:` line.
-   - Then re-run this phase from step 1 as a narrow re-check: a new review
-     worktree whose set includes the edited paths, the step 4 prompt plus
-     "Narrow re-check: review only these edits: [the edits]", and the start
-     and stop events of steps 3 and 5. Its verdict takes its own branch.
-   - An edit that cannot land verbatim goes to step 7, as a REJECT.
-   - The full per-tag fix-loop policy is FR-279's.
+   - If one has another tag, or an edit cannot land verbatim, take step 7 or 8
+     instead, as a REJECT, before you add to the count.
+   - If the review count is 2 or more: Set Phase: BLOCKED, show the edits, stop workflow.
+   - Otherwise add 1 to the review count and apply the edits as
+     `~/.igris/core/docs/verdict-policy.md` says, changing nothing else. Log
+     each check as an `EVIDENCE: edit` line.
+   - Then re-run this phase from step 1 as the policy's narrow re-check, with
+     the start and stop events of steps 3 and 5. Its verdict takes its own branch.
 
-7. **If REJECT and Retry Count < 2:**
-   - Increment Retry Count
+7. **If REJECT and the review count is below 2:**
+   - Follow `~/.igris/core/docs/verdict-policy.md` for every finding. Never
+     change a tag to a lighter one.
+   - Add 1 to the review count on the `**Retry Count:**` line.
    - **Emit agent event (retry):** Call `igris_agent_event` with:
      - instance_id: {Instance ID}
      - agent: "warden"
@@ -787,12 +794,15 @@ Agent tool parameters:
      - model_requested: {the per-run model you requested for this agent, else the model named by the agent definition your harness loaded for it, else "inherit:<your own model id>"}
      - brief_id: {brief ID}
      - phase: "REVIEWING"
-     - metadata: '{"attempt": {retry_count}, "reason": "review rejection"}'
+     - metadata: '{"attempt": {review count}, "reason": "review rejection"}'
      Skip silently if unavailable.
-   - Return to BUILDING with reviewer feedback. Pass each finding with its
-     tag unchanged; never re-tag or downgrade one.
+   - Apply the `record` edits yourself. Return to BUILDING with every other
+     finding and its tag. With only `record` findings, skip BUILDING.
+   - After a code or test change, run the suites, lint and type checks yourself:
+     this path does not pass through TESTING again.
+   - Then run this phase again from step 1 as the policy's narrow re-check.
 
-8. **If REJECT and Retry Count >= 2:**
+8. **If REJECT and the review count is 2 or more:**
    - Set Phase: BLOCKED
    - Display: "Review failed after 2 attempts. Manual intervention required."
    - Stop workflow

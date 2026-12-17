@@ -366,6 +366,17 @@ List all bugs
 ### Implement a Brief
 
 ```
+/do BR-001
+```
+
+The session builds the change, a fresh reviewer on another model checks it, and
+the commit is merged into your local integration branch. Nothing is pushed to
+that branch without your yes.
+
+For a large brief, a release, a schema change or security work, use the full
+workflow:
+
+```
 /hunt BR-001
 ```
 
@@ -401,7 +412,7 @@ This shows session status, active briefs, blockers, and recommendations.
 What should I work on next?
 
 # Implement the recommendation
-/hunt BR-005
+/do BR-005
 ```
 
 ### End of Day
@@ -422,7 +433,9 @@ This archives the current session to `~/.igris/projects/{project}/session/archiv
 | `/boot` | Start/resume session |
 | `/rest` | Pause/end session |
 | `/register` | Create new brief |
-| `/hunt` | Implement brief (full workflow) |
+| `/shape` | Decide and plan a brief before any code |
+| `/do` | Implement a brief: build, review, merge locally |
+| `/hunt` | Full workflow for large, release, schema or security briefs |
 | `/archive` | Archive completed brief |
 | `/document` | Documentation workflow |
 | `/ground` | Generate coding guidelines |
@@ -602,7 +615,7 @@ After setup:
 2. **Generate architecture docs** - Run `/document architecture`
 3. **Analyze codebase** - Run `/migrate-analyze`
 4. **Review generated briefs** - Run `List all briefs`
-5. **Start implementing** - Run `/hunt BR-XXX`
+5. **Start implementing** - Run `/do BR-XXX`
 
 ---
 

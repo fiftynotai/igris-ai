@@ -264,7 +264,7 @@ Type: [Bug | Feature | Migration | etc.]   (canonical values only — `Bug Fix` 
 Priority: P2 (default)
 Status: Ready
 
-To implement: /hunt {PREFIX}-{XXX}
+To implement: /do {PREFIX}-{XXX}   (L/XL, release, schema or security: /hunt {PREFIX}-{XXX})
 To change priority: "change {PREFIX}-{XXX} priority to P0"
 ```
 

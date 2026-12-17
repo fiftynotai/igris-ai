@@ -8,8 +8,9 @@ notice a brief closed without review, and the listing that DECISIONS rows 13
 1. **Unreviewed closes** — briefs that reached Done in the window with no
    counted reviewer stop after their last build event and no `independence:`
    record.
-2. **`--no-review` uses** — briefs whose Agent Log records
-   `independence: none (operator accepted)`, with the closing commit.
+2. **Closes without a fresh reviewer** — briefs whose Agent Log holds an
+   `independence:` record, with its kind (no-review, solo or other) and the
+   closing commit.
 3. **Brief-less commits** — non-merge commits on the ref with no closing
    footer: lines excluding lockfiles, the row 26 cap mark (`OVER(>10)`), and any
    brief ids the message mentions (`refs`).
@@ -29,8 +30,8 @@ section of `igris kpi`, not a `/scan` line, and not under `core/`.
 **Altitude test** ("would a consumer with a fresh install benefit?"): **not
 today.**
 
-- Lists 1 and 2 read `independence:` records. Only FR-279 writes those, and it
-  is not built.
+- Lists 1 and 2 read `independence:` records. `/do` writes them (FR-279), and
+  `/do` is on trial: the D1 readout decides if it stays the default route.
 - List 3 reads the igris-ai `develop` branch model. It becomes a true chore list
   only when FR-280's marker exists.
 - The shadow-review exclusion exists only for the igris-ai D1 trial (TD-501).
@@ -44,8 +45,7 @@ there would call a script their installs do not have.
 **Byte cost: 0 B.** The `td<N>_` prefix is pruned from the CLI bundle by
 BR-101 (`cli/scripts/copy-templates.sh`), and the test sits under
 `scripts/__tests__/`, which TD-298 prunes. An `igris kpi` section would have
-cost an estimated 1.8–2.5 KB packed against the TD-374 ceiling, at a time when
-FR-279 already waits on TD-520 for headroom.
+cost an estimated 1.8–2.5 KB packed against the TD-374 ceiling.
 
 **Cross-package import.** The script imports `EFFORT_FOLD_SQL` and
 `DONE_FOLD_SQL` from `cli/src/lib/kpi-read.ts` (type-only imports there; tsx and
@@ -71,8 +71,7 @@ cd <repo>/brain-mcp-server && npx tsx scripts/td499_weekly_audit.ts \
 **Promotion path.** The file is laid out like `kpi-read.ts`: pure SQL
 constants, plus `buildAudit(db, opts)`, `renderAuditMarkdown` and
 `auditSqlListing`. Moving it into `igris kpi --audit` is mechanical. Promote it
-only after TD-520 lands and FR-279 ships `--no-review` to consumers, and re-run
-the altitude test first.
+only after the D1 readout keeps `/do`, and re-run the altitude test first.
 
 ---
 
@@ -141,8 +140,10 @@ Git is only read: the script runs `rev-parse`, `log`, `show` and `config
 ## 3. Definitions (printed in every report header)
 
 - **Last diff change:** `MAX(created_at)` of any `agent_events` row with agent
-  `forger` or `mender` for the brief, excluding phase `DOCUMENTING`. If a brief
-  has no build row, any counted review qualifies.
+  `forger` or `mender` for the brief, excluding phase `DOCUMENTING`, or of a
+  `start` row with agent `orchestrator` and phase `BUILDING`. `/do` writes such a
+  row when a build or a fix begins. If a brief has no build row, any counted
+  review qualifies.
 - **Counted review:** all four must hold.
   - agent `warden` or `sentinel`
   - `event_type = 'stop'`
@@ -158,9 +159,10 @@ Git is only read: the script runs `rev-parse`, `log`, `show` and `config
   - A reviewer stop whose project still resolves to NULL is not counted. A listed
     brief with such a stop after its anchor carries the note
     `unattributed-review`, and the diagnostics count them.
-- **Record:** an `| independence:` cell under the first heading containing
-  `## agent log`, matched lowercased. Prose sections are not read, because briefs
-  such as TD-499 and FR-279 quote the token there.
+- **Record:** an `| independence:` cell under the first `## Agent Log` or
+  `### Agent Log` heading line, matched lowercased. The same words inside a
+  sentence are not read. List 2 shows every record with its kind: no-review,
+  solo, or other for any other wording.
 - **Closing commit:** a footer matched by a TS port of
   `core/git-hooks/commit-msg`'s two-stage grammar (`closes|fixes #ID`, with the
   ids validated as whole words). `Refs #X` is not a footer. The hook, the shell
@@ -176,10 +178,10 @@ Git is only read: the script runs `rev-parse`, `log`, `show` and `config
   - Brain event times and commit times are never compared, because work is
     built in a worktree and committed later.
 
-**Blind spot (printed verbatim).** Edits that emit no forger or mender event are
+**Blind spot (printed in every report).** Edits that emit no build row are
 invisible:
 
-- orchestrator-built changes (`/do-lite`, FR-279)
+- a `/do` build or fix whose BUILDING mark was not written
 - APPROVE-WITH-EDITS record edits
 - document-agent and DOCUMENTING-phase forger edits
 - COMMITTING-phase CHANGELOG and MAINTAINING edits
@@ -221,18 +223,20 @@ commits appear in list 3.
 
 ---
 
-## 5. Input contracts for later briefs
+## 5. Input contracts
 
 - **TD-501 (shadow review):** a shadow record written to `agent_events` MUST use
   agent `shadow-sentinel`, phase `SHADOW` and `metadata.shadow = true`.
   - Any one of the three keeps it out of list 1; all three are required.
   - A record stored outside `agent_events` is never read.
-- **FR-279 (`--no-review`, solo lane):**
-  - Record the choice as an Agent Log table row under `## Agent Log` whose Event
-    cell starts with `independence: none (operator accepted)` or
-    `independence: operator`.
-  - Orchestrator builds emit no forger event, which is this audit's anchor blind
-    spot.
+- **`/do` (`--no-review`, solo; FR-279):**
+  - The choice is an Agent Log table row under `## Agent Log` whose Event cell
+    starts with `independence: none (operator accepted)` or
+    `independence: operator`. `core/skills/do/review-and-land.md` part 4 holds
+    both rows, and `test/do_shape_skills.test.bash` S8 compares them with the
+    script's search texts.
+  - The session builds without a forger event. Its BUILDING mark takes that
+    place, so a fix after the last review shows up in list 1.
 - **FR-280 (chore marker):** when the marker lands, add a `chore` column to
   list 3.
 

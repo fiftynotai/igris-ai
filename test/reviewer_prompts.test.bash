@@ -288,3 +288,43 @@ p9_check() {
   [ "$status" -ne 0 ] || return 1
   [[ "$output" == *"3: BUILDING"* ]] || { echo "$output"; return 1; }
 }
+
+# p10_check <hunt> — P10's assertions over a hunt file (FR-279, AC24, decision 28d).
+p10_check() {
+  local pol='~/.igris/core/docs/verdict-policy.md' p sec s
+  for p in "4: TESTING" "5: REVIEWING"; do
+    sec="$(phase "$1" "$p")"
+    grep -qF -- "$pol" <<<"$sec" || { echo "$p: does not name the verdict policy"; return 1; }
+    [ "$(grep -cF 'error_message: {every finding of this round' <<<"$sec")" -eq 1 ] || { echo "$p: error_message does not ask for every finding"; return 1; }
+    grep -qF 'blocking or not' <<<"$sec" || { echo "$p: the event leaves out findings that do not block"; return 1; }
+  done
+  # The policy must be named in each fix branch, not only somewhere in the phase.
+  sec="$(phase "$1" "4: TESTING" | awk '/^7\. /{on=1} /^8\. /{on=0} on')"
+  grep -qF -- "$pol" <<<"$sec" || { echo "4: TESTING step 7 does not name the verdict policy"; return 1; }
+  for s in '6\.5\. ' '7\. '; do
+    sec="$(phase "$1" "5: REVIEWING" | awk -v s="^$s" '$0 ~ s {on=1; print; next} /^[0-9]+(\.[0-9]+)?\. /{on=0} on')"
+    grep -qF -- "$pol" <<<"$sec" || { echo "5: REVIEWING step ${s//\\/} does not name the verdict policy"; return 1; }
+  done
+  grep -qxF '**Retry Count:** testing 0, review 0' <<<"$(phase "$1" "1: INIT")" || { echo "INIT does not write the two counts"; return 1; }
+  if grep -nE 'Retry Count (<|>=)|\(retry (<|>=)' "$1"; then echo "a check of the one shared count is left"; return 1; fi
+  grep -qF 'Tag every `claim` finding a second time' "$1" || { echo "the sentinel prompt does not ask for the second tag"; return 1; }
+}
+
+@test "(P10, FR-279) both fix loops follow the verdict policy, two counts, every finding in the event, the second tag" {
+  [ -r "$IGRIS_ROOT/core/docs/verdict-policy.md" ] || { echo "no core/docs/verdict-policy.md"; return 1; }
+  run p10_check "$HUNT"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "(PM10) mutation: drop the policy line from REVIEWING step 7, or bring back a shared check, and P10 goes red" {
+  local m="$TEST_TEMP_DIR/hunt-mut10.md"
+  awk '/^### Phase 5:/{in5=1} /^### Phase 6:/{in5=0} in5&&/^7\. /{s=1} in5&&/^8\. /{s=0} s&&/verdict-policy\.md/{next} {print}' "$HUNT" > "$m"
+  ! cmp -s "$HUNT" "$m" || { echo "the mutation changed nothing"; return 1; }
+  run p10_check "$m"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"step 7"* ]] || { echo "$output"; return 1; }
+  sed 's/^8\. \*\*If REJECT and .*/8. **If REJECT and Retry Count >= 2:**/' "$HUNT" > "$m"
+  run p10_check "$m"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"shared count is left"* ]] || { echo "$output"; return 1; }
+}

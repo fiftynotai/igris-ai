@@ -28,8 +28,8 @@ and adds this gate so the rule is checked at the close, from the record.
 brain read-only (`sqlite3` URI `mode=ro`) with bound parameters, so neither the
 id nor the slug is ever spliced into SQL. The reviewer is the **latest** warden
 `stop` or `error` row (ordered by `created_at`, then `id`); the authors are
-every `forger` row and every `orchestrator` row (FR-279's builds emit the
-latter). Each value is `model_resolved`, else `model_requested`.
+every `forger` row and every `orchestrator` row (`/do` writes the latter: one
+at each phase change, with the model that builds). Each value is `model_resolved`, else `model_requested`.
 
 | Verdict | Exit | Hook action |
 |---|---|---|

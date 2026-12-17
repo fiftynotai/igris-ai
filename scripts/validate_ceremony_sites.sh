@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Description: FR-268 authoring control over the four ceremony skills'
+# Description: FR-268 authoring control over the six ceremony skills'
 #   `igris ceremony start|stop --name <n>` call sites. A ceremony's cost is a
 #   brain-timed start/stop pair written by a VERB; the skill's only obligation
 #   is to CALL the verb as its first and last executable step. Skill prose has
@@ -28,6 +28,11 @@ set -euo pipefail
 #                     stop  > `### 7. Confirm Registration`
 #           hunt      start > `### Phase 1: INIT` and < the first `igris_brief_get`
 #                     line after it; stop > `**Instance State:**` and < `### Phase 2`
+#           do        start > `## 1. Open` and < the first `igris_brief_get`
+#                     line after it; stop > the first `--current-brief {ID}`
+#                     line and < `## 2. Check the premise`
+#           shape     start > `## 0. Open` and < the first `igris_brief_get`
+#                     line after it; stop > `Print the next command`
 #     (d) no site line lands inside an `` `igris_agent_event` with: `` window
 #         (the strictly-deeper-indented continuation lines after that mark —
 #         the FR-267 site validator's rule), so a ceremony line can never be
@@ -38,13 +43,13 @@ set -euo pipefail
 #
 # Usage: validate_ceremony_sites.sh [skills_dir]
 #   skills_dir defaults to core/skills under the repo this script lives in and
-#   must contain boot/SKILL.md, rest/SKILL.md, register/SKILL.md and
-#   hunt/SKILL.md. The bats twin points it at a scratch copy of that tree.
+#   must contain the SKILL.md of boot, rest, register, hunt, do and shape.
+#   The bats twin points it at a scratch copy of that tree.
 #
-# Exit: 0 (prints `OK: 4 skills, 8 sites`), 1 (prints `file:line -> reason`
+# Exit: 0 (prints `OK: 6 skills, 12 sites`), 1 (prints `file:line -> reason`
 #   per violation, then a FAIL summary), 2 (setup error: unreadable path).
 #
-# Wired into scripts/git-hooks/pre-commit (HARD-fail) when any of the four
+# Wired into scripts/git-hooks/pre-commit (HARD-fail) when any of the six
 # skills is staged. Portable to bash 3.2 (macOS /bin/bash); builtin-only
 # per-line path; no `producer | grep -q` (TD-345).
 
@@ -60,12 +65,15 @@ fi
 # Rule table, one entry per ceremony skill. Fields are pipe-separated:
 #   dir|ceremony|start_below|start_above|stop_below|stop_above
 # A marker is a literal substring; empty means "no bound on that side".
-# `start_above` for hunt is resolved AFTER the `start_below` marker.
+# `start_above` is resolved AFTER the `start_below` marker, so a tool name in
+# the frontmatter's allowed-tools list is not read as the first step.
 RULES=(
   'boot|boot||igris detect|### 7. Update Session|'
   'rest|rest||### 1. Read Current Session|### 3. Update Session File|### 4. Confirm REST MODE'
   'register|register||### 1. Parse Arguments|### 7. Confirm Registration|'
   'hunt|brief-open|### Phase 1: INIT|igris_brief_get|**Instance State:**|### Phase 2'
+  'do|brief-open|## 1. Open|igris_brief_get|--current-brief {ID}|## 2. Check the premise'
+  'shape|shape|## 0. Open|igris_brief_get|Print the next command|'
 )
 
 AGENT_EVENT_MARK='`igris_agent_event` with:'

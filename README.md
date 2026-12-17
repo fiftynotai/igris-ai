@@ -24,7 +24,7 @@ IGRIS is the workbench around the model. it makes the brief the contract, makes 
 
 | Spearhead | What changes |
 |-----------|--------------|
-| Bounded-role delivery pipeline | `/hunt` takes one brief through architect -> forger -> sentinel -> warden -> commit, each a separate role with its own tools. A failing test or a review REJECT loops back and re-verifies before anything lands. |
+| Bounded-role delivery pipeline | `/hunt` takes one brief through architect -> forger -> sentinel -> warden -> commit, each a separate role with its own tools. A failing test or a review REJECT loops back and re-verifies before anything lands. `/do` is the shorter route for small and medium briefs: the session builds, a fresh reviewer on another model checks, and the commit lands on your local integration branch. |
 | Self-healing test failures | A failed test routes to a diagnosis role that looks the error up against a memory of fingerprinted failures — known cause and fix, matched by cause not file or line — before it retries, and records every verified fix so the next occurrence resolves on sight. It recovers up to three times, then stops and hands you a diagnosed blocker instead of thrashing. |
 | Cross-harness work-state handoff | A new harness resumes the actual work state: brief, phase, atomic claim, instance identity, supersession lifecycle, working tree, and agent log. |
 | Enforcement-as-code | Brief-first write gates, role tool restrictions, test phases, and review phases are installed as executable workflow constraints the agent cannot talk its way around. |
@@ -75,6 +75,8 @@ so a `/boot` in a different harness resumes the actual work, not a summary of it
 
 `/hunt` runs the pipeline end-to-end. architect plans, forger builds, sentinel tests, warden reviews, orchestrator commits. one command. bounded roles.
 
+not every brief needs all of it. `/shape` settles the decisions and the plan before any code. `/do` builds a small or medium brief in the session, has it reviewed by a fresh reviewer on another model, and merges it locally. `/hunt` is for large briefs, releases, schema changes and security work.
+
 ```text
 $ /hunt TD-161
 
@@ -95,7 +97,7 @@ and when a test fails, the pipeline doesn't just retry and hope. it routes to a 
 a rule in a prompt is a suggestion the model can rationalize its way past. IGRIS installs the rules as executable gates instead — enforcement the agent runs into, not reads.
 
 - **brief-first.** no file gets written without a brief for the work. a pre-write hook blocks the edit; the escape hatch is logged and audited, not a sentence the agent can argue with.
-- **phase discipline.** the workflow is a state machine — plan, build, test, review, commit. a pre-commit gate blocks a commit made out of phase. you can't ship code that skipped review.
+- **phase discipline.** the workflow is a state machine — plan, build, test, review, commit. a pre-commit gate blocks a commit made out of phase. skipping review takes your explicit yes, and it is logged.
 - **bounded roles.** each agent gets only the tools its job needs. the tester can't write code; the reviewer can't edit; the builder can't self-approve. separation of duties, enforced by tool restriction, not by asking nicely.
 - **commit standards + secret scanning.** conventional-commit format and a secret scan run on every commit, at the hook level.
 
@@ -256,7 +258,7 @@ import is reviewed, never silent. it classifies every row as new, unchanged, or 
 |------|--------|
 | Onboard a new install, or reconfigure later | `/setup` |
 | Start and end grounded work | `/boot`, `/rest` |
-| Create, run, inspect, and close briefs | `/register`, `/hunt`, `/scan`, `/archive` |
+| Create, run, inspect, and close briefs | `/register`, `/shape`, `/do`, `/hunt`, `/scan`, `/archive` |
 | Capture and harden reusable knowledge | `/harvest`, `/promote` |
 | Reuse proven assets before rebuilding | `/reuse` |
 | Generate project context docs | `/ground` |

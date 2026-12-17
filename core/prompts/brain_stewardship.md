@@ -557,7 +557,7 @@ igris_goal_dashboard({ project: "igris-ai" })
 **Tools:** `igris_agent_event` (write). Read with `igris kpi` (the seven OS
 KPIs, computed on read; `--sql` prints the queries) or the `hunt_runs` view
 with `sqlite3`; the ceremony record is `ceremony_events` / `ceremony_runs`,
-written by `igris ceremony start|stop` from the four ceremony skills
+written by `igris ceremony start|stop` from the six ceremony skills
 (FR-268). The former metrics tools (record / query / velocity / dashboard)
 are retired; this record replaced them (FR-267).
 
