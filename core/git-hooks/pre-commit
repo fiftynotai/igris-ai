@@ -45,6 +45,16 @@ set -e
 #       ledgered descriptive mention): both put the remote brain's API key
 #       into the transcript. Fail-closed with an explicit content-keyed
 #       ledger, so a clean tree reports no finding (one OK line).
+#   - validate_set_mirrors.py  (TD-527)
+#       Triggers if: any path the validator reads (its --list-paths, itself
+#                    included) or MAINTAINING.md is added, modified, deleted or
+#                    renamed (its own list: a rename is a delete + an add).
+#                    Nothing runs when a commit removes the validator itself.
+#       Hard-fails when a registered set and a header, doc or test that lists
+#       it disagree, a mirror anchor no longer matches, a registered set is
+#       unreadable as a literal, a set constant in scope is neither registered
+#       nor ledgered, or a ledger entry is stale. What it reads from each
+#       language: the validator's docstring.
 #   - validate_lockfile_in_sync.sh  (TD-134)
 #       Triggers if: package.json (root) OR package-lock.json OR
 #                    cli/package.json OR brain-mcp-server/package.json
@@ -714,6 +724,7 @@ needs_agent_event_sites_check=0
 needs_ceremony_sites_check=0
 needs_harness_tier_check=0
 needs_error_loop_check=0
+needs_set_mirrors_check=0
 
 if echo "$staged" | grep -qE '^(core/prompts/brain_stewardship\.md|brain-mcp-server/src/engine/components/memory/index\.ts)$'; then
   needs_enum_check=1
@@ -903,6 +914,18 @@ fi
 if [ -f "$REPO_ROOT/scripts/validate_error_fingerprint_loop.sh" ]; then
   if echo "$staged" | grep -qE '^(core/agents/mender\.md|core/skills/hunt/SKILL\.md)$'; then
     needs_error_loop_check=1
+  fi
+fi
+
+# TD-527: trigger on every path the check reads (pinned against --list-paths by
+# test/validate_set_mirrors.test.bash T1 and T3, which extract this line), the
+# validator and MAINTAINING.md. Its own list, not $staged: a deleted path fires
+# too, and --no-renames shows a rename as a delete plus an add. Trigger wide,
+# scan narrow: the globs are wider than the registry on purpose, so a new
+# constant in a scanned file is seen by the fail-closed discovery.
+if [ -f "$REPO_ROOT/scripts/validate_set_mirrors.py" ]; then
+  if git diff --cached --name-only --no-renames --diff-filter=ACMD | grep -qE '^(scripts/[^/]+\.(sh|py)|core/scripts/.*\.sh|core/scripts/cli-adapters/README\.md|core/git-hooks/[^/]+|core/hooks/.*\.sh|core/enforcement/[^/]+\.md|CONTRIBUTING\.md|MAINTAINING\.md|cli/src/types\.ts|cli/src/verbs/ceremony\.ts|cli/src/lib/lessons-ingest\.ts|brain-mcp-server/src/tools/brief-normalize\.ts)$'; then
+    needs_set_mirrors_check=1
   fi
 fi
 
@@ -1113,6 +1136,18 @@ if [ "$needs_ceremony_sites_check" = "1" ]; then
   # stamp is not caught anywhere else at commit time — the runtime layer
   # (`igris kpi` unpaired counts) is an observer, not a refusal.
   if ! bash "$REPO_ROOT/scripts/validate_ceremony_sites.sh"; then
+    failed=1
+  fi
+fi
+
+if [ "$needs_set_mirrors_check" = "1" ]; then
+  echo "[pre-commit] Checking enumerated sets against their mirrors (TD-527)..."
+  # HARD-FAIL: a set and a doc that lists it either agree or they do not, and
+  # TD-497 measured that a reviewer can miss a dropped member. An unclassified
+  # constant blocks too (a WARN gets ignored, L-1248): register its mirrors in
+  # the validator's REGISTRY, or add a LEDGER_UNMIRRORED line with the factual
+  # reason no doc lists it. Never ledger a pair to get a commit through.
+  if ! python3 "$REPO_ROOT/scripts/validate_set_mirrors.py"; then
     failed=1
   fi
 fi
