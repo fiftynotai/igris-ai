@@ -59,6 +59,7 @@ import {
   loadoutOverlayPath,
   loadoutSkillDirPath,
   coreSurfacesManifestPath,
+  skillsDirPath,
   antigravityHooksConfigPath,
   brainDir,
   projectSettingsPath,
@@ -110,7 +111,9 @@ import {
   type FetchedRepo,
 } from "../lib/github-source.js";
 import {
+  compareSkillCopies,
   projectSkillsViaTool,
+  skillNamesIn,
   unprojectSkillsViaTool,
   type SkillsToolResult,
 } from "../lib/skills-delegate.js";
@@ -140,6 +143,9 @@ export type LoadoutAction =
   | "project-mcp"
   | "project-hook"
   | "project-skills"
+  // TD-511: compare the skill copies harnesses read with their source — exit
+  // 0 = all match, 1 = some differ, 2 = nothing to compare. The deploy check.
+  | "verify-skills"
   | "unproject-mcp"
   | "unproject-hook"
   | "unproject-skills"
@@ -6447,6 +6453,39 @@ function runProjectSkills(opts: LoadoutOptions): number {
 }
 
 /**
+ * TD-511: `igris loadout verify-skills [--source <abs-dir>]` — do the copies
+ * the harnesses read match the skills under `source` (default: the runtime
+ * core)? Reads only. Run it after a deploy that changed `core/skills/`:
+ * `verify_mirror.sh` checks the runtime core, not these copies.
+ */
+function runVerifySkills(opts: LoadoutOptions): number {
+  // Absolute, because the command printed below refuses a relative source.
+  const source = resolve(opts.source ?? skillsDirPath());
+  let count: number;
+  let differences: string[];
+  try {
+    count = skillNamesIn(source).length;
+    differences = compareSkillCopies(source);
+  } catch (err) {
+    logError(`verify-skills: could not compare: ${(err as Error).message}`);
+    return 2;
+  }
+  if (count === 0) {
+    logError(`verify-skills: no skills under ${source}; nothing was compared`);
+    return 2;
+  }
+  if (differences.length > 0) {
+    logError(
+      `verify-skills: the copies do not match ${source}:\n  ${differences.join("\n  ")}\n` +
+        `Run: igris loadout project-skills --source ${source}`,
+    );
+    return 1;
+  }
+  info(`verify-skills: MATCH (${count} skills under ${source})`);
+  return 0;
+}
+
+/**
  * FR-212a: `igris loadout unproject-skills` — the INVERSE of project-skills.
  * Routes un-projection through the tool's OWN `skills remove <name> -g --all -y`
  * (NOT a manifest-path `deleteLink`), because the tool created the symlinks
@@ -6536,6 +6575,8 @@ export async function runLoadout(opts: LoadoutOptions): Promise<number> {
       return runProjectHook(opts);
     case "project-skills":
       return runProjectSkills(opts);
+    case "verify-skills":
+      return runVerifySkills(opts);
     case "verify-mcp-grant":
       return runVerifyMcpGrant(opts);
     case "list-mcp-agents":
@@ -6560,7 +6601,7 @@ export async function runLoadout(opts: LoadoutOptions): Promise<number> {
       return runUpdate(opts, overlayPath);
     default:
       logError(
-        `unknown loadout action '${String(opts.action)}'. Valid: add, add-skill, add-mcp, add-hook, project-mcp, project-hook, project-skills, verify-mcp-grant, list-mcp-agents, unproject-mcp, unproject-hook, unproject-skills, remove-skill, remove-mcp, remove-hook, list, remove, update.`,
+        `unknown loadout action '${String(opts.action)}'. Valid: add, add-skill, add-mcp, add-hook, project-mcp, project-hook, project-skills, verify-skills, verify-mcp-grant, list-mcp-agents, unproject-mcp, unproject-hook, unproject-skills, remove-skill, remove-mcp, remove-hook, list, remove, update.`,
       );
       return 2;
   }

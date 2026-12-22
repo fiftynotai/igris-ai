@@ -87,11 +87,13 @@ sqlite3 ~/.igris/memory/knowledge.db "SELECT slug, path, status FROM projects;"
 
 ## Update Models
 
-> **FR-212d (global projection):** every surface (skills/agents/MCP/hooks) projects
-> GLOBALLY at `igris init` — there is no per-project `.claude/` symlink layer to
-> auto-update. A single `igris init` (or `igris refresh`) re-projects the global
-> surfaces; ALL registered projects immediately see the change (they share the one
-> global store + the one global hooks block). `igris install` is register-only.
+> **FR-212d (global projection):** every surface (skills/agents/MCP/hooks) is GLOBAL —
+> there is no per-project `.claude/` symlink layer to auto-update. `igris refresh`
+> updates the core and copies its skills to the harness folders (TD-511); a skill of
+> yours with the same name as a core skill is replaced. `igris update --all` refreshes
+> the hooks when at least one project is registered. `igris harness compile` writes the
+> agent files; it works only in an Igris checkout. ALL registered projects immediately see each change (they share the one global
+> store + the one global hooks block). `igris install` is register-only.
 
 ### Global Surfaces (the live model)
 
@@ -104,11 +106,13 @@ in `~/.claude/settings.json`. Re-project them with:
 cd /path/to/igris-ai
 git pull origin main
 
-# Re-initialize the brain — re-projects the GLOBAL surfaces (new agents/skills/hooks)
-igris init
-
-# Or refresh the brain core from the configured channel:
+# Refresh the brain core from its recorded source, and copy the skills to the
+# harness folders again. Exits 1 if a skill copy does not match the core.
+# Add `--from-source .` to use this checkout.
 igris refresh
+
+# Write the agent files again (works only in the checkout)
+igris harness compile
 
 # Re-stamp each project's features file + refresh the global hooks:
 igris update --all
@@ -146,15 +150,16 @@ igris update --all
 2. Shows what will be updated
 3. Asks for confirmation
 4. Re-stamps each registered project's `installed_features.json`
-5. Re-projects the GLOBAL surfaces (agents, skills, hooks) — see below
+5. Refreshes the GLOBAL Igris hooks — see below
 6. Preserves your data (briefs, session, context)
 
 ### What Gets Updated (global surfaces — FR-212d)
 
 `igris update` re-stamps each project's `installed_features.json` and refreshes
 the GLOBAL Igris hooks (`~/.claude/settings.json`). The brain CONTENT (agents,
-skills, prompts) is updated by re-fetching `~/.igris/core/` (`igris refresh`)
-and re-projecting it globally (`igris init`):
+skills, prompts) is updated by `igris refresh`: it re-fetches `~/.igris/core/`
+and copies the skills to the harness folders. `igris harness compile`, run in an
+Igris checkout, then writes the agent files:
 
 - `~/.igris/core/agents/*.md` - Agent definitions (projected to the global harness agent dirs)
 - `~/.igris/core/skills/*` - Skills (projected to the universal store `~/.claude/skills` + `~/.agents/skills`)
@@ -196,7 +201,7 @@ igris update --all --force
 
 `igris refresh` swaps `~/.igris/core/` atomically — the prior core is preserved
 as `~/.igris/core.bak.<timestamp>` so a bad refresh can be rolled back by
-reverting the source repo and re-running `igris init` (see Rollback below). The
+reverting the source repo and running `igris refresh --from-source .` in it (see Rollback below). The
 GLOBAL `~/.claude/settings.json` hooks merge keeps a single `.bak.<timestamp>` of
 the prior file (unless `IGRIS_KEEP_BAK=0`).
 
@@ -238,12 +243,14 @@ git log --oneline -5    # find the commit to revert to
 git checkout <commit-hash>
 
 # 2. Re-fetch the brain core from the reverted source + re-project globally
-igris init --from-source .    # swaps ~/.igris/core/ and re-projects skills/agents/MCP/hooks
+igris refresh --from-source .    # swaps ~/.igris/core/ and copies the skills
+igris harness compile            # writes the agent files (works only in the checkout)
+igris update --all               # refreshes the hooks (needs a registered project)
 ```
 
 `igris refresh` keeps the prior core as `~/.igris/core.bak.<timestamp>`; if you
-only need to undo a `refresh` (not a source change), point `igris init` /
-`igris refresh` back at the previous channel/ref. The GLOBAL
+only need to undo a `refresh` (not a source change), point `igris refresh` back
+at the previous channel/ref. The GLOBAL
 `~/.claude/settings.json` keeps a `.bak.<timestamp>` of the prior hooks block.
 
 ---
@@ -308,8 +315,17 @@ directory, or look out of date.
 ls -la ~/.claude/skills ~/.agents/skills
 ls -la ~/.claude/settings.json
 
-# Re-project the GLOBAL surfaces (skills, agents, MCP, hooks)
-igris init
+# Do the skill copies match the core?
+igris loadout verify-skills
+
+# Copy the skills again
+igris refresh
+
+# Refresh the hooks (needs a registered project)
+igris update --all
+
+# Write the agent files (works only in an Igris checkout)
+cd /path/to/igris-ai && igris harness compile
 ```
 
 ### Brain Database Corrupted
@@ -330,8 +346,11 @@ cd /path/to/igris-ai && igris init
 
 **Solution:**
 ```bash
-# Re-fetch the brain core + re-project the global surfaces
-igris refresh && igris init
+# Re-fetch the brain core and copy the skills again
+igris refresh
+
+# Write the agent files (works only in an Igris checkout)
+cd /path/to/igris-ai && igris harness compile
 
 # Force re-stamp every registered project's features file
 igris update --all --force
@@ -371,7 +390,9 @@ If still having issues, rollback and report the issue on GitHub.
 
 2. **Re-project the GLOBAL surfaces:**
    ```bash
-   igris init        # re-projects skills/agents/MCP/hooks globally
+   igris refresh            # copies the skills
+   igris update --all       # refreshes the hooks (needs a registered project)
+   cd /path/to/igris-ai && igris harness compile    # writes the agent files (works only in a checkout)
    ```
 
 3. **Re-stamp registered projects' features files:**

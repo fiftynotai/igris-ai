@@ -56,7 +56,7 @@ sections below are for contributors working on the CLI source.
 |---|---|
 | `igris init` | Bootstrap `~/.igris/` (or upgrade an existing install) |
 | `igris configure` | Re-runnable settings editor for an existing install (persona, identity, VPS, cognition toggles, `USER.md` prefs). The `/setup` skill wraps it as guided onboarding + reconfigure |
-| `igris refresh` | Re-fetch `~/.igris/core/` from the configured channel |
+| `igris refresh` | Re-fetch `~/.igris/core/` from the configured channel and copy its skills to the harness folders; exits 1 if a copy does not match |
 | `igris install <path>` | Register a project with the brain; no repo-local surfaces are copied |
 | `igris update [--all\|--slug X\|--self] [--dry-run]` | Update materialized layer |
 | `igris register-project [path]` | Write the brain registry row only |
@@ -134,8 +134,9 @@ npm run test:bats          # bats integration suite
 `--from-source` is the contributor's main loop: it copies `core/` from
 your repo checkout into `~/.igris/core/` directly, skipping the GitHub
 release tarball pipeline. Combined with `igris refresh --from-source
-.` it's a fast inner loop for editing brain content (skills, agents,
-rules, prompts) and seeing the changes immediately.
+.` it's a fast inner loop for editing brain content (skills, rules,
+prompts) and seeing the changes immediately. Agent files need
+`igris harness compile` as well, run from the checkout's root.
 
 ## Architecture
 

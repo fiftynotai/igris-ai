@@ -5,14 +5,16 @@
  * instead of stdin. No network mocks required at the verb level.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,6 +48,9 @@ beforeEach(async () => {
   reg.closeDb();
   const { runInit } = await import("../verbs/init.js");
   expect(await runInit({ fromSource: sourceRepo })).toBe(0);
+  // TD-511: refresh runs the real `skills` tool, a `#!/usr/bin/env node`
+  // script. Only `node` joins the empty PATH, and only after init.
+  symlinkSync(process.execPath, join(pathOverride, "node"));
 });
 
 afterEach(async () => {
@@ -56,6 +61,11 @@ afterEach(async () => {
   process.env.HOME = envBackup.HOME;
   process.env.PATH = envBackup.PATH;
 });
+
+/** A SKILL.md the `skills` tool accepts: it needs `name` and `description`. */
+function skillText(version: string): string {
+  return `---\nname: demo\ndescription: Demo skill ${version}\n---\n# demo ${version}\n`;
+}
 
 function stageSourceRepo(root: string): void {
   const core = join(root, "core");
@@ -68,7 +78,7 @@ function stageSourceRepo(root: string): void {
   writeFileSync(join(core, "os", "INDEX.md"), "# Igris OS — Module Index\n");
   writeFileSync(join(core, "os", "standards.md"), "# Universal Standards\n");
   mkdirSync(join(core, "skills", "demo"), { recursive: true });
-  writeFileSync(join(core, "skills", "demo", "SKILL.md"), "# demo\n");
+  writeFileSync(join(core, "skills", "demo", "SKILL.md"), skillText("v1"));
   mkdirSync(join(core, "hooks"), { recursive: true });
   writeFileSync(
     join(core, "hooks", "canonical-settings.json"),
@@ -339,5 +349,157 @@ describe("refresh — --no-propagate", () => {
       noPropagate: true,
     });
     expect(code).toBe(0);
+  });
+});
+
+// TD-511: harnesses read COPIES of the skills in `~/.agents/skills` (and
+// `~/.claude/skills`), written by the pinned `skills` tool. A refresh that only
+// swaps the core leaves those copies at the old version. These tests run the
+// real tool in the fenced HOME; only the "copied nothing" case fakes it.
+describe("refresh — skill copies (TD-511)", () => {
+  const FIXTURE = join(__dirname, "fixtures", "tarballs", "clean-core.tar.gz");
+  const shared = (): string => join(homeOverride, ".agents", "skills", "demo", "SKILL.md");
+  const claude = (): string => join(homeOverride, ".claude", "skills", "demo", "SKILL.md");
+  const coreSkill = (): string => join(brainRoot, "core", "skills", "demo", "SKILL.md");
+
+  /** Plant an old copy, as an earlier version of Igris left it. */
+  function plantOldCopy(): void {
+    mkdirSync(join(homeOverride, ".agents", "skills", "demo"), { recursive: true });
+    writeFileSync(shared(), skillText("v0"));
+  }
+
+  async function captureStderr(run: () => Promise<number>): Promise<{ code: number; err: string }> {
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const code = await run();
+      return { code, err: spy.mock.calls.map((c) => String(c[0])).join("") };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it.each([
+    ["with --no-propagate", true],
+    ["with propagation", false],
+  ])("leaves no old copy, %s", async (_label, noPropagate) => {
+    plantOldCopy();
+    writeFileSync(join(sourceRepo, "core", "skills", "demo", "SKILL.md"), skillText("v2"));
+    const { runRefresh } = await import("../verbs/refresh.js");
+    expect(await runRefresh({ fromSource: sourceRepo, noPropagate })).toBe(0);
+    expect(readFileSync(coreSkill(), "utf-8")).toBe(skillText("v2"));
+    expect(readFileSync(shared(), "utf-8")).toBe(skillText("v2"));
+    expect(readFileSync(claude(), "utf-8")).toBe(skillText("v2"));
+  });
+
+  it.each([
+    ["cached tarball, no network", false],
+    ["same tarball fetched again", true],
+  ])("repairs an old copy when the core is already up to date (%s)", async (_label, dropCache) => {
+    const reg = await import("../lib/registry.js");
+    reg.closeDb();
+    rmSync(brainRoot, { recursive: true, force: true });
+    const prev = process.env.IGRIS_TARBALL_FILE;
+    process.env.IGRIS_TARBALL_FILE = FIXTURE;
+    try {
+      const { runInit } = await import("../verbs/init.js");
+      expect(await runInit({ channel: "main", skipRemote: true, yes: true })).toBe(0);
+      if (dropCache) rmSync(join(brainRoot, ".cache"), { recursive: true, force: true });
+      plantOldCopy();
+      const { runRefresh } = await import("../verbs/refresh.js");
+      expect(await runRefresh({ channel: "main", noPropagate: true })).toBe(0);
+    } finally {
+      if (prev === undefined) delete process.env.IGRIS_TARBALL_FILE;
+      else process.env.IGRIS_TARBALL_FILE = prev;
+    }
+    // No swap happened: these are the paths that return early.
+    expect(readdirSync(brainRoot).filter((n) => n.startsWith("core.bak."))).toEqual([]);
+    expect(readFileSync(shared(), "utf-8")).toBe(readFileSync(coreSkill(), "utf-8"));
+  });
+
+  it("reports a tool that cannot run, and exits 1 with the core refreshed", async () => {
+    rmSync(join(pathOverride, "node")); // the tool's `env node` now fails
+    plantOldCopy();
+    writeFileSync(join(sourceRepo, "core", "skills", "demo", "SKILL.md"), skillText("v2"));
+    const { runRefresh } = await import("../verbs/refresh.js");
+    const { code, err } = await captureStderr(() =>
+      runRefresh({ fromSource: sourceRepo, noPropagate: true }),
+    );
+    expect(code).toBe(1);
+    expect(readFileSync(coreSkill(), "utf-8")).toBe(skillText("v2"));
+    expect(err).toContain("igris loadout project-skills --source");
+  });
+
+  it("reports a run of the tool that throws, exits 1, and still propagates", async () => {
+    const reg = await import("../lib/registry.js");
+    reg.upsertProject({
+      slug: "fake",
+      name: "fake",
+      path: "/this/path/missing",
+      tech_stack: "go",
+      igris_version: "7.0.0",
+    });
+    reg.closeDb();
+    const { runRefresh } = await import("../verbs/refresh.js");
+    const { code, err } = await captureStderr(() =>
+      runRefresh({
+        fromSource: sourceRepo,
+        projectSkillsFn: () => {
+          throw new Error("no local skills binary");
+        },
+      }),
+    );
+    expect(code).toBe(1);
+    expect(err).toContain("no local skills binary");
+    // `update --all` ran after it: only that step looks at the project's path.
+    expect(err).toContain("fake: path missing");
+  });
+
+  it("reports a copy that is still old although the tool exited 0", async () => {
+    plantOldCopy();
+    const { runRefresh } = await import("../verbs/refresh.js");
+    const { code, err } = await captureStderr(() =>
+      runRefresh({
+        fromSource: sourceRepo,
+        noPropagate: true,
+        projectSkillsFn: () => ({ ok: true, exitCode: 0, stdout: "", stderr: "", argv: [] }),
+      }),
+    );
+    expect(code).toBe(1);
+    expect(err).toContain(shared());
+  });
+
+  it("CONTROL: a skill that is not in the core keeps its content", async () => {
+    const mine = join(homeOverride, ".agents", "skills", "mine");
+    mkdirSync(mine, { recursive: true });
+    writeFileSync(join(mine, "SKILL.md"), "mine\n");
+    const { runRefresh } = await import("../verbs/refresh.js");
+    expect(await runRefresh({ fromSource: sourceRepo, noPropagate: true })).toBe(0);
+    expect(readFileSync(join(mine, "SKILL.md"), "utf-8")).toBe("mine\n");
+  });
+
+  it("CONTROL: a core without skills refreshes with exit 0 and runs no tool", async () => {
+    rmSync(join(sourceRepo, "core", "skills"), { recursive: true });
+    const { runRefresh } = await import("../verbs/refresh.js");
+    const projectSkillsFn = vi.fn();
+    expect(
+      await runRefresh({ fromSource: sourceRepo, noPropagate: true, projectSkillsFn }),
+    ).toBe(0);
+    expect(projectSkillsFn).not.toHaveBeenCalled();
+  });
+
+  it("--dry-run names the step and writes no copy", async () => {
+    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const { runRefresh } = await import("../verbs/refresh.js");
+    let text = "";
+    try {
+      expect(
+        await runRefresh({ fromSource: sourceRepo, noPropagate: true, dryRun: true }),
+      ).toBe(0);
+      text = out.mock.calls.map((c) => String(c[0])).join("");
+    } finally {
+      out.mockRestore();
+    }
+    expect(text).toContain("project-skills");
+    expect(existsSync(shared())).toBe(false);
   });
 });

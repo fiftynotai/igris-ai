@@ -19,6 +19,8 @@
  *   6. projectSkillsViaTool / unprojectSkillsViaTool: spy the spawn, assert the
  *      argv[0] is the LOCAL binary (no bare npx), the verdict parser keys on the
  *      exit code, and NO inline secret pattern appears in any logged argv.
+ *   7. TD-511 compareSkillCopies + `loadout verify-skills`: real files in the
+ *      fenced HOME, no tool.
  *
  * BR-106 triage: FENCED (Tier H + B) — skillAgentIds -> entry ->
  *   loadHarnessDescriptor -> resolveManifestPath -> homedir(); same
@@ -26,12 +28,14 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { existsSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import {
   assertLocalSkillsBinary,
   buildSkillsAddArgv,
   buildSkillsRemoveArgv,
+  compareSkillCopies,
   projectSkillsViaTool,
   resolveSkillsBinary,
   resolveSkillsEngine,
@@ -40,6 +44,7 @@ import {
 // FR-217: the default skills target set is now descriptor-derived; assert against
 // the accessor the SUT reads (skillAgentIds()), not the deleted hardcoded const.
 import { skillAgentIds } from "../lib/harness-descriptor.js";
+import { runLoadout } from "../verbs/loadout.js";
 import { fenceHome, type HomeFence } from "./home-fence.js";
 
 /** BR-106 — the tier-H HOME fence for this file. */
@@ -309,5 +314,104 @@ describe("skills-delegate — unprojectSkillsViaTool (spawn spied, never real)",
     });
     expect(result.ok).toBe(false);
     expect(result.exitCode).toBe(1);
+  });
+});
+
+describe("compareSkillCopies + loadout verify-skills (TD-511)", () => {
+  let source: string;
+  let shared: string;
+  let claude: string;
+  let prevClaudeDir: string | undefined;
+
+  function put(path: string, text: string): void {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  }
+
+  beforeEach(() => {
+    prevClaudeDir = process.env.CLAUDE_CONFIG_DIR;
+    delete process.env.CLAUDE_CONFIG_DIR;
+    source = join(homedir(), "core", "skills");
+    shared = join(homedir(), ".agents", "skills");
+    claude = join(homedir(), ".claude", "skills");
+    // The layout the tool leaves: files in the shared folder, a link for Claude.
+    for (const root of [source, shared]) {
+      put(join(root, "demo", "SKILL.md"), "demo\n");
+      put(join(root, "demo", "templates", "a.md"), "a\n");
+    }
+    mkdirSync(claude, { recursive: true });
+    symlinkSync("../../.agents/skills/demo", join(claude, "demo"));
+  });
+
+  afterEach(() => {
+    if (prevClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = prevClaudeDir;
+  });
+
+  /** Exit code of the check; what it wrote to stderr is kept in `errors`. */
+  let errors = "";
+  async function verify(from = source): Promise<number> {
+    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      return await runLoadout({ action: "verify-skills", source: from });
+    } finally {
+      errors = err.mock.calls.map((c) => String(c[0])).join("");
+      out.mockRestore();
+      err.mockRestore();
+    }
+  }
+
+  it("CONTROL: matching copies give no line and exit 0; the user's own skill and what the tool leaves out do not count", async () => {
+    put(join(shared, "mine", "SKILL.md"), "mine\n");
+    put(join(source, "demo", "metadata.json"), "{}\n");
+    for (const dir of [".git", "__pycache__", "__pypackages__"]) {
+      put(join(source, "demo", dir, "x"), "x\n");
+    }
+    put(join(shared, "demo", ".DS_Store"), "x");
+    expect(compareSkillCopies(source)).toEqual([]);
+    expect(await verify()).toBe(0);
+  });
+
+  it.each([
+    ["an old file", (): void => put(join(shared, "demo", "templates", "a.md"), "old\n"), "different: ", "templates/a.md"],
+    ["a missing file", (): void => rmSync(join(shared, "demo", "SKILL.md")), "missing: ", "SKILL.md"],
+    ["a left-over file", (): void => put(join(shared, "demo", "gone.md"), "x\n"), "not in the core: ", "gone.md"],
+  ])("reports %s, in both folders, and exits 1", async (_label, change, prefix, file) => {
+    change();
+    expect(compareSkillCopies(source)).toEqual([
+      `${prefix}${join(shared, "demo", file)}`,
+      `${prefix}${join(claude, "demo", file)}`,
+    ]);
+    expect(await verify()).toBe(1);
+  });
+
+  it("reports a missing or dangling Claude link", () => {
+    unlinkSync(join(claude, "demo")); // rmSync refuses a link to a folder on Node 24
+    expect(compareSkillCopies(source)).toEqual([`missing: ${join(claude, "demo")}`]);
+    symlinkSync("../../nowhere", join(claude, "demo"));
+    expect(compareSkillCopies(source)).toEqual([`missing: ${join(claude, "demo")}`]);
+  });
+
+  it("looks in CLAUDE_CONFIG_DIR when it is set, as the tool does", () => {
+    process.env.CLAUDE_CONFIG_DIR = join(homedir(), "other");
+    expect(compareSkillCopies(source)).toEqual([
+      `missing: ${join(homedir(), "other", "skills", "demo")}`,
+    ]);
+  });
+
+  it("exits 2, not 0, when there is nothing to compare or the source cannot be read", async () => {
+    symlinkSync("nowhere", join(source, "demo", "broken.md"));
+    expect(await verify()).toBe(2);
+    expect(errors).toContain("could not compare");
+    rmSync(source, { recursive: true });
+    expect(await verify()).toBe(2);
+    expect(errors).toContain("nothing was compared");
+  });
+
+  it("prints a repair command that works also for a relative --source", async () => {
+    rmSync(join(shared, "demo", "SKILL.md"));
+    expect(await verify(relative(process.cwd(), source))).toBe(1);
+    expect(errors).toContain(`igris loadout project-skills --source ${source}\n`);
   });
 });

@@ -83,7 +83,7 @@ for the local recording contract.
 
 ### 3.1 Mirror invariant (TD-096)
 
-`~/.igris/core/` mirrors repo `core/` byte-for-byte. Edit the repo copy and run `igris refresh` (or, for in-place patches, the explicit `cp <repo-core> ~/.igris/core/<same-path>` + `bash core/scripts/verify_mirror.sh <pair>` protocol). The mirror is verified with the `verify_mirror.sh` primitive: realpath-resolved, exit-code-checked, one verdict per pair. The mirror is deployed and verified after merge, from the main checkout; for igris-ai the rule lives in the project's `test_standards.md` → Reviewer checks, which `/hunt` passes to sentinel when the delegation asks for a mirror check (TD-497). See `core/scripts/verify_mirror.sh` and CONTRIBUTING.md "Documentation invariants" #5.
+`~/.igris/core/` mirrors repo `core/` byte-for-byte. Edit the repo copy and run `igris refresh` (or, for in-place patches, the explicit `cp <repo-core> ~/.igris/core/<same-path>` + `bash core/scripts/verify_mirror.sh <pair>` protocol). The mirror is verified with the `verify_mirror.sh` primitive: realpath-resolved, exit-code-checked, one verdict per pair. The mirror is deployed and verified after merge, from the main checkout; for igris-ai the rule lives in the project's `test_standards.md` → Reviewer checks, which `/hunt` passes to sentinel when the delegation asks for a mirror check (TD-497). Skills have a second copy that harnesses read, in `~/.agents/skills` and `~/.claude/skills`: `igris refresh` writes it, and `igris loadout verify-skills` checks it (TD-511). See `core/scripts/verify_mirror.sh` and CONTRIBUTING.md "Documentation invariants" #5.
 
 ### 3.2 Subconscious disabled (TD-102 / FR-118)
 
@@ -361,7 +361,7 @@ triggers: ["trigger phrase", "alt phrase"]
    roster). The `core/skills/*` tree is the canonical enumeration; do NOT
    write the skill name into `CLAUDE.md` — it carries no enumeration (TD-267;
    the boot-pointer defers identity/routing to `/boot` + `core/os/INDEX.md`).
-3. Mirror the skill to `~/.igris/core/skills/<name>/SKILL.md` (TD-096) and verify with `core/scripts/verify_mirror.sh`.
+3. Mirror the skill to `~/.igris/core/skills/<name>/SKILL.md` (TD-096) and verify with `core/scripts/verify_mirror.sh`. Then copy it to the harness folders with `igris loadout project-skills --source ~/.igris/core/skills` and check with `igris loadout verify-skills` (TD-511).
 
 ### 8.4 Add an agent
 

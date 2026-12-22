@@ -458,7 +458,7 @@ async function main(argv: string[]): Promise<void> {
     .command("loadout <action>", { hidden: true })
     .description(
       "Register Layer-2 personal customizations into the overlay (FR-141/FR-142/FR-143/FR-148/FR-162/FR-180). " +
-        "Actions: add (copy-vendors the canonical files), add-skill (references a skills source dir into surfaces.skills), add-mcp (registers a global MCP server into surfaces.mcp_servers), add-hook (registers an event-hook block into surfaces.hooks + writes the loadout hook script), list, remove, update (re-vendors from origin). " +
+        "Actions: add (copy-vendors the canonical files), add-skill (references a skills source dir into surfaces.skills), add-mcp (registers a global MCP server into surfaces.mcp_servers), add-hook (registers an event-hook block into surfaces.hooks + writes the loadout hook script), list, remove, update (re-vendors from origin), project-skills (copies the core skills to the folders the harnesses read), verify-skills (checks that those copies match). " +
         "--from accepts a local path OR github:owner/repo@<ref>[#subdir]. " +
         "For add-skill, the positional <source-dir> (or --from) is the live skills root and --target is type:method:path. " +
         "For add-mcp, --command + --target type:merge[:enabled] register a global MCP; --env values must be ${VAR} indirection refs (inline secrets rejected). " +
@@ -536,7 +536,7 @@ async function main(argv: string[]): Promise<void> {
     )
     .option(
       "--source <abs-dir>",
-      "INTERNAL (project-skills): absolute skills source root (the dir containing <name>/SKILL.md subfolders) — the FR-212a delegate arm shells this out to 'skills add'",
+      "project-skills, verify-skills: absolute skills source root (the dir containing <name>/SKILL.md subfolders). project-skills hands it to 'skills add' and requires it; verify-skills defaults to the runtime core",
     )
     .action(
       async (
@@ -747,8 +747,8 @@ async function main(argv: string[]): Promise<void> {
           overlayPath: opts.overlay,
           configPath: opts.configPath,
           secretsPath: opts.secretsPath,
-          // FR-212a project-skills: the absolute skills source root the delegate
-          // arm shells out to `skills add`.
+          // The skills source root: project-skills (FR-212a) hands it to
+          // `skills add`, verify-skills (TD-511) compares the copies with it.
           source: opts.source,
         });
         process.exitCode = code;

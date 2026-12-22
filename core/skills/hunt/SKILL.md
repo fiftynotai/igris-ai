@@ -266,6 +266,10 @@ light confirm.
    surface this so forger does not skip it. If the architect omits these
    sub-steps and the implementation touches core/ files, the orchestrator
    annotates the prompt with a reminder before passing to forger in step 4.
+   Harnesses read copies of the skills, not the runtime mirror. If a file
+   under `core/skills/` changes, the plan MUST also end its deploy steps with
+   `igris loadout project-skills --source ~/.igris/core/skills` and
+   `igris loadout verify-skills`; quote the second one's output (TD-511).
 3.8. **Catalog-driven context-doc plan (FR-213):**
    The architect MUST read `~/.igris/core/context-doc-types/INDEX.md` and use
    the catalog's `consult_when` / `maintain_when` fields to add a `Context Docs`

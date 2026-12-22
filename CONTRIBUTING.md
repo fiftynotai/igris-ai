@@ -711,6 +711,14 @@ form of this contract).
    change lists the mirror under Not run (igris-ai `test_standards.md` →
    Reviewer checks, TD-497).
 
+   Harnesses read a second copy of the skills, which `verify_mirror.sh` does
+   not check. After a change under `core/skills/`, also run (TD-511):
+   ```bash
+   igris loadout project-skills --source ~/.igris/core/skills
+   igris loadout verify-skills    # must say MATCH
+   ```
+   `igris refresh` does both.
+
 6. **When you change the `/hunt` state machine** → update:
    - `docs/architecture/SYSTEM.md`'s state-machine diagram (the mermaid
      block).

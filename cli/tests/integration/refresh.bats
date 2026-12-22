@@ -22,7 +22,7 @@ stage_source_repo() {
            "$root/core/hooks" "$root/core/scripts"
   printf '# soul v1\n' > "$root/core/SOUL.md"
   printf 'agents: []\n' > "$root/core/agents/manifest.yaml"
-  printf '# s\n' > "$root/core/skills/demo/SKILL.md"
+  printf -- '---\nname: demo\ndescription: Demo skill\n---\n# s\n' > "$root/core/skills/demo/SKILL.md"
   printf '{"hooks":{}}\n' > "$root/core/hooks/canonical-settings.json"
   printf '#!/bin/sh\n' > "$root/core/scripts/verify_mirror.sh"
   chmod +x "$root/core/scripts/verify_mirror.sh"
@@ -34,6 +34,21 @@ stage_source_repo() {
   [ "$status" -eq 0 ]
   run cat "$IGRIS_BRAIN_DIR/core/SOUL.md"
   [ "$output" = "# soul v2" ]
+}
+
+@test "TD-511: refresh copies the skills to the harness folders; verify-skills agrees, and names an old copy" {
+  run $CLI_BIN loadout verify-skills
+  [ "$status" -eq 1 ]
+  run $CLI_BIN refresh --from-source "$SOURCE_REPO" --no-propagate
+  [ "$status" -eq 0 ]
+  cmp "$SOURCE_REPO/core/skills/demo/SKILL.md" "$HOME/.agents/skills/demo/SKILL.md"
+  cmp "$SOURCE_REPO/core/skills/demo/SKILL.md" "$HOME/.claude/skills/demo/SKILL.md"
+  run $CLI_BIN loadout verify-skills
+  [ "$status" -eq 0 ]
+  printf 'old\n' > "$HOME/.agents/skills/demo/SKILL.md"
+  run $CLI_BIN loadout verify-skills
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$HOME/.agents/skills/demo/SKILL.md"* ]] || return 1
 }
 
 @test "refresh creates a core.bak.<ts>/ next to core/" {

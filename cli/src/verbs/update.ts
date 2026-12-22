@@ -126,11 +126,12 @@ export async function runUpdate(opts: UpdateOptions): Promise<number> {
       // FR-212d Phase 2: `igris install` is register-only — it refreshes the
       // registry row + installed_features.json + (idempotently) the global
       // igris-brain MCP registration. There is no per-project layer to
-      // re-materialize. The GLOBAL hooks/skills/agents are refreshed by
-      // `igris init`; `igris update --all` re-runs that global refresh once below
-      // (after the per-project feature-hash sweep) so a stale global surface is
-      // corrected too. The per-project re-install here just re-stamps the
-      // features file the up-to-date check reads.
+      // re-materialize. The GLOBAL hooks are written by `igris init`, and
+      // refreshed once below (after the per-project feature-hash sweep) so a
+      // stale block is corrected too. Skills and agents are not touched here
+      // (TD-511): see the note at the global-hooks step. The per-project
+      // re-install here just re-stamps the features file the up-to-date check
+      // reads.
       const code = await runInstall({
         path: row.path,
         slug: row.slug,
@@ -158,9 +159,10 @@ export async function runUpdate(opts: UpdateOptions): Promise<number> {
   // block fresh. Idempotent + no-clobber (a stale block is re-merged; an
   // unchanged one is a no-op). NEVER fails the update — a write/merge failure
   // warns and continues (the per-project feature sweep already ran). Skipped in
-  // dry-run (no writes). The global skills/agents surfaces are content-addressed
-  // and re-projected by `igris init`/`igris refresh`; update's job is the
-  // registry/features sweep + this global-hooks refresh.
+  // dry-run (no writes). Update writes no skill or agent files: the skill copies
+  // come from `igris refresh` (TD-511) or `igris loadout project-skills`, the
+  // agent files from `igris harness compile` in a checkout. `igris init` writes
+  // neither.
   if (!dryRun) {
     const gh = mergeGlobalCanonicalHooks();
     if (gh.outcome === "merged") {

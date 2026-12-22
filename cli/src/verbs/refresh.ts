@@ -25,6 +25,13 @@
  * head OR by checking the cache), skip re-extraction entirely. This
  * makes "refresh on a brain that's already at the channel head" a
  * no-op — the cache-hit AC bullet from §4.
+ *
+ * Skill copies (TD-511): harnesses read copies of `core/skills`, not the core
+ * itself. Once the core is up to date, swapped now or already, they are copied
+ * again and compared. If that fails, the refreshed core stays, the problem is
+ * printed and the exit code is 1. A declined switch and `--dry-run` copy
+ * nothing. Agent files are not written here; `igris harness compile`, run in
+ * an Igris checkout, does that.
  */
 
 import {
@@ -55,6 +62,7 @@ import { copyFromSource, FromSourceError } from "../lib/from-source.js";
 import {
   brainDir,
   installSourcePath,
+  skillsDirPath,
 } from "../lib/paths.js";
 import {
   detectInstallShape,
@@ -69,6 +77,11 @@ import {
   wipeDir,
   ZipSlipError,
 } from "../lib/tarball.js";
+import {
+  compareSkillCopies,
+  projectSkillsViaTool,
+  skillNamesIn,
+} from "../lib/skills-delegate.js";
 import type { Channel } from "../types.js";
 import {
   readInstallSource,
@@ -102,6 +115,42 @@ export interface RefreshOptions {
    * blocking on stdin. Returns true → proceed with switch.
    */
   confirmFn?: (prompt: string) => boolean;
+  /** Test seam (TD-511): replaces the run of the `skills` tool. */
+  projectSkillsFn?: typeof projectSkillsViaTool;
+}
+
+/**
+ * TD-511: copy the core skills to the folders the harnesses read, then compare
+ * the copies. Returns 0 when they all match (or the core has no skills), else 1.
+ */
+function refreshSkillCopies(
+  projectFn: typeof projectSkillsViaTool = projectSkillsViaTool,
+): number {
+  const source = skillsDirPath();
+  const names = skillNamesIn(source);
+  if (names.length === 0) {
+    debug(`refresh: no skills under ${source}; nothing to copy`);
+    return 0;
+  }
+  let problem: string;
+  try {
+    const result = projectFn({ source, global: true, mode: "symlink" });
+    const differences = result.ok ? compareSkillCopies(source) : [];
+    if (result.ok && differences.length === 0) {
+      info(`Skills: ${names.length} copied to the harness folders.`);
+      return 0;
+    }
+    problem = result.ok
+      ? differences.join("\n  ")
+      : `'skills add' exited ${result.exitCode}\n  ${result.stderr || result.stdout}`.trimEnd();
+  } catch (err) {
+    problem = err instanceof Error ? err.message : String(err);
+  }
+  logError(
+    `the core is up to date, but harnesses may still read old skills:\n  ${problem}\n` +
+      `Run: igris loadout project-skills --source ${source}`,
+  );
+  return 1;
 }
 
 /**
@@ -235,7 +284,7 @@ export async function runRefresh(opts: RefreshOptions): Promise<number> {
         info(
           `Refresh: brain core already at ${channelKind}/${channelRef} (cache hit, no network).`,
         );
-        return 0;
+        return refreshSkillCopies(opts.projectSkillsFn);
       }
       // cacheHandled is null (miss / corrupt / channel switch) → network fetch.
 
@@ -271,7 +320,7 @@ export async function runRefresh(opts: RefreshOptions): Promise<number> {
         info(
           `Refresh: brain core already at ${channelKind}/${channelRef} (cache hit, no changes).`,
         );
-        return 0;
+        return refreshSkillCopies(opts.projectSkillsFn);
       }
     }
   }
@@ -346,6 +395,19 @@ export async function runRefresh(opts: RefreshOptions): Promise<number> {
     });
   }
 
+  // TD-511: copy the skills again. A failure sets the exit code, but the
+  // propagation below does not depend on it and still runs.
+  let skillsCode = 0;
+  if (dry !== null) {
+    dry.wouldInvokeCommand(
+      "igris",
+      ["loadout", "project-skills", "--source", skillsDirPath()],
+      "copy the skills to the harness folders",
+    );
+  } else {
+    skillsCode = refreshSkillCopies(opts.projectSkillsFn);
+  }
+
   // Optional propagation to all registered projects.
   if (opts.noPropagate !== true) {
     if (dry !== null) {
@@ -373,14 +435,18 @@ export async function runRefresh(opts: RefreshOptions): Promise<number> {
   }
 
   info("");
-  info("Igris refresh complete.");
+  info(
+    skillsCode === 0
+      ? "Igris refresh complete."
+      : "Igris core refreshed; the skill copies were not (see the error above).",
+  );
   info(`  channel:    ${channelKind}`);
   info(`  ref:        ${channelRef}`);
   info(`  source:     ${sourceKind}${sourcePath ? ` (${sourcePath})` : ""}`);
   if (bakPath !== null) {
     info(`  prior bak:  ${bakPath}`);
   }
-  return 0;
+  return skillsCode;
 }
 
 /**

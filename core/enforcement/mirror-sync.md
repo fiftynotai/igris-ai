@@ -13,3 +13,9 @@ followed by `verify_mirror.sh`, which produces a self-evidencing per-pair verdic
 (realpath of both sides, the exact diff command, exit code, output). Narrative
 "bytes-identical" claims are forbidden — the primitive's verdict is the only
 acceptable evidence.
+
+For a file under `core/skills/` that is half of the deploy: harnesses read
+copies in `~/.agents/skills` and `~/.claude/skills`. `igris refresh` writes and
+compares them. After a `cp`, run `igris loadout project-skills --source
+~/.igris/core/skills`, then `igris loadout verify-skills`, which exits 1 when a
+copy does not match (TD-511).

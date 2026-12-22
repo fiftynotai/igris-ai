@@ -39,8 +39,9 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -49,6 +50,7 @@ import { fileURLToPath } from "node:url";
 // per-harness agent-id list was deleted in M5 — the descriptor is the one source
 // of truth (gemini→gemini-cli, claude→claude-code; the rest pass through).
 import { skillAgentIds } from "./harness-descriptor.js";
+import { agentsSkillsDirPath } from "./paths.js";
 
 export type SkillsEngine = "delegate" | "custom";
 
@@ -314,4 +316,72 @@ export function unprojectSkillsViaTool(
     stdio: ["ignore", "pipe", "pipe"],
   });
   return toResult([bin, ...argv], result);
+}
+
+/** Names the `skills` tool never copies, and the file Finder adds on its own. */
+const NOT_COPIED = new Set([
+  "metadata.json",
+  ".git",
+  "__pycache__",
+  "__pypackages__",
+  ".DS_Store",
+]);
+
+/** Every file under `dir`, relative to it; links are followed. */
+function listFiles(dir: string, prefix = ""): string[] {
+  return readdirSync(join(dir, prefix)).flatMap((name) => {
+    if (NOT_COPIED.has(name)) return [];
+    const rel = join(prefix, name);
+    return statSync(join(dir, rel)).isDirectory() ? listFiles(dir, rel) : [rel];
+  });
+}
+
+/** The skills under a source root: its subfolders that hold a `SKILL.md`. */
+export function skillNamesIn(source: string): string[] {
+  if (!existsSync(source)) return [];
+  return readdirSync(source)
+    .filter((name) => existsSync(join(source, name, "SKILL.md")))
+    .sort();
+}
+
+/**
+ * TD-511: compare the skill copies that harnesses read with their source.
+ * Returns one line per file that is missing, different or left over; an empty
+ * list means every copy matches. Needed because `skills add` exits 0 even when
+ * it prints "Failed to install", and because nothing else reads the copies.
+ *
+ * The two folders are the ones the tool writes: the shared `~/.agents/skills`,
+ * and Claude Code's own (a link into the shared one, or a copy), which follows
+ * `CLAUDE_CONFIG_DIR` as the tool does. A skill's folder name must equal its
+ * `name:`, as the Agent Skills format requires. Skills that are only in the
+ * copies are not looked at: they can be the user's own.
+ */
+export function compareSkillCopies(source: string): string[] {
+  const roots = [agentsSkillsDirPath()];
+  if (skillAgentIds().includes("claude-code")) {
+    const claudeHome = process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
+    roots.push(join(claudeHome, "skills"));
+  }
+  const problems: string[] = [];
+  for (const name of skillNamesIn(source)) {
+    const wanted = listFiles(join(source, name));
+    for (const root of roots) {
+      const copy = join(root, name);
+      if (!existsSync(copy)) {
+        problems.push(`missing: ${copy}`);
+        continue;
+      }
+      for (const rel of wanted) {
+        const file = join(copy, rel);
+        if (!existsSync(file)) problems.push(`missing: ${file}`);
+        else if (!readFileSync(file).equals(readFileSync(join(source, name, rel)))) {
+          problems.push(`different: ${file}`);
+        }
+      }
+      for (const rel of listFiles(copy)) {
+        if (!wanted.includes(rel)) problems.push(`not in the core: ${join(copy, rel)}`);
+      }
+    }
+  }
+  return problems;
 }

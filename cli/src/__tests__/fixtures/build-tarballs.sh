@@ -20,7 +20,7 @@
 # fixtures relative to that. Idempotent — overwrites existing files.
 #
 # These fixtures are committed; do NOT regenerate in CI. They were
-# regenerated 2026-05-07 for MG-014 M1.
+# regenerated 2026-05-07 for MG-014 M1; clean-core again 2026-12-22 (TD-511).
 
 set -euo pipefail
 
@@ -51,7 +51,12 @@ cat > "$CORE/agents/manifest.yaml" <<'EOF'
 agents: []
 EOF
 
+# TD-511: refresh runs the real `skills` tool, which needs `name` and `description`.
 cat > "$CORE/skills/demo/SKILL.md" <<'EOF'
+---
+name: demo
+description: Demo skill (fixture)
+---
 # demo skill (fixture)
 EOF
 

@@ -19,7 +19,7 @@ Before you begin, ensure you have:
 
 ## Installation
 
-Igris AI v7.0 uses a single brain-based install. The centralized brain lives at `~/.igris/`, and every surface (skills, agents, MCP, hooks) projects **globally** at `igris init` (FR-212c/d) — into the universal skill store, the global harness agent/MCP dirs, and the one global `~/.claude/settings.json` hooks block. `igris install <path>` is **register-only**: it registers the project with the brain (so the global hooks apply) and writes no files into the project repo. A single `igris init`/`igris refresh` re-projects the global surfaces and every registered project sees the change immediately.
+Igris AI v7.0 uses a single brain-based install. The centralized brain lives at `~/.igris/`, and every surface (skills, agents, MCP, hooks) is **global** (FR-212c/d): the universal skill store, the global harness agent/MCP dirs, and the one global `~/.claude/settings.json` hooks block. `igris install <path>` is **register-only**: it registers the project with the brain (so the global hooks apply) and writes no files into the project repo. After a core update, `igris refresh` copies the skills to the harness folders again (TD-511), and `igris harness compile`, run in an Igris checkout, writes the agent files; every registered project sees the change immediately.
 
 ```bash
 # Step 1: Install the CLI globally from npm
@@ -590,16 +590,22 @@ For the CLI frame above, on 7.4.0, this prints `fileName:
 ### Issue: Global surfaces stale after moving Igris AI repo or upgrading
 
 FR-212d retired the per-project `.claude/` symlink layer — every surface
-(skills/agents/MCP/hooks) projects **globally** at `igris init`. If the global
-skills/agents/hooks look stale, re-project them:
+(skills/agents/MCP/hooks) is **global**. If the global skills/agents/hooks look
+stale, re-project them:
 
 **Solution:**
 ```bash
-# Re-project the GLOBAL surfaces (skills, agents, MCP, hooks)
-igris init
-
-# Or refresh the brain core from the configured channel first:
+# Refresh the brain core and copy the skills to the harness folders
 igris refresh
+
+# Refresh the hooks (needs a registered project)
+igris update --all
+
+# Write the agent files (works only in an Igris checkout)
+cd /path/to/igris-ai && igris harness compile
+
+# Check only the skill copies against the core
+igris loadout verify-skills
 ```
 
 `igris install .` only registers the project with the brain (register-only) — it

@@ -801,8 +801,9 @@ heuristic). The legacy `md_to_agents_md.sh` script is deleted.
   default auto-detect, which probes PATH + config dirs).
 - **Install-time:** `igris install <project-dir>` — bridges already wired
   during init are propagated to the project automatically.
-- **Runtime refresh:** `igris refresh` re-fetches `~/.igris/core/` and
-  re-runs the bridge materialization step.
+- **Runtime refresh:** `igris refresh` re-fetches `~/.igris/core/` and copies
+  the skills to the harness folders again (TD-511). It writes no agent files;
+  `igris harness compile` does, run in an Igris checkout.
 
 `--cli-bridge=auto` (the default) expands to every CLI detected on
 PATH AND with a config dir present. `--cli-bridge=none` opts out of
@@ -1398,10 +1399,12 @@ igris install /path/to/project
 Runtime refresh:
 
 ```bash
-# Re-fetch ~/.igris/core/ from the recorded channel and re-run bridge
-# materialization. After init+refresh, no further runtime sync is needed —
-# the brain serves all CLIs from a single source.
+# Re-fetch ~/.igris/core/ from the recorded channel and copy the skills to the
+# harness folders again.
 igris refresh
+
+# Write the agent files (works only in an Igris checkout).
+cd /path/to/igris-ai && igris harness compile
 ```
 
 ### Degradation on Gemini

@@ -42,10 +42,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const INTEGRATION = resolve(HERE, "..", "..", "tests", "integration");
 const HELPERS = join(INTEGRATION, "_helpers.bash");
 
-/** A line that runs the CLI's install or init verb (`$CLI_BIN install …`, `$CLI_BIN init …`). */
-const INVOCATION = /\$CLI_BIN\s+(install|init)(?![\w-])/;
+/**
+ * A line that runs the CLI's install, init or refresh verb (`$CLI_BIN install …`).
+ * TD-511: refresh writes the skill copies under `$HOME`, so it needs the fence too.
+ */
+const INVOCATION = /\$CLI_BIN\s+(install|init|refresh)(?![\w-])/;
 
-/** True when the line invokes install/init AND is not a `--help` call. */
+/** True when the line invokes install/init/refresh AND is not a `--help` call. */
 export function isRealInvocation(line: string): boolean {
   return INVOCATION.test(line) && !line.includes("--help");
 }
@@ -53,7 +56,7 @@ export function isRealInvocation(line: string): boolean {
 export interface FenceScan {
   /** Every `.bats` file scanned. */
   scanned: string[];
-  /** Files with at least one real install/init invocation. */
+  /** Files with at least one real install/init/refresh invocation. */
   invoking: string[];
   /** Invoking files that carry neither `fence_home` nor `stage_brain`. */
   unfenced: string[];
@@ -102,7 +105,7 @@ export function stageBrainFences(helpersText: string): boolean {
   return m !== null && callsFn(m[1]!, "fence_home");
 }
 
-describe("TD-456 — bats files that run `igris install` / `igris init` fence HOME", () => {
+describe("TD-456 — bats files that run `igris install` / `igris init` / `igris refresh` fence HOME", () => {
   it("every invoking file carries fence_home or stage_brain (whole tier)", () => {
     const scan = scanBatsHomeFence(INTEGRATION);
     expect(scan.unfenced.map((p) => p.slice(INTEGRATION.length + 1))).toEqual([]);
@@ -180,6 +183,7 @@ describe("TD-456 — bats files that run `igris install` / `igris init` fence HO
       expect(isRealInvocation('  run $CLI_BIN install --help')).toBe(false);
       expect(isRealInvocation('  run $CLI_BIN install "$PROJ"')).toBe(true);
       expect(isRealInvocation('  run $CLI_BIN init --from-source "$SRC"')).toBe(true);
+      expect(isRealInvocation('  run $CLI_BIN refresh --from-source "$SRC"')).toBe(true);
       expect(isRealInvocation('  run $CLI_BIN install-git-hooks "$PROJ"')).toBe(false);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
