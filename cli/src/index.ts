@@ -908,12 +908,12 @@ async function main(argv: string[]): Promise<void> {
         "every harness with an agent_id, agents from the entry's own targets[], " +
         "hooks from every harness with hooks.supported true (run " +
         "`jq -r '.harnesses | keys[]' harness-manifest.json` to re-derive the " +
-        "roster). Deletes the loadout-anchored symlink/hardlink, un-merges the " +
+        "roster). Deletes the skill copies or the compiled agent files, un-merges the " +
         "named native-config block, de-materializes from the loadout (personal) / " +
         "deletes the core/ source + un-sweeps the §13 enumeration surfaces (core), " +
         "then VERIFIES the surface is ABSENT (drift-clean = removed). Core-vs-" +
         "personal is auto-detected and overridable with --core / --no-core; the " +
-        "resolved mode is always printed. DESTRUCTIVE: prints exactly what will be " +
+        "resolved mode is always printed. DESTRUCTIVE: prints what will be " +
         "de-projected and asks for confirmation unless --yes. A removal that finds " +
         "nothing to remove is a LOUD FAIL (never a phantom success). For hook pass " +
         "--event <Event> (recovered from the store when omitted). Refuses to remove " +
@@ -929,7 +929,7 @@ async function main(argv: string[]): Promise<void> {
     )
     .option(
       "--harness <type>",
-      "restrict un-projection to one harness — any declared harness id (`jq -r '.harnesses | keys[]' harness-manifest.json`); a harness the surface never reached un-projects nothing",
+      "restrict un-projection to one harness — any declared harness id (`jq -r '.harnesses | keys[]' harness-manifest.json`); a harness the surface never reached un-projects nothing; skill copies stay",
     )
     .option(
       "--event <event>",

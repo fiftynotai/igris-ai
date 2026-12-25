@@ -3,14 +3,13 @@
  * `igris remove <surface>` — the SYMMETRIC INVERSE of `lib/add-orchestrate.ts`.
  *
  * This is the TD-235 chokepoint, INVERTED. Every surface arm of `remove`
- * (skill/agent/mcp/hook), after de-materializing from the loadout/overlay
- * (personal) or `core/` (core), funnels its un-projection through
- * `unprojectAndVerify`. That function:
+ * (skill/agent/mcp/hook) calls `unprojectAndVerify` last, after its store
+ * change. That function:
  *
- *   1. UN-PROJECTS the surface from each (or one `--harness`) target — deleting
- *      the loadout-anchored symlink (skill/agent) / un-merging the named native
- *      config block (mcp/hook) — collecting a `deprojected[]` of the targets it
- *      actually removed; then
+ *   1. UN-PROJECTS the surface from each (or one `--harness`) target it is given,
+ *      collecting a `deprojected[]` of the targets it actually removed. Only the
+ *      agent arm gives targets (its compiled files); skill, mcp and hook have
+ *      un-projected before their store change and give none; then
  *   2. VERIFIES ABSENT: runs `harness check --surface <s> --filter <name>` via
  *      `runHarnessStructured` and asserts the surface is GONE.
  *

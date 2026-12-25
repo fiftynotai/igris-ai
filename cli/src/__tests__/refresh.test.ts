@@ -6,9 +6,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -19,6 +22,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { RefreshOptions } from "../verbs/refresh.js";
 
 let workDir: string;
 let brainRoot: string;
@@ -38,6 +42,9 @@ beforeEach(async () => {
   envBackup.IGRIS_BRAIN_DIR = process.env.IGRIS_BRAIN_DIR;
   envBackup.HOME = process.env.HOME;
   envBackup.PATH = process.env.PATH;
+  // The real `skills` tool writes under this folder when it is set: outside the fence.
+  envBackup.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CLAUDE_CONFIG_DIR;
   process.env.IGRIS_BRAIN_DIR = brainRoot;
   process.env.HOME = homeOverride;
   process.env.PATH = pathOverride;
@@ -60,6 +67,8 @@ afterEach(async () => {
   process.env.IGRIS_BRAIN_DIR = envBackup.IGRIS_BRAIN_DIR;
   process.env.HOME = envBackup.HOME;
   process.env.PATH = envBackup.PATH;
+  if (envBackup.CLAUDE_CONFIG_DIR === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = envBackup.CLAUDE_CONFIG_DIR;
 });
 
 /** A SKILL.md the `skills` tool accepts: it needs `name` and `description`. */
@@ -416,6 +425,32 @@ describe("refresh — skill copies (TD-511)", () => {
     expect(readFileSync(shared(), "utf-8")).toBe(readFileSync(coreSkill(), "utf-8"));
   });
 
+  it("BR-124: reports a core skill that cannot be read, exits 1, and runs no tool", async () => {
+    const reg = await import("../lib/registry.js");
+    reg.closeDb();
+    rmSync(brainRoot, { recursive: true, force: true });
+    const broken = join(coreSkill(), "..", "broken.md");
+    const tool = vi.fn();
+    const prev = process.env.IGRIS_TARBALL_FILE;
+    process.env.IGRIS_TARBALL_FILE = FIXTURE;
+    try {
+      const { runInit } = await import("../verbs/init.js");
+      expect(await runInit({ channel: "main", skipRemote: true, yes: true })).toBe(0);
+      symlinkSync("gone", broken); // stays: the core is already up to date
+      const { runRefresh } = await import("../verbs/refresh.js");
+      const { code, err } = await captureStderr(() =>
+        runRefresh({ channel: "main", noPropagate: true, projectSkillsFn: tool }),
+      );
+      expect(code).toBe(1);
+      expect(err).toContain("harnesses may still read old skills");
+      expect(err).toContain(broken);
+      expect(tool).not.toHaveBeenCalled();
+    } finally {
+      if (prev === undefined) delete process.env.IGRIS_TARBALL_FILE;
+      else process.env.IGRIS_TARBALL_FILE = prev;
+    }
+  });
+
   it("reports a tool that cannot run, and exits 1 with the core refreshed", async () => {
     rmSync(join(pathOverride, "node")); // the tool's `env node` now fails
     plantOldCopy();
@@ -501,5 +536,148 @@ describe("refresh — skill copies (TD-511)", () => {
     }
     expect(text).toContain("project-skills");
     expect(existsSync(shared())).toBe(false);
+  });
+});
+
+// BR-124: the `skills` tool deletes a target folder before it copies. An old
+// installer made these folders links to the core, so the target WAS the source.
+describe("refresh — a skill folder that is a link (BR-124, real tool)", () => {
+  const coreSkills = (): string => join(brainRoot, "core", "skills");
+  const inHome = (...parts: string[]): string => join(homeOverride, ...parts);
+
+  function link(target: string, path: string): void {
+    mkdirSync(join(path, ".."), { recursive: true });
+    symlinkSync(target, path);
+  }
+
+  /** Every file under `dir` with its text. */
+  function files(dir: string): string[] {
+    return readdirSync(dir, { recursive: true, encoding: "utf-8" })
+      .sort()
+      .filter((rel) => lstatSync(join(dir, rel)).isFile())
+      .map((rel) => `${rel}: ${readFileSync(join(dir, rel), "utf-8")}`);
+  }
+
+  async function refresh(
+    projectSkillsFn?: RefreshOptions["projectSkillsFn"],
+  ): Promise<{ code: number; out: string; err: string }> {
+    const { runRefresh } = await import("../verbs/refresh.js");
+    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const text = (spy: typeof out): string => spy.mock.calls.map((c) => String(c[0])).join("");
+    try {
+      const code = await runRefresh({ fromSource: sourceRepo, noPropagate: true, projectSkillsFn });
+      return { code, out: text(out), err: text(err) };
+    } finally {
+      out.mockRestore();
+      err.mockRestore();
+    }
+  }
+
+  /** The core skills are the source's, and both harness folders hold them. */
+  function expectCoreAndCopies(): void {
+    const wanted = files(join(sourceRepo, "core", "skills"));
+    expect(wanted).toHaveLength(2);
+    expect(files(coreSkills())).toEqual(wanted);
+    for (const name of ["demo", "second"]) {
+      const text = readFileSync(join(coreSkills(), name, "SKILL.md"), "utf-8");
+      for (const root of [".agents", ".claude"]) {
+        expect(readFileSync(inHome(root, "skills", name, "SKILL.md"), "utf-8")).toBe(text);
+      }
+    }
+  }
+
+  beforeEach(() => {
+    const second = join(sourceRepo, "core", "skills", "second");
+    mkdirSync(second);
+    writeFileSync(join(second, "SKILL.md"), skillText("v1").replace("name: demo", "name: second"));
+  });
+
+  it.each([[".claude"], [".agents"]])(
+    "~/%s/skills is a link to the core: exits 1 with the core intact, and works after the printed rm",
+    async (dir) => {
+      const path = inHome(dir, "skills");
+      link(coreSkills(), path);
+      const { code, out, err } = await refresh();
+      expect(code).toBe(1);
+      expect(files(coreSkills())).toEqual(files(join(sourceRepo, "core", "skills")));
+      expect(out).not.toContain("copied to the harness folders");
+      const rm = /^ *(rm .*)$/m.exec(err)?.[1];
+      expect(rm).toBe(`rm '${path}'`);
+      execFileSync("/bin/sh", ["-c", rm ?? "false"], { env: { PATH: "/usr/bin:/bin" } });
+      expect((await refresh()).code).toBe(0);
+      expectCoreAndCopies();
+    },
+  );
+
+  it("a run that loses one file of the source is an error, also when the copies match what is left", async () => {
+    const template = join("second", "templates", "a.md");
+    mkdirSync(join(sourceRepo, "core", "skills", template, ".."), { recursive: true });
+    writeFileSync(join(sourceRepo, "core", "skills", template), "a\n");
+    const { code, out, err } = await refresh(() => {
+      rmSync(join(coreSkills(), template));
+      for (const root of [".agents", ".claude"]) {
+        cpSync(coreSkills(), inHome(root, "skills"), { recursive: true });
+      }
+      return { ok: true, exitCode: 0, stdout: "", stderr: "", argv: [] };
+    });
+    expect(code).toBe(1);
+    expect(err).toContain(`missing: ${join(coreSkills(), template)}`);
+    expect(out).not.toContain("copied to the harness folders");
+  });
+
+  it("a run that empties the source is an error, never a match", async () => {
+    const { code, out, err } = await refresh(() => {
+      rmSync(coreSkills(), { recursive: true });
+      mkdirSync(coreSkills());
+      return { ok: true, exitCode: 0, stdout: "", stderr: "", argv: [] };
+    });
+    expect(code).toBe(1);
+    expect(err).toContain(`missing: ${join(coreSkills(), "demo")}\n`);
+    expect(out).not.toContain("copied to the harness folders");
+    expect(out).not.toContain("Igris refresh complete.");
+  });
+
+  it.each([
+    ["stdout", { stdout: "the tool said no", stderr: "" }],
+    ["stderr", { stdout: "", stderr: "the tool said no" }],
+  ])("a failed copy: the error holds the tool's %s, and the summary does not say complete", async (_label, printed) => {
+    const { code, out, err } = await refresh(() => ({ ok: false, exitCode: 3, argv: [], ...printed }));
+    expect(code).toBe(1);
+    expect(err).toContain("exited 3");
+    expect(err).toContain("the tool said no");
+    expect(out).not.toContain("Igris refresh complete.");
+    expect(out).toContain("the skill copies were not");
+  });
+
+  it.each([
+    ["no link", (): void => {}],
+    ["a link for one skill in each folder", (): void => {
+      link(join(coreSkills(), "demo"), inHome(".claude", "skills", "demo"));
+      link(join(coreSkills(), "demo"), inHome(".agents", "skills", "demo"));
+    }],
+    // As deep as ~/.claude/skills: the tool writes relative links into it.
+    ["~/.claude/skills is a link to another folder", (): void => {
+      mkdirSync(inHome("my-skills", "claude"), { recursive: true });
+      link(inHome("my-skills", "claude"), inHome(".claude", "skills"));
+    }],
+    ["a link to the core elsewhere in HOME", (): void => link(coreSkills(), inHome("elsewhere"))],
+  ])("CONTROL: %s: exits 0, says complete, and the copies match", async (_label, arrange) => {
+    arrange();
+    const { code, out } = await refresh();
+    expect(code).toBe(0);
+    expect(out).toContain("Igris refresh complete.");
+    expect(out).toContain("Skills: 2 copied to the harness folders.");
+    expectCoreAndCopies();
+  });
+
+  it("CONTROL: a dangling ~/.claude/skills is reported as missing copies, and the core stays", async () => {
+    link(inHome("gone"), inHome(".claude", "skills"));
+    const { code, err } = await refresh();
+    expect(code).toBe(1);
+    expect(err).toContain(`missing: ${inHome(".claude", "skills", "demo")}`);
+    expect(files(coreSkills())).toEqual(files(join(sourceRepo, "core", "skills")));
+    expect(existsSync(inHome(".agents", "skills", "demo", "SKILL.md"))).toBe(true);
+    expect(lstatSync(inHome(".claude", "skills")).isSymbolicLink()).toBe(true);
   });
 });

@@ -328,6 +328,13 @@ igris update --all
 cd /path/to/igris-ai && igris harness compile
 ```
 
+If `igris refresh` says that it stopped before any skill was copied, a skill
+folder leads to the core skills or to your loadout skills. An old installer made
+`~/.claude/skills` a link to the core skills. Run
+the `rm` line it prints, which removes only the link, then `igris refresh` again.
+If it prints no `rm` line, the folders it names overlap in another way: keep them
+apart.
+
 ### Brain Database Corrupted
 
 **Problem:** SQLite database integrity check fails.

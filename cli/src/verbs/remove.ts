@@ -7,11 +7,13 @@
  *      per-surface predicate `add` projects by, never the whole roster: skills
  *      and MCP from every harness with an `agent_id`, agents from the entry's
  *      own `targets[]`, hooks from every harness with `hooks.supported` true
- *      (delete the loadout-anchored symlink/hardlink; un-merge the named
- *      native-config block), then
+ *      (delete the skill copies or the compiled agent files; un-merge the named
+ *      native-config block). With `--harness` only that one, and skill copies
+ *      stay (BR-126). Then
  *   2. de-materializes it from the loadout/overlay (personal) OR deletes the
  *      `core/` source + un-sweeps the §13 enumeration surfaces (core), then
  *   3. VERIFIES the surface is ABSENT (drift-clean = correctly removed).
+ * The agent arm does step 2 before step 1.
  *
  * Layering mirrors `add` exactly (D9 — `remove` orchestrates, it does NOT
  * re-implement the write path):
@@ -32,10 +34,12 @@
  * is a LOUD FAIL ("already absent? check the name") — the inverse of `add`'s
  * 0-projected loud-fail. A post-removal `harness check` that legitimately matches
  * NOTHING for that name is SUCCESS (the empty-match inversion documented in
- * `remove-orchestrate.ts`).
+ * `remove-orchestrate.ts`). For a skill the store alone decides: when it is not
+ * in the loadout, or in core mode not in the checkout, its copies are left alone
+ * and the command fails.
  *
  * THE ONE INTENTIONAL ASYMMETRY vs `add`: a destructive `--yes` confirm. Because
- * `remove` deletes config + files, it prints exactly what WILL be de-projected
+ * `remove` deletes config + files, it prints what will be de-projected
  * and requires confirmation unless `--yes` is passed (scripted / round-trip use).
  */
 
@@ -61,6 +65,7 @@ import {
 } from "../lib/hook-merge.js";
 import {
   runLoadout,
+  hasPersonalSkill,
   removeSkillBlock,
   removeMcpBlock,
   removeHookBlock,
@@ -71,7 +76,13 @@ import {
   unprojectAndVerify,
   type UnprojectTarget,
 } from "../lib/remove-orchestrate.js";
-import { unprojectSkillsViaTool } from "../lib/skills-delegate.js";
+import {
+  assertApartFromSkillCopies,
+  hasEntry,
+  removeSkillCopies,
+  skillCopyRoots,
+  skillSources,
+} from "../lib/skills-delegate.js";
 // FR-212d: MCP un-registration is delegate-only — `add-mcp remove` + the
 // Igris-owned grant REVOKE (antigravity carved to the custom un-merger at its
 // correct `config/` read-path inside `removeMcpViaDelegate`).
@@ -101,6 +112,7 @@ import {
   type AddMode,
 } from "./add.js";
 import {
+  hasCoreSkill,
   removeCoreSkill,
   removeCoreAgent,
   removeCoreMcp,
@@ -179,12 +191,6 @@ export interface RemoveOptions {
   /** Test seam: core hook remove override. */
   removeCoreHookFn?: typeof removeCoreHook;
   /**
-   * FR-212a test seam: inject a fake `unprojectSkillsViaTool` so the delegate
-   * remove arm can be unit-tested WITHOUT spawning the real `skills` CLI.
-   * Defaults to the real delegate.
-   */
-  unprojectSkillsFn?: typeof unprojectSkillsViaTool;
-  /**
    * FR-212b test seam: inject a fake `unregisterMcpViaTool` so the delegate mcp
    * remove arm is unit-tested WITHOUT spawning the real `add-mcp` CLI.
    */
@@ -214,10 +220,6 @@ function resolveTargetPath(path: string, projectRoot: string): string {
   }
   return join(projectRoot, path);
 }
-
-// FR-212d Phase 2: `resolveSkillLinkPath` (the inverse of the custom
-// `resolve_skill_link_path` symlink-path resolver) was DELETED with the custom
-// skill un-projection — skills un-projection routes through `skills remove`.
 
 /** Default confirm prompt — asks on stdin, returns true on y/yes. */
 async function defaultConfirm(message: string): Promise<boolean> {
@@ -270,47 +272,6 @@ function readAgentEntries(path: string): Array<{
 // Per-surface un-project target resolution.
 // ---------------------------------------------------------------------------
 
-// FR-212d Phase 2: `skillUnprojectTargets` (the custom manifest-path skill
-// un-projection that deleted per-harness symlinks via `deleteLink`) was DELETED
-// — skills un-projection is delegate-only now (`skills remove`). Its `skills`-CLI
-// replacement is `skillUnprojectTargetsViaTool` below.
-
-/**
- * FR-212a: the SKILLS DELEGATE un-project target — a SINGLE
- * `UnprojectTarget` that routes removal through the `skills` CLI's own
- * `skills remove <name> -g --all -y` (NOT a manifest-path `deleteLink`). One
- * call covers every harness the tool projected the skill to. `run`:
- *   - returns true on a clean removal (tool exit 0) — the idempotent contract
- *     (`skills remove` of an absent skill ALSO exits 0, so this is true even
- *     when nothing was present; that is acceptable for the audit `deprojected[]`
- *     line and does not affect the ABSENT-verdict which is manifest-driven).
- *   - THROWS on a tool FAIL (non-zero exit) so `unprojectAndVerify` surfaces it
- *     as a LOUD failure (constraint #2: no silent swallow). NEVER falls back to
- *     the custom symlink delete.
- */
-function skillUnprojectTargetsViaTool(
-  name: string,
-  opts: RemoveOptions,
-): UnprojectTarget[] {
-  const unprojectFn = opts.unprojectSkillsFn ?? unprojectSkillsViaTool;
-  return [
-    {
-      harness: "delegate",
-      label: `delegate:skills remove ${name}`,
-      run: () => {
-        const result = unprojectFn(name, { global: true });
-        if (!result.ok) {
-          throw new Error(
-            `'skills remove ${name}' exited ${result.exitCode}` +
-              (result.stderr ? `: ${result.stderr}` : ""),
-          );
-        }
-        return true;
-      },
-    },
-  ];
-}
-
 /**
  * Resolve the agent un-project targets — the per-harness compiled agent files
  * (codex .toml symlink, gemini hardlink, opencode .md). Reads the agent entry's
@@ -349,8 +310,8 @@ function agentUnprojectTargets(
  * DANGLING link) to probe the link itself, then `unlinkSync` (NOT `rmSync`) to
  * remove it. CRITICAL: `rmSync(path, {force:true})` SILENTLY FAILS to remove a
  * dangling symlink — its target stat throws ENOENT and `force` swallows it,
- * leaving the orphan link in place. Since `removeSkillBlock`/`removeCore*` delete
- * the vendored tree first, the symlink IS dangling by the time we get here, so
+ * leaving the orphan link in place. Since the agent arm deletes the vendored
+ * tree first, the symlink IS dangling by the time we get here, so
  * `unlinkSync` (which operates on the link, never its target) is required.
  */
 function deleteLink(path: string): boolean {
@@ -368,7 +329,7 @@ function deleteLink(path: string): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * Run the destructive confirm (unless `--yes`). Prints exactly what WILL be
+ * Run the destructive confirm (unless `--yes`). Prints what will be
  * de-projected (the resolved targets) and the store source, then asks. Returns
  * true to proceed, false to abort.
  */
@@ -383,7 +344,7 @@ async function confirmDestruction(
   }
   const lines = [
     `remove ${surface} '${name}' will de-project the following target(s):`,
-    ...targetLabels.map((l) => `  - ${l}`),
+    ...(targetLabels.length > 0 ? targetLabels : ["none"]).map((l) => `  - ${l}`),
     "and remove the surface from the loadout/core store. This is destructive.",
   ];
   const confirm = opts.confirm ?? defaultConfirm;
@@ -403,66 +364,99 @@ async function runRemoveSkillArm(
   const overlayPath = opts.overlayPath ?? loadoutOverlayPath();
   const name = opts.name!;
 
-  // FR-212d Phase 2: skills un-projection is delegate-only (the custom
-  // manifest-path `deleteLink` un-projection was DELETED with the custom
-  // placement engine). The `skills` CLI created the projected links (under
-  // ~/.agents/skills + ~/.claude/skills — NOT the manifest's target paths), so
-  // removal MUST route through the tool's OWN `skills remove <name> -g --all -y`
-  // via a SINGLE UnprojectTarget. The verify-ABSENT step is unaffected:
-  // storeRemoved drops the skill from the manifest FIRST, so the scoped drift
-  // flatten matches nothing (noTargetsMatched = ABSENT).
-  const unprojectTargets = skillUnprojectTargetsViaTool(name, opts);
+  // BR-124: `removeSkillCopies` checks this too, but the user should not first
+  // confirm a removal that cannot run. In a checkout its skills count too:
+  // through a link to them, Igris would delete or overwrite the source. Only
+  // when they exist: run in a skill folder itself, this path would lie in it.
+  const checkoutSkills = join(projectRoot, "core", "skills");
+  try {
+    assertApartFromSkillCopies([
+      ...skillSources(),
+      ...(existsSync(checkoutSkills) ? [checkoutSkills] : []),
+    ]);
+  } catch (err) {
+    logError(`remove skill '${name}': ${(err as Error).message}`);
+    return 1;
+  }
 
-  if (!(await confirmDestruction(opts, "skill", name, unprojectTargets.map((t) => t.label)))) {
+  const notFinished = (err: unknown): number => {
+    logError(
+      `remove skill '${name}': not finished: ${(err as Error).message}\n` +
+        "  Repair this, then run the same command again.",
+    );
+    return 1;
+  };
+
+  // What is in the store shows that Igris owns the skill. A skill that is not
+  // there can be the user's own: its copies stay, and there is nothing to
+  // confirm. With `--harness` the copies stay too (BR-126).
+  let owned: boolean;
+  let targets = ["none: with --harness the copies in the skill folders stay"];
+  try {
+    owned =
+      mode === "core"
+        ? hasCoreSkill(name, projectRoot)
+        : hasPersonalSkill(name, overlayPath);
+    if (owned && !opts.target) {
+      targets = skillCopyRoots()
+        .filter((root) => hasEntry(root, name))
+        .map((root) => join(root, name));
+    }
+  } catch (err) {
+    return notFinished(err);
+  }
+  if (owned && !(await confirmDestruction(opts, "skill", name, targets))) {
     info(`remove skill '${name}': aborted (not confirmed).`);
     return 0;
   }
 
-  // De-materialize FIRST (store side), so the ABSENT-verify sees the surface
-  // gone from the manifest. Then un-project the orphan links + verify.
+  // The copies first, the store last: so after a failure the skill is still in
+  // the store, and the same command can finish the job.
+  let copies: string[] = [];
   let storeRemoved = false;
-  if (mode === "core") {
-    const removeCore = opts.removeCoreSkillFn ?? removeCoreSkill;
-    const r = removeCore({ name, projectRoot, brainRoot: opts.brainRoot });
-    if (!r.ok) {
-      logError(`remove skill (core): ${r.reason}`);
-      return r.code;
+  try {
+    if (owned && !opts.target) copies = removeSkillCopies(name);
+
+    if (mode === "core") {
+      const removeCore = opts.removeCoreSkillFn ?? removeCoreSkill;
+      const r = removeCore({ name, projectRoot, brainRoot: opts.brainRoot });
+      if (!r.ok) {
+        logError(`remove skill (core): ${r.reason}`);
+        return r.code;
+      }
+      storeRemoved = r.removed;
+      if (r.verifyOutput.length > 0) info(r.verifyOutput);
+    } else {
+      const remove = opts.removeSkillBlockFn ?? removeSkillBlock;
+      const r = remove(regOptsFor("remove-skill", name, opts), overlayPath);
+      if (!r.ok) {
+        return r.code;
+      }
+      storeRemoved = r.removed;
     }
-    storeRemoved = r.removed;
-    for (const line of r.verifyOutput.length > 0 ? [r.verifyOutput] : []) {
-      info(line);
-    }
-  } else {
-    const remove = opts.removeSkillBlockFn ?? removeSkillBlock;
-    const r = remove(regOptsFor("remove-skill", name, opts), overlayPath);
-    if (!r.ok) {
-      return r.code;
-    }
-    storeRemoved = r.removed;
+  } catch (err) {
+    return notFinished(err);
   }
 
-  // FR-212d: ALREADY-ABSENT LOUD FAIL. The store manifest block is the record
-  // that Igris ever projected this skill — when it was absent (`storeRemoved`
-  // false) the skill was never ours, so this is a no-op the operator probably
-  // typo'd. Under the delegate engine the un-projection target is an IDEMPOTENT
-  // `skills remove` (exit 0 even when the skill was absent), so the post-hoc
-  // `finishRemove` de-projected-count gate can no longer detect this — drive the
-  // loud-fail off `storeRemoved` and SKIP the idempotent delegate call (running
-  // it would falsely count a de-projection + needlessly spawn the tool).
+  // ALREADY-ABSENT LOUD FAIL: probably a typo, or the user's own skill. In core
+  // mode only the checkout counts: the runtime core can still have the skill.
   if (!storeRemoved) {
+    if (mode === "core") {
+      logError(`remove skill '${name}': nothing was de-projected: ${checkoutSkills} has no '${name}'.`);
+      return 1;
+    }
     return loudNothingToRemove("skill", name);
   }
 
-  return finishRemove({
+  return verifyAbsentOnly({
     opts,
     mode,
     surface: "skills",
     name,
     projectRoot,
     overlayPath,
-    unprojectTargets,
+    deprojected: copies,
     storeRemoved,
-    arm: "skill",
   });
 }
 
@@ -485,7 +479,10 @@ async function runRemoveAgentArm(
     return 1;
   }
 
-  const unprojectTargets = agentUnprojectTargets(name, projectRoot, overlayPath, mode);
+  // With `--harness` only that harness's file goes (`unprojectAndVerify`).
+  const unprojectTargets = agentUnprojectTargets(name, projectRoot, overlayPath, mode).filter(
+    (t) => !opts.target || t.harness === opts.target,
+  );
 
   if (!(await confirmDestruction(opts, "agent", name, unprojectTargets.map((t) => t.label)))) {
     info(`remove agent '${name}': aborted (not confirmed).`);
@@ -923,14 +920,14 @@ function recoverHookEvent(
 }
 
 /**
- * The shared finish for the SKILL + AGENT arms: run the symlink/file
- * un-projection via the orchestrator (which deletes the orphans + ABSENT-verify)
- * and apply the inverted no-phantom-success gate.
+ * The finish for the AGENT arm: run the symlink/file un-projection via the
+ * orchestrator (which deletes the orphans + ABSENT-verify) and apply the
+ * inverted no-phantom-success gate.
  */
 async function finishRemove(args: {
   opts: RemoveOptions;
   mode: AddMode;
-  surface: "skills" | "agents";
+  surface: "agents";
   name: string;
   projectRoot: string;
   overlayPath: string;
@@ -977,13 +974,13 @@ async function finishRemove(args: {
 }
 
 /**
- * The ABSENT-verify-only finish for the MCP + HOOK arms (un-projection already
- * ran inline). Runs `harness check` to confirm the surface is GONE.
+ * The ABSENT-verify-only finish for the SKILL + MCP + HOOK arms (un-projection
+ * already ran inline). Runs `harness check` to confirm the surface is GONE.
  */
 async function verifyAbsentOnly(args: {
   opts: RemoveOptions;
   mode: AddMode;
-  surface: "mcp" | "hook";
+  surface: "skills" | "mcp" | "hook";
   name: string;
   projectRoot: string;
   overlayPath: string;
@@ -1010,14 +1007,19 @@ async function verifyAbsentOnly(args: {
     captureAdapter: opts.captureAdapter,
   });
 
+  const arm = surface === "skills" ? "skill" : surface;
   if (!verify.ok) {
-    logError(`remove ${surface}: ${verify.reason}`);
+    logError(`remove ${arm}: ${verify.reason}`);
     return 1;
   }
 
+  const done =
+    surface === "skills"
+      ? `de-projected ${deprojected.length} target(s)`
+      : `un-merged ${deprojected.length} harness config block(s)`;
   info(
-    `Removed ${mode} ${surface} '${name}': un-merged ${deprojected.length} ` +
-      `harness config block(s)${storeRemoved ? ", removed from the store" : ""}, ` +
+    `Removed ${mode} ${arm} '${name}': ${done}` +
+      `${storeRemoved ? ", removed from the store" : ""}, ` +
       `drift-clean (ABSENT).`,
   );
   return 0;

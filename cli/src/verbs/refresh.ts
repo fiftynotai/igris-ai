@@ -29,8 +29,10 @@
  * Skill copies (TD-511): harnesses read copies of `core/skills`, not the core
  * itself. Once the core is up to date, swapped now or already, they are copied
  * again and compared. If that fails, the refreshed core stays, the problem is
- * printed and the exit code is 1. A declined switch and `--dry-run` copy
- * nothing. Agent files are not written here; `igris harness compile`, run in
+ * printed and the exit code is 1. So it is when a harness skill folder is a
+ * link to the core: the tool would delete the core skills, so it does not run,
+ * and the `rm` that removes the link is printed (BR-124). A declined switch and
+ * `--dry-run` copy nothing. Agent files are not written here; `igris harness compile`, run in
  * an Igris checkout, does that.
  */
 
@@ -80,7 +82,7 @@ import {
 import {
   compareSkillCopies,
   projectSkillsViaTool,
-  skillNamesIn,
+  readSkills,
 } from "../lib/skills-delegate.js";
 import type { Channel } from "../types.js";
 import {
@@ -127,17 +129,17 @@ function refreshSkillCopies(
   projectFn: typeof projectSkillsViaTool = projectSkillsViaTool,
 ): number {
   const source = skillsDirPath();
-  const names = skillNamesIn(source);
-  if (names.length === 0) {
-    debug(`refresh: no skills under ${source}; nothing to copy`);
-    return 0;
-  }
   let problem: string;
   try {
+    const skills = readSkills(source); // before the copy: see compareSkillCopies
+    if (skills.size === 0) {
+      debug(`refresh: no skills under ${source}; nothing to copy`);
+      return 0;
+    }
     const result = projectFn({ source, global: true, mode: "symlink" });
-    const differences = result.ok ? compareSkillCopies(source) : [];
+    const differences = result.ok ? compareSkillCopies(source, skills) : [];
     if (result.ok && differences.length === 0) {
-      info(`Skills: ${names.length} copied to the harness folders.`);
+      info(`Skills: ${skills.size} copied to the harness folders.`);
       return 0;
     }
     problem = result.ok

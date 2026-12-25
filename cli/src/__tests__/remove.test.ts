@@ -22,7 +22,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runRemove } from "../verbs/remove.js";
 import { runLoadout } from "../verbs/loadout.js";
@@ -64,13 +64,17 @@ let cap: ReturnType<typeof captureStreams>;
 // ~/.agents/skills and can WIPE them (this file was the sole wiper found bisecting
 // the suite). Sandbox HOME for EVERY test → the spawned delegate (which inherits
 // process.env.HOME) lands in a throwaway tmp dir, never the operator's real store.
+// CLAUDE_CONFIG_DIR moves ~/.claude/skills out of HOME, so it is cleared too.
 let savedHome: string | undefined;
+let savedClaudeDir: string | undefined;
 let homeSandbox: string | undefined;
 beforeEach(() => {
   cap = captureStreams();
   savedHome = process.env.HOME;
   homeSandbox = mkdtempSync(join(tmpdir(), "igris-remove-home-"));
   process.env.HOME = homeSandbox;
+  savedClaudeDir = process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CLAUDE_CONFIG_DIR;
 });
 afterEach(() => {
   cap.restore();
@@ -79,6 +83,7 @@ afterEach(() => {
   } else {
     delete process.env.HOME;
   }
+  if (savedClaudeDir !== undefined) process.env.CLAUDE_CONFIG_DIR = savedClaudeDir;
   if (homeSandbox !== undefined) {
     rmSync(homeSandbox, { recursive: true, force: true });
     homeSandbox = undefined;
@@ -299,6 +304,7 @@ describe("runRemove — resolved mode is PRINTED (symmetric with add, D1)", () =
       captureAdapter: absentCheckAdapter(),
     });
     expect(cap.out.join("")).toContain("operating in CORE mode");
+    expect(cap.out.join("")).toContain("SUMMARY: 1 pairs"); // what the store step reports
   });
 
   it("--core + --no-core together is a usage error", async () => {
@@ -347,6 +353,25 @@ describe("runRemove — INVERTED no-phantom-success (CRITICAL)", () => {
     expect(cap.out.join("")).toContain("drift-clean (ABSENT)");
   });
 
+  it("a store step that fails ends the command with its exit code, before the check", async () => {
+    const check = vi.fn(absentCheckAdapter());
+    const common = { surface: "skill", name: "foo", projectRoot: "/repo", yes: true, brainRoot: BRAIN, captureAdapter: check };
+    const core = await runRemove({
+      ...common,
+      core: true,
+      removeCoreSkillFn: () => ({ ...removedCore(), ok: false, code: 3, reason: "the core said no" }),
+    });
+    expect(core).toBe(3);
+    expect(cap.err.join("")).toContain("remove skill (core): the core said no");
+    const personal = await runRemove({
+      ...common,
+      noCore: true,
+      removeSkillBlockFn: () => ({ ...removedBlock(), ok: false, code: 4 }),
+    });
+    expect(personal).toBe(4);
+    expect(check).not.toHaveBeenCalled();
+  });
+
   it("a still-PRESENT check row is a LOUD FAIL (un-projection missed a target)", async () => {
     const code = await runRemove({
       surface: "skill",
@@ -358,11 +383,23 @@ describe("runRemove — INVERTED no-phantom-success (CRITICAL)", () => {
       captureAdapter: stillPresentCheckAdapter(),
     });
     expect(code).not.toBe(0);
-    expect(cap.err.join("")).toContain("still present");
+    expect(cap.err.join("")).toContain("remove skill: verify-ABSENT failed for skills 'foo' (surface still present)");
   });
 });
 
 describe("runRemove — destructive confirm (the one asymmetry vs add)", () => {
+  /** An overlay that has the skill `foo` and the agent `bot`. */
+  function overlayWithFoo(): string {
+    const path = join(homedir(), "overlay.json"); // the sandbox HOME
+    const targets = ["codex", "gemini"].map((type) => ({ type, path: `~/${type}/bot` }));
+    writeFileSync(path, JSON.stringify({
+      version: 1,
+      agents: [{ name: "bot", source: "agents/bot/bot.md", targets }],
+      surfaces: { skills: [{ source: "skills/foo", targets: [] }] },
+    }));
+    return path;
+  }
+
   it("aborts (exit 0, no removal) when confirm returns false and --yes is absent", async () => {
     let removeCalled = false;
     const code = await runRemove({
@@ -370,6 +407,7 @@ describe("runRemove — destructive confirm (the one asymmetry vs add)", () => {
       name: "foo",
       noCore: true,
       brainRoot: BRAIN,
+      overlayPath: overlayWithFoo(),
       confirm: async () => false,
       removeSkillBlockFn: () => {
         removeCalled = true;
@@ -389,6 +427,7 @@ describe("runRemove — destructive confirm (the one asymmetry vs add)", () => {
       name: "foo",
       noCore: true,
       brainRoot: BRAIN,
+      overlayPath: overlayWithFoo(),
       confirm: async (msg) => {
         seen = msg;
         return false;
@@ -398,6 +437,30 @@ describe("runRemove — destructive confirm (the one asymmetry vs add)", () => {
     });
     expect(seen).toContain("will de-project");
     expect(seen).toContain("destructive");
+  });
+
+  it.each([
+    ["every harness without --harness", undefined, ["codex", "gemini"]],
+    ["only the harness of --harness", "gemini", ["gemini"]],
+    ["none when the agent has no file for that harness", "opencode", []],
+  ])("remove agent: the prompt lists %s", async (_label, target, harnesses) => {
+    let seen = "";
+    const code = await runRemove({
+      surface: "agent",
+      name: "bot",
+      noCore: true,
+      brainRoot: BRAIN,
+      overlayPath: overlayWithFoo(),
+      target,
+      confirm: async (msg) => {
+        seen = msg;
+        return false;
+      },
+      captureAdapter: absentCheckAdapter(),
+    });
+    expect(code).toBe(0);
+    const targets = harnesses.map((h) => `  - ${h}:${join(homedir(), h, "bot")}`);
+    expect(seen.split("\n").filter((line) => line.startsWith("  - "))).toEqual(targets.length > 0 ? targets : ["  - none"]);
   });
 });
 
@@ -632,6 +695,30 @@ describe("round-trip: personal mcp un-merge preserves neighbors", () => {
   });
 });
 
+describe("runRemove hook — the last line", () => {
+  it.each([
+    ["success", absentCheckAdapter, 0, "Removed personal hook 'my-guard': un-merged 1 harness config block(s), removed from the store, drift-clean (ABSENT).\n"],
+    ["a check that still finds it", stillPresentCheckAdapter, 1, "remove hook: verify-ABSENT failed for hook 'my-guard'"],
+  ])("names the hook surface: %s", async (_label, adapter, expected, line) => {
+    const overlayPath = join(homedir(), "overlay.json");
+    writeFileSync(overlayPath, JSON.stringify({ surfaces: { hooks: [{ name: "my-guard", event: "PreToolUse" }] } }));
+    const code = await runRemove({
+      surface: "hook",
+      name: "my-guard",
+      noCore: true,
+      yes: true,
+      target: "opencode", // its hooks have no config file to change
+      overlayPath,
+      brainRoot: BRAIN,
+      projectRoot: homedir(),
+      removeHookBlockFn: removedBlock,
+      captureAdapter: adapter(),
+    });
+    expect(code).toBe(expected);
+    expect([...cap.out, ...cap.err].join("")).toContain(line);
+  });
+});
+
 describe("round-trip: personal hook un-merge preserves neighbors", () => {
   let tmpRoot: string;
   let settingsPath: string;
@@ -812,6 +899,9 @@ describe("runRemove mcp — DELEGATE engine grant revocation (FR-212b)", () => {
     expect(unregOpts?.harnesses).toContain("cursor");
     expect(unregOpts?.harnesses).not.toContain("antigravity");
     expect(unregOpts?.global).toBe(true);
+    expect(cap.out.join("")).toContain(
+      "Removed personal mcp 'brain-test': un-merged 6 harness config block(s), removed from the store, drift-clean (ABSENT).\n",
+    );
 
     // 2) the grant was REVOKED for every targeted harness (the security arm),
     // keyed off the loadout id, with the project-root folder for the
@@ -841,7 +931,7 @@ describe("runRemove mcp — DELEGATE engine grant revocation (FR-212b)", () => {
       projectRoot: PROJECT_ROOT,
       unregisterMcpFn: unregisterSpy,
       removeGrantFn: revokeSpy,
-      removeMcpBlockFn: removedBlock,
+      removeMcpBlockFn: absentBlock,
       captureAdapter: absentCheckAdapter(),
     });
     expect(code).toBe(0);
@@ -849,6 +939,10 @@ describe("runRemove mcp — DELEGATE engine grant revocation (FR-212b)", () => {
     expect(unregisterSpy.mock.calls[0][1]?.harnesses).toEqual(["claude-code"]);
     expect(revokeSpy).toHaveBeenCalledTimes(1);
     expect(revokeSpy.mock.calls[0][0]).toBe("claude");
+    // The store step found nothing, so the line does not claim it.
+    expect(cap.out.join("")).toContain(
+      "Removed personal mcp 'brain-test': un-merged 1 harness config block(s), drift-clean (ABSENT).\n",
+    );
   });
 
   it("a grant-revoke FAILURE produces EXIT 1 — the loud security arm (inverse of register's non-fatal grant)", async () => {

@@ -104,12 +104,13 @@ igris remove <skill|agent|mcp|hook> <name> [--core | --no-core] \
              [--harness <type>] [--event <Event>] [--yes] [--force]
 ```
 
-For one invocation it:
+For one invocation it (the agent arm does step 2 before step 1):
 
-1. **Un-projects** the surface from every harness — deletes the
-   loadout-anchored symlink/hardlink (skill/agent) or un-merges the named
+1. **Un-projects** the surface from every harness — deletes the skill copies or
+   the loadout-anchored symlink/hardlink (agent), or un-merges the named
    native-config block (mcp/hook), preserving every OTHER server / hook group /
-   top-level key byte-for-byte.
+   top-level key byte-for-byte. With `--harness`, only that harness is
+   un-projected, and skill copies stay.
 2. **De-materializes** it from the loadout overlay (personal) OR deletes the
    `core/` source + un-sweeps the §13 agent enumeration surfaces (core),
    re-mirroring every touched mirrored `core/` file (TD-096).
@@ -118,12 +119,18 @@ For one invocation it:
    inversion vs `add`). A still-PRESENT row means un-projection missed a target
    → loud fail.
 
+If deleting a skill copy or its store entry fails, the command exits 1 and says
+why. Repair that and run the same command again: it finishes the removal.
+
 **The inverted no-phantom-success gate (TD-235, flipped):** a removal that
 de-projected ZERO targets AND found nothing in the loadout/`core/` to delete is
 a **LOUD FAIL** ("already absent? check the name") — never a phantom success.
+For a skill the store alone decides: when it is not in the loadout, or with
+`--core` not in the checkout's `core/skills/`, the command exits 1 without asking
+and leaves the copies, because they can be your own.
 
 **The one intentional asymmetry — a destructive `--yes` confirm.** Because
-`remove` deletes config + files, it prints exactly what WILL be de-projected and
+`remove` deletes config + files, it prints what will be de-projected and
 asks for confirmation unless `--yes` is passed (scripted / round-trip use).
 `igris add` has no confirm because it is additive.
 
@@ -131,7 +138,7 @@ asks for confirmation unless `--yes` is passed (scripted / round-trip use).
 
 | Surface | Command | Notes |
 |---|---|---|
-| **Skill** | `igris remove skill <name>` | Deletes the per-harness symlink(s) the skill projected, splices the `surfaces.skills[]` overlay block (drops the `skill:<name>` origin sidecar key + the vendored tree). `--core` deletes `core/skills/<name>/` + the runtime mirror (skills auto-discover — no manifest edit, the inverse of the add). |
+| **Skill** | `igris remove skill <name>` | Deletes that skill's copies in `~/.agents/skills` and `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), then splices the `surfaces.skills[]` overlay block (drops the `skill:<name>` origin sidecar key + the vendored tree). With `--harness` the copies stay. `--core` deletes the runtime mirror and then `core/skills/<name>/` in the checkout (skills auto-discover — no manifest edit, the inverse of the add). |
 | **Agent** | `igris remove agent <name>` | Deletes the per-harness compiled agent files (codex `.toml`, gemini hardlink, opencode `.md`), reuses the existing `loadout remove` (overlay + origin + vendor dir). `--core` deletes `core/agents/<name>.md` + mirror, SPLICES the repo-root `harness-manifest.json` entry, then re-runs `core/scripts/gen_os_index.sh` so the agent drops out of the regenerated `core/os/INDEX.md` roster (FR-187 Phase 2b: frontmatter-discovered, no enumeration surfaces to un-sweep). **Refuses to remove a BUILTIN agent without `--force`** (architect/forger/sentinel/warden/mender/seeker/sage/aegis/scribe are load-bearing in delegation). |
 | **MCP** | `igris remove mcp <name> [--harness <type>]` | Un-merges the `mcpServers.<name>` / `mcp.<name>` / `[mcp_servers.<name>]` block from each harness's native config (every harness with an `mcp` block — `mcpTargetTypes()` — incl. antigravity's distinct `~/.gemini/config/mcp_config.json`), splices the `surfaces.mcp_servers[]` block. `--harness` scopes to one harness. `--core` splices the core `surfaces.mcp_servers[]` block + TD-096 re-mirror. |
 | **Hook** | `igris remove hook <name> [--event <Event>]` | Un-merges the hook GROUP from each harness's `hooks.<Event>[]` array (matched by the loadout-prefix command path; neighbor groups preserved; the now-empty `hooks` key is dropped). `--event` is required to locate the group (recovered from the store when omitted). Deletes the loadout hook script `~/.igris/loadout/hooks/<name>/`. **#828:** removes ONLY the hooks-SURFACE mechanism — NEVER a `core/enforcement/*.md` def. opencode hooks ride the shared FR-104 plugin (which is NEVER removed — a covered no-op). `--core` splices the core `surfaces.hooks[]` block + TD-096 re-mirror; deletes the shared `core/hooks/shared/<Event>.sh` only when no OTHER block references it (reuse-don't-clobber, in reverse). |

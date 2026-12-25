@@ -19,8 +19,8 @@
  * a real on-disk file) is a hard error, not a network fetch.
  *
  * VERIFIED CLI INTERFACE (live probe of skills@1.5.13, 2026-06-26 — NOT the
- * README): the brief's assumed `skills add <abs-path> -g` + `skills remove
- * <name>` are CONFIRMED with these adjustments —
+ * README): the brief's assumed `skills add <abs-path> -g` is CONFIRMED with
+ * these adjustments —
  *   - `skills add <ABS_LOCAL_DIR> -g -a <agent...> -y` — a LOCAL absolute path is
  *     accepted ("Local path validated"); `-a` takes SPACE-SEPARATED agent ids;
  *     `-y` skips the scope prompt. The Igris harness agent ids are
@@ -31,18 +31,29 @@
  *   - default placement is symlink/universal: claude-code → `~/.claude/skills`,
  *     every OTHER skills-target harness reads the shared universal store
  *     `~/.agents/skills`. `--copy` forces a copy instead of a symlink.
- *   - `skills remove <name> -g --all -y` — removes across all agents, leaving
- *     zero dangling links (verified). This is the un-projection inverse.
+ *   - `skills remove` is not used (BR-125): with `--all` it removes every
+ *     installed skill whatever the name, and without it it also deletes in the
+ *     global folders of other agents, where a link can lead to the core.
+ *     `removeSkillCopies` deletes the copies instead.
  *   - the drift re-check (FR-212a check_harness_drift `verify_skills` delegate
  *     arm) re-runs the idempotent `project-skills` projection and treats a clean
  *     exit 0 as MATCH (not a `skills list` diff).
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // FR-217: the canonical-descriptor reader. The default skills target set READS
@@ -50,7 +61,9 @@ import { fileURLToPath } from "node:url";
 // per-harness agent-id list was deleted in M5 — the descriptor is the one source
 // of truth (gemini→gemini-cli, claude→claude-code; the rest pass through).
 import { skillAgentIds } from "./harness-descriptor.js";
-import { agentsSkillsDirPath } from "./paths.js";
+import { agentsSkillsDirPath, loadoutDirPath, skillsDirPath } from "./paths.js";
+import { isContained } from "./skills-pollution.js";
+import { NAME_PATTERN } from "../verbs/loadout.js";
 
 export type SkillsEngine = "delegate" | "custom";
 
@@ -217,27 +230,6 @@ export function buildSkillsAddArgv(args: {
 }
 
 /**
- * Build the argv for `skills remove <name> -g --all -y` — the un-projection
- * inverse. `--all` removes the skill from every agent it was projected to;
- * `-y` skips the confirm. Verified to leave zero dangling links.
- */
-export function buildSkillsRemoveArgv(args: {
-  name: string;
-  global?: boolean;
-}): string[] {
-  const { name } = args;
-  if (!name || name.trim() === "") {
-    throw new Error("skills-delegate: remove requires a non-empty skill name.");
-  }
-  const argv = ["remove", name];
-  if (args.global !== false) {
-    argv.push("-g");
-  }
-  argv.push("--all", "-y");
-  return argv;
-}
-
-/**
  * Parse a `skills` invocation into a structured verdict. The verdict is keyed
  * PRIMARILY on the exit code (the tool's authoritative signal); stdout/stderr
  * are captured for diagnostics + the drift re-check. NEVER throws — a spawn
@@ -266,8 +258,77 @@ function toResult(
 }
 
 /**
+ * The two global folders that hold the skill copies: the shared
+ * `~/.agents/skills`, and Claude Code's own, which follows `CLAUDE_CONFIG_DIR`
+ * as the tool does.
+ */
+export function skillCopyRoots(): string[] {
+  const claudeHome = process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
+  // The tool takes a relative value from the current folder.
+  return [agentsSkillsDirPath(), join(claudeHome, "skills")].map((root) => resolve(root));
+}
+
+/**
+ * `path` with its links resolved. The part that does not exist yet is kept as
+ * written, below its nearest existing parent. `.native` returns the case stored
+ * on disk, so two spellings of one folder compare equal.
+ */
+function resolveLinks(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolveParents(path);
+  }
+}
+
+/** Where `path` itself is: its parents are resolved, its own link is not. */
+function resolveParents(path: string): string {
+  return join(resolveLinks(dirname(path)), basename(path));
+}
+
+function isLink(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+}
+
+/**
+ * BR-124: throw unless every folder of `skillCopyRoots()` is apart from the
+ * `keep` folders. The tool deletes a skill's folder there before it copies, and
+ * `removeSkillCopies` deletes there too. The v5 and v6 installer made
+ * `~/.claude/skills` a link to the core skills, so there both would delete
+ * those. A link for one skill is fine: the link goes, not its target.
+ */
+export function assertApartFromSkillCopies(keep: string[]): void {
+  // `resolve` first: the tool takes `..` as text, the disk follows links there.
+  const kept = keep
+    .map((dir) => resolve(dir))
+    .flatMap((dir) => [resolveLinks(dir), resolveParents(dir)]);
+  const overlaps = (path: string): boolean =>
+    kept.some((dir) => isContained(path, dir) || isContained(dir, path));
+  const roots = skillCopyRoots().filter((root) => overlaps(resolveLinks(root)));
+  if (roots.length === 0) return;
+  // `rm` helps only where the folder itself is the link, and that link is not
+  // part of a folder to keep.
+  const links = roots.filter((root) => isLink(root) && !overlaps(resolveParents(root)));
+  const others = roots.filter((root) => !links.includes(root));
+  const lines = [
+    "stopped before any skill was copied or removed: a skill folder leads to a folder that Igris copies skills from",
+    ...roots.map((root) => `${root} is ${resolveLinks(root)}`),
+  ];
+  if (others.length > 0) {
+    lines.push(`${others.join(" and ")} and ${[...new Set(keep)].join(" and ")} must be separate folders`);
+  }
+  if (links.length > 0) {
+    const quoted = links.map((path) => `'${path.replaceAll("'", "'\\''")}'`);
+    lines.push("Remove the link first. This deletes no skill:", `rm ${quoted.join(" ")}`);
+  }
+  throw new Error(lines.join("\n  "));
+}
+
+/**
  * Project skills via the LOCAL `skills` CLI: spawn
  * `skills add <abs-source> -g -a <agents…> -y`. Returns a structured verdict.
+ * Throws, before the tool runs, when a skill folder leads to the source or to
+ * one of `skillSources()` (BR-124).
  *
  * No custom-engine fallback (constraint #2): the caller decides the engine
  * (`resolveSkillsEngine`); once here, the tool is authoritative. The argv is
@@ -287,6 +348,8 @@ export function projectSkillsViaTool(
   const bin = (deps.resolveBinary ?? resolveSkillsBinary)();
   assertLocalSkillsBinary(bin);
   const args2 = buildSkillsAddArgv(args);
+  // More than the source: a skill would replace the one of its name there.
+  assertApartFromSkillCopies([args.source, ...skillSources()]);
   const spawn = deps.spawn ?? spawnSync;
   const result = spawn(bin, args2, {
     encoding: "utf-8",
@@ -295,27 +358,51 @@ export function projectSkillsViaTool(
   return toResult([bin, ...args2], result);
 }
 
+/** The skills of Igris itself, which no copy or removal may reach: core and loadout. */
+export function skillSources(): string[] {
+  return [skillsDirPath(), join(loadoutDirPath(), "skills")];
+}
+
 /**
- * Un-project a skill via the LOCAL `skills` CLI: spawn
- * `skills remove <name> -g --all -y`. Returns a structured verdict. This is the
- * delegate inverse of the custom `deleteLink`-on-manifest-paths un-projection —
- * routing through the tool's own `remove` is REQUIRED because the tool created
- * the symlinks (under `~/.agents/skills` + `~/.claude/skills`), so the
- * manifest-derived paths `deleteLink` knows are NOT the ones to delete.
+ * Does `dir` have an entry with exactly this name, a dangling link included?
+ * A folder that does not exist has none. One that cannot be read throws, where
+ * `existsSync` would say no. The names are those stored: on a disk that ignores
+ * case, a look at the path of `mine` also finds the user's own `Mine`.
  */
-export function unprojectSkillsViaTool(
-  name: string,
-  deps: SkillsSpawnDeps & { global?: boolean } = {},
-): SkillsToolResult {
-  const bin = (deps.resolveBinary ?? resolveSkillsBinary)();
-  assertLocalSkillsBinary(bin);
-  const argv = buildSkillsRemoveArgv({ name, global: deps.global });
-  const spawn = deps.spawn ?? spawnSync;
-  const result = spawn(bin, argv, {
-    encoding: "utf-8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  return toResult([bin, ...argv], result);
+export function hasEntry(dir: string, name: string): boolean {
+  try {
+    return readdirSync(dir).includes(name);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  }
+}
+
+/** Delete that entry; a link is removed, not its target. False: it was not there. */
+export function deleteEntry(dir: string, name: string): boolean {
+  if (!hasEntry(dir, name)) return false;
+  const path = join(dir, name);
+  if (isLink(path)) unlinkSync(path); // on Node 24, rmSync leaves a dangling link
+  else rmSync(path, { recursive: true });
+  return true;
+}
+
+/**
+ * Delete the copies of one skill: `<root>/<name>` in the folders of
+ * `skillCopyRoots()`. Returns the paths that were there. Throws before it
+ * deletes when the name is not a plain skill name, or when a skill folder leads
+ * to one of `skillSources()` (BR-124); throws also when a folder cannot be read
+ * or a copy cannot be deleted.
+ */
+export function removeSkillCopies(name: string): string[] {
+  if (!NAME_PATTERN.test(name)) {
+    throw new Error(`skill name '${name}' must match ${NAME_PATTERN}`);
+  }
+  assertApartFromSkillCopies(skillSources());
+  // One folder after the other: one can be a link to the other.
+  return skillCopyRoots()
+    .filter((root) => deleteEntry(root, name))
+    .map((root) => join(root, name));
 }
 
 /** Names the `skills` tool never copies, and the file Finder adds on its own. */
@@ -336,50 +423,50 @@ function listFiles(dir: string, prefix = ""): string[] {
   });
 }
 
-/** The skills under a source root: its subfolders that hold a `SKILL.md`. */
-export function skillNamesIn(source: string): string[] {
-  if (!existsSync(source)) return [];
-  return readdirSync(source)
-    .filter((name) => existsSync(join(source, name, "SKILL.md")))
-    .sort();
+/** Per skill name: each of its files, relative to the skill, with its content. */
+export type SkillFiles = Map<string, Map<string, Buffer>>;
+
+/** Read the skills under a source root: its subfolders that hold a `SKILL.md`. */
+export function readSkills(source: string): SkillFiles {
+  const skills: SkillFiles = new Map();
+  if (!existsSync(source)) return skills;
+  for (const name of readdirSync(source)) {
+    const dir = join(source, name);
+    if (!existsSync(join(dir, "SKILL.md"))) continue;
+    skills.set(name, new Map(listFiles(dir).map((rel) => [rel, readFileSync(join(dir, rel))])));
+  }
+  return skills;
 }
 
 /**
- * TD-511: compare the skill copies that harnesses read with their source.
- * Returns one line per file that is missing, different or left over; an empty
- * list means every copy matches. Needed because `skills add` exits 0 even when
- * it prints "Failed to install", and because nothing else reads the copies.
+ * TD-511: compare the skill copies that harnesses read, and the source itself,
+ * with `skills`. Returns one line per file that is missing, different or
+ * unexpected; an empty list means that all match. Needed because `skills add`
+ * exits 0 even when it prints "Failed to install".
  *
- * The two folders are the ones the tool writes: the shared `~/.agents/skills`,
- * and Claude Code's own (a link into the shared one, or a copy), which follows
- * `CLAUDE_CONFIG_DIR` as the tool does. A skill's folder name must equal its
- * `name:`, as the Agent Skills format requires. Skills that are only in the
+ * After a copy, pass the `skills` read BEFORE it: what the source lost in
+ * between is then a difference (BR-124).
+ *
+ * The folders are those of `skillCopyRoots()`. A skill's folder name must equal
+ * its `name:`, as the Agent Skills format requires. Skills that are only in the
  * copies are not looked at: they can be the user's own.
  */
-export function compareSkillCopies(source: string): string[] {
-  const roots = [agentsSkillsDirPath()];
-  if (skillAgentIds().includes("claude-code")) {
-    const claudeHome = process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
-    roots.push(join(claudeHome, "skills"));
-  }
+export function compareSkillCopies(source: string, skills: SkillFiles): string[] {
   const problems: string[] = [];
-  for (const name of skillNamesIn(source)) {
-    const wanted = listFiles(join(source, name));
-    for (const root of roots) {
-      const copy = join(root, name);
-      if (!existsSync(copy)) {
-        problems.push(`missing: ${copy}`);
+  for (const [name, files] of skills) {
+    for (const root of [source, ...skillCopyRoots()]) {
+      const dir = join(root, name);
+      if (!existsSync(dir)) {
+        problems.push(`missing: ${dir}`);
         continue;
       }
-      for (const rel of wanted) {
-        const file = join(copy, rel);
+      for (const [rel, content] of files) {
+        const file = join(dir, rel);
         if (!existsSync(file)) problems.push(`missing: ${file}`);
-        else if (!readFileSync(file).equals(readFileSync(join(source, name, rel)))) {
-          problems.push(`different: ${file}`);
-        }
+        else if (!readFileSync(file).equals(content)) problems.push(`different: ${file}`);
       }
-      for (const rel of listFiles(copy)) {
-        if (!wanted.includes(rel)) problems.push(`not in the core: ${join(copy, rel)}`);
+      for (const rel of listFiles(dir)) {
+        if (!files.has(rel)) problems.push(`unexpected: ${join(dir, rel)}`);
       }
     }
   }

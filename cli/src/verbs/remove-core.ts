@@ -35,6 +35,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { brainDir } from "../lib/paths.js";
 import { info } from "../lib/log.js";
+import { deleteEntry, hasEntry } from "../lib/skills-delegate.js";
 
 /** Result of a core-surface de-materialize. The inverse of `AddCoreResult`. */
 export interface RemoveCoreResult {
@@ -109,11 +110,17 @@ function mirrorAndVerify(
   }
 }
 
+/** Is the skill in the core of this checkout? The runtime mirror does not count. */
+export function hasCoreSkill(name: string, projectRoot: string): boolean {
+  return hasEntry(join(projectRoot, "core", "skills"), name);
+}
+
 /**
  * FR-203: remove a CORE skill — the inverse of `addCoreSkill`. Skills
  * auto-discover, so the only write is deleting `core/skills/<name>/` (+ the
  * runtime mirror). No manifest edit. DELETE-BOTH (source + mirror gone → nothing
- * to verify_mirror).
+ * to verify_mirror). When the checkout does not have the skill, nothing is
+ * deleted and `removed` is false.
  */
 export function removeCoreSkill(opts: RemoveCoreOptions): RemoveCoreResult {
   const fail = (code: number, reason: string): RemoveCoreResult => ({
@@ -129,19 +136,19 @@ export function removeCoreSkill(opts: RemoveCoreOptions): RemoveCoreResult {
   if (!NAME_PATTERN.test(opts.name)) {
     return fail(2, `name '${opts.name}' must match /^[a-z0-9][a-z0-9-]*$/`);
   }
-  const root = opts.brainRoot ?? brainDir();
-  const sourceDir = join(opts.projectRoot, "core", "skills", opts.name);
-  const mirrorDir = join(root, "core", "skills", opts.name);
-
-  const existed = existsSync(sourceDir);
-  rmSync(sourceDir, { recursive: true, force: true });
-  if (opts.skipMirror !== true) {
-    rmSync(mirrorDir, { recursive: true, force: true });
+  const name = opts.name;
+  const removed = hasCoreSkill(name, opts.projectRoot);
+  if (removed) {
+    // The source goes last: it shows that there is something to remove, so after
+    // a failure the same command can finish.
+    const roots = opts.skipMirror === true ? [] : [opts.brainRoot ?? brainDir()];
+    const deleted = [...roots, opts.projectRoot]
+      .map((root) => join(root, "core", "skills"))
+      .filter((dir) => deleteEntry(dir, name))
+      .map((dir) => join(dir, name));
+    info(`Removed core skill: ${deleted.join(" and ")}`);
   }
-  if (existed) {
-    info(`Removed core skill source ${sourceDir} (+ runtime mirror).`);
-  }
-  return { ok: true, code: 0, reason: "", removed: existed, verifyOutput: "" };
+  return { ok: true, code: 0, reason: "", removed, verifyOutput: "" };
 }
 
 /**

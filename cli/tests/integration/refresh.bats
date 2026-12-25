@@ -8,6 +8,7 @@ load _helpers.bash
 
 setup() {
   export IGRIS_BRAIN_DIR="$BATS_TEST_TMPDIR/igris-brain"
+  unset CLAUDE_CONFIG_DIR  # the skills tool writes there when it is set, outside the fence
   fence_home  # TD-456: HOME=$BATS_TEST_TMPDIR/home, asserted (the pre-seed init writes under $HOME)
   SOURCE_REPO="$BATS_TEST_TMPDIR/source-repo"
   stage_source_repo "$SOURCE_REPO"
@@ -49,6 +50,16 @@ stage_source_repo() {
   run $CLI_BIN loadout verify-skills
   [ "$status" -eq 1 ]
   [[ "$output" == *"$HOME/.agents/skills/demo/SKILL.md"* ]] || return 1
+}
+
+@test "BR-124: refresh exits 1 when ~/.claude/skills is a link to the core, and keeps the core skills" {
+  mkdir -p "$HOME/.claude"
+  ln -s "$IGRIS_BRAIN_DIR/core/skills" "$HOME/.claude/skills"
+  run $CLI_BIN refresh --from-source "$SOURCE_REPO" --no-propagate
+  echo "$output"
+  [ "$status" -eq 1 ]
+  diff -r "$SOURCE_REPO/core/skills" "$IGRIS_BRAIN_DIR/core/skills"
+  [[ "$output" == *"rm '$HOME/.claude/skills'"* ]] || return 1
 }
 
 @test "refresh creates a core.bak.<ts>/ next to core/" {

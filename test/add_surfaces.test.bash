@@ -44,6 +44,8 @@ setup() {
   SANDBOX_HOME="$TEST_TEMP_DIR/home_$BATS_TEST_NUMBER"
   mkdir -p "$SANDBOX_HOME/.claude/skills" "$SANDBOX_HOME/.agents/skills"
   export HOME="$SANDBOX_HOME"
+  # The skills tool writes there when it is set, outside the sandbox.
+  unset CLAUDE_CONFIG_DIR
 
   # FR-218 (mechanism B): a personal `add skill` / consumer skills compile that
   # projects an applicable personal skill ALSO re-affirms the GLOBAL core skills
@@ -304,6 +306,29 @@ EOF
   [[ "$output" == *"WARN  core skills are"* ]]
   [[ "$output" != *"FAIL  core skills"* ]]
   [[ "$output" != *"SKIPPED core surfaces"* ]]
+}
+
+@test "BR-124: compile and check --surface skills fail when ~/.claude/skills is a link to the core, and keep the core skills" {
+  [ -d "$IGRIS_ROOT/node_modules/skills" ] || skip "skills CLI not installed (pinned dep)"
+  _fr218_seed_core_and_personal
+  rmdir "$SANDBOX_HOME/.claude/skills"
+  ln -s "$SANDBOX_HOME/.igris/core/skills" "$SANDBOX_HOME/.claude/skills"
+  # As on a real machine, the brain IS ~/.igris: the personal skill must not
+  # reach the core through the link either.
+  cp "$IGRIS_ROOT/harness-manifest.json" "$SANDBOX_HOME/.igris/core/harness-manifest.json"
+  cp -R "$SANDBOX_HOME/.igris/core/skills" "$TEST_TEMP_DIR/br124_core_before"
+  local script
+  for script in "$COMPILE" "$GUARD"; do
+    run env IGRIS_BRAIN_DIR="$SANDBOX_HOME/.igris" IGRIS_CLI="node $CLI_ENTRY" HOME="$SANDBOX_HOME" \
+      bash "$script" --project-root "$PROJ" --surface skills
+    echo "script=$script status=$status output=$output" >&2
+    [ "$status" -ne 0 ]
+    # Both say why, and how to repair it.
+    [[ "$output" == *"rm '$SANDBOX_HOME/.claude/skills'"* ]] || return 1
+    diff -r "$TEST_TEMP_DIR/br124_core_before" "$SANDBOX_HOME/.igris/core/skills"
+  done
+  # The guard's reason is set apart from its verdict lines.
+  [[ "$output" == *"  | "*"rm '$SANDBOX_HOME/.claude/skills'"* ]] || return 1
 }
 
 @test "FR-218 (B) SAFETY: non-owner --surface all AGENT compile with NO personal skill does NOT dispatch core (no-op, no WARN, exit 0)" {

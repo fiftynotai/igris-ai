@@ -253,8 +253,7 @@ check3_remove() {
   echo
   echo "### CHECK 3 — remove leaves zero dangling (delegate inverse)"
 
-  echo "--- igris loadout unproject-skills --name boot (delegate DEFAULT -> skills remove) ---"
-  # FR-212d: delegate is the default — no IGRIS_SKILLS_ENGINE override.
+  echo "--- igris loadout unproject-skills --name boot ---"
   HOME="$home" node "$CLI" loadout unproject-skills --name boot 2>&1 \
     | sed "s#$home#\$HOME#g" | grep -vE '^[[:space:]]*$' | head -12
 

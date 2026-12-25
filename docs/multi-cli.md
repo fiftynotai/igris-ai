@@ -99,9 +99,11 @@ and let the reader run the command above.
 
 > **FR-212d (delegate engine):** skills projection is now DELEGATED to the pinned
 > external `skills` CLI (npm `skills`, exact-pinned in `cli/package.json`, resolved
-> from the LOCAL `node_modules` — never a bare `npx`). `igris add/remove skill` and
+> from the LOCAL `node_modules` — never a bare `npx`). `igris add skill` and
 > the skills pass of `igris harness compile` shell out to `skills add <root> -g -a
-> <agents…>` / `skills remove <name> -g --all -y`. The tool places skills by NAME
+> <agents…>`. `igris remove skill` deletes the copies itself: `<name>` in
+> `~/.agents/skills` and `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), no other
+> skill and no other folder (BR-125). With `--harness` the copies stay. The tool places skills by NAME
 > in the universal store — `claude-code` → `~/.claude/skills/<name>`, every other
 > skills-target harness → the shared `~/.agents/skills/<name>` (the set is
 > `skillAgentIds()`, i.e. every harness carrying an `agent_id`) — and IGNORES the manifest
@@ -373,10 +375,32 @@ The per-surface model wants `~/.claude/skills` and `~/.claude/agents` to be **re
 directories** holding one symlink per skill/agent (core → `~/.igris/core/...`,
 personal → the loadout-vendored copy). A **v6-era install** instead made each a
 **whole-directory symlink** → `~/.igris/core/{skills,agents}`. That state is
-actively harmful: because the target *is* the canonical source, a per-item
-projection (`igris harness compile`) writes its symlink **into** `~/.igris/core/`,
-polluting the source (observed: a `content-pipeline` skill symlink and three
+harmful: because the target *is* the canonical source, a per-item projection
+(`igris harness compile`) wrote its symlink **into** `~/.igris/core/`, polluting
+the source (observed: a `content-pipeline` skill symlink and three
 `content-{deck,writer,designer}.md` agent symlinks leaked into the core dirs).
+
+For skills, Igris now refuses this state (BR-124): the `skills` tool deletes a
+target folder before it copies, so through the link it would delete the core
+skills. When `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`) or
+`~/.agents/skills` leads to the core skills or to your loadout skills
+(`~/.igris/loadout/skills`), a command that would copy skills to
+these folders or delete them there fails before it does so: `igris refresh`,
+`igris harness compile`, `igris harness check`, `igris add skill`,
+`igris remove skill`, `igris loadout project-skills` and
+`igris loadout unproject-skills`. In a checkout, `igris remove skill` also fails
+when the folder leads to that checkout's `core/skills`. A run of
+`igris harness compile` or `igris harness check` that has no skills to copy is
+not affected. To repair either folder, remove the link and copy the skills again:
+
+```bash
+rm ~/.claude/skills      # or ~/.agents/skills: the one that is a link
+igris refresh
+```
+
+`rm` without `-r` removes a link and refuses a real folder. Skills from your
+loadout that you saw only through the link come back with `igris harness compile`,
+run in your Igris checkout.
 
 `igris doctor` detects this as the `skills-pollution` drift class: it flags any
 declared surface root that is a whole-dir symlink to its canonical source, plus
@@ -390,7 +414,9 @@ item would be lost, **backs up** the old root symlink to `<root>.bak-<UTC>`
 (never deletes canonical content), removes **only** loadout-anchored projection
 symlinks from the source (never a real dir), realpath-contains every mutation,
 refuses a root symlink pointing anywhere other than the canonical source, and is
-idempotent (a migrated real dir is a no-op on re-run). On Windows it is a no-op.
+idempotent (a migrated real dir is a no-op on re-run). It does not repair a
+linked `~/.agents/skills` or a folder set with `CLAUDE_CONFIG_DIR`; use the `rm`
+above for those. On Windows it is a no-op.
 
 ### The native per-harness shapes (the projection)
 
@@ -1223,18 +1249,20 @@ igris remove <skill|agent|mcp|hook> <name> [--core | --no-core] \
 ```
 
 For one invocation it **un-projects** the surface from every harness it reached (deletes the
-loadout-anchored symlink/hardlink, un-merges the named native-config block —
+skill copies or the agent's symlink/hardlink, un-merges the named native-config block —
 preserving every other server/hook-group/top-level key byte-for-byte),
 **de-materializes** it from the loadout overlay (personal) / deletes the `core/`
 source + un-sweeps the §13 agent enumeration surfaces (core), then **verifies the
 surface is ABSENT** via `harness check` (a drift-clean / empty match is the
 SUCCESS verdict for remove — the one place the add/remove symmetry flips).
+With `--harness`, only that harness is un-projected, and skill copies stay.
 
 - **The inverted no-phantom-success gate:** a removal that finds NOTHING to
   de-project AND nothing in the store is a **LOUD FAIL** ("already absent? check
-  the name"), never a phantom success.
+  the name"), never a phantom success. A skill that is not in the store fails too,
+  without a question, and its copies stay.
 - **The one intentional asymmetry — a destructive `--yes` confirm:** `remove`
-  prints exactly what will be de-projected and asks for confirmation unless
+  prints what will be de-projected and asks for confirmation unless
   `--yes` is passed (`add` is additive and has none).
 - **Builtin-agent guard:** `igris remove agent <builtin>` refuses without
   `--force` (the builtins are load-bearing in delegation).

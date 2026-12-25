@@ -112,9 +112,11 @@ import {
 } from "../lib/github-source.js";
 import {
   compareSkillCopies,
+  deleteEntry,
+  hasEntry,
   projectSkillsViaTool,
-  skillNamesIn,
-  unprojectSkillsViaTool,
+  readSkills,
+  removeSkillCopies,
   type SkillsToolResult,
 } from "../lib/skills-delegate.js";
 // FR-212b: the MCP-registration DELEGATE (add-mcp) + Igris-owned no-prompt
@@ -654,14 +656,12 @@ export interface LoadoutOptions {
    */
   source?: string;
   /**
-   * FR-212a project-skills/unproject-skills test seam: inject a fake
+   * FR-212a project-skills test seam: inject a fake
    * `projectSkillsViaTool` so the loadout-level path can be unit-tested without
    * spawning the real `skills` CLI (the spawn itself is spied in the
    * skills-delegate unit tests; this seam covers the loadout wiring).
    */
   projectSkillsFn?: typeof projectSkillsViaTool;
-  /** FR-212a unproject-skills test seam: inject a fake `unprojectSkillsViaTool`. */
-  unprojectSkillsFn?: typeof unprojectSkillsViaTool;
   /** TD-284 list-mcp-agents test seam: inject a fake `listSupportedMcpAgents`. */
   listMcpAgentsFn?: typeof listSupportedMcpAgents;
   /**
@@ -5040,6 +5040,14 @@ export interface RemoveMaterializeResult {
   overlayWritten: string;
 }
 
+/** Is `name` in the loadout: as an overlay entry or as a vendored folder? */
+export function hasPersonalSkill(name: string, overlayPath: string): boolean {
+  return (
+    findSkillBlockIndex(readOverlay(overlayPath), name) >= 0 ||
+    hasEntry(dirname(loadoutSkillDirPath(name)), name)
+  );
+}
+
 /**
  * FR-203: remove a personal SKILL block — the inverse of `runAddSkill`. Splices
  * `overlay.surfaces.skills[]` by `basename(source) === name`, drops the
@@ -5111,9 +5119,7 @@ export function removeSkillBlock(
 
   // Delete the vendored tree (no orphan copies).
   const skillVendorDirFor = opts.skillVendorDir ?? loadoutSkillDirPath;
-  const vendoredDir = skillVendorDirFor(name);
-  if (existsSync(vendoredDir)) {
-    rmSync(vendoredDir, { recursive: true, force: true });
+  if (deleteEntry(dirname(skillVendorDirFor(name)), name)) {
     result.removed = true;
   }
 
@@ -6419,7 +6425,8 @@ function mergeHookGroupIntoFile(
  * pass through. The argv carries only a PUBLIC skills path (no secret), so it is
  * safe to surface. NO custom-engine fallback (constraint #2): the bash arm only
  * reaches here under `IGRIS_SKILLS_ENGINE=delegate`; once here the tool is
- * authoritative.
+ * authoritative. Exits 1 before the tool runs when a skill folder leads to the
+ * source, the core skills or the loadout skills (BR-124).
  */
 function runProjectSkills(opts: LoadoutOptions): number {
   const source = opts.source;
@@ -6436,7 +6443,8 @@ function runProjectSkills(opts: LoadoutOptions): number {
     result = projectFn({ source, global: true, mode: "symlink" });
   } catch (err) {
     // A resolution failure (no local binary) is a hard, observable error —
-    // never a silent network fetch (constraint #2).
+    // never a silent network fetch (constraint #2). So is a skill folder that
+    // leads to the source, the core or the loadout skills (BR-124).
     logError(`loadout project-skills: ${(err as Error).message}`);
     return 1;
   }
@@ -6464,8 +6472,9 @@ function runVerifySkills(opts: LoadoutOptions): number {
   let count: number;
   let differences: string[];
   try {
-    count = skillNamesIn(source).length;
-    differences = compareSkillCopies(source);
+    const skills = readSkills(source);
+    count = skills.size;
+    differences = compareSkillCopies(source, skills);
   } catch (err) {
     logError(`verify-skills: could not compare: ${(err as Error).message}`);
     return 2;
@@ -6486,11 +6495,10 @@ function runVerifySkills(opts: LoadoutOptions): number {
 }
 
 /**
- * FR-212a: `igris loadout unproject-skills` — the INVERSE of project-skills.
- * Routes un-projection through the tool's OWN `skills remove <name> -g --all -y`
- * (NOT a manifest-path `deleteLink`), because the tool created the symlinks
- * under `~/.agents/skills` + `~/.claude/skills` — the manifest-derived paths are
- * not the ones to delete. Idempotent: removing an absent skill exits cleanly.
+ * `igris loadout unproject-skills --name <skill>` — the INVERSE of
+ * project-skills, for one skill: deletes its copies in the harness folders
+ * (`removeSkillCopies`). A skill that is not there is no error. Exits 1 before
+ * it deletes when a skill folder leads to the core or loadout skills (BR-124).
  */
 function runUnprojectSkills(opts: LoadoutOptions): number {
   const name = opts.name;
@@ -6498,23 +6506,18 @@ function runUnprojectSkills(opts: LoadoutOptions): number {
     logError("loadout unproject-skills: --name <skill> is required.");
     return 2;
   }
-  const unprojectFn = opts.unprojectSkillsFn ?? unprojectSkillsViaTool;
-  let result: SkillsToolResult;
+  let removed: string[];
   try {
-    result = unprojectFn(name, { global: true });
+    removed = removeSkillCopies(name);
   } catch (err) {
     logError(`loadout unproject-skills: ${(err as Error).message}`);
     return 1;
   }
-  if (result.stdout) info(result.stdout);
-  if (!result.ok) {
-    logError(
-      `loadout unproject-skills: 'skills remove' exited ${result.exitCode}` +
-        (result.stderr ? `\n${result.stderr}` : ""),
-    );
-    return 1;
-  }
-  info(`unproject-skills: ${name} ✗ skills (delegate, ok)`);
+  info(
+    removed.length > 0
+      ? `unproject-skills: removed ${removed.join(" and ")}`
+      : `unproject-skills: no copies of '${name}'`,
+  );
   return 0;
 }
 

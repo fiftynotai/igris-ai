@@ -1458,14 +1458,19 @@ if [ -n "$SKILL_ROWS" ]; then
     fi
     DELEGATED_SKILL_ROOTS+=("$delegate_root")
     drc=0
-    "${IGRIS_CLI_CMD[@]}" loadout project-skills \
+    delegate_out="$("${IGRIS_CLI_CMD[@]}" loadout project-skills \
       --source "$delegate_root" \
       --project-root "$PROJECT_ROOT" \
-      ${OVERLAY:+--overlay "$OVERLAY"} >/dev/null 2>&1 || drc=$?
+      ${OVERLAY:+--overlay "$OVERLAY"} 2>&1)" || drc=$?
     if [ "$drc" -eq 0 ]; then
       MATCH=$((MATCH + 1))
     else
       echo "DRIFT skills (delegate) — re-check of $delegate_root failed (exit $drc); skills missing or broken" >&2
+      # Why. The prefix keeps these lines apart from the verdict lines, which
+      # scripts/validate_harness_drift.sh reads (BR-124).
+      if [ -n "$delegate_out" ]; then
+        printf '%s\n' "$delegate_out" | sed 's/^/  | /' >&2
+      fi
       DRIFT=$((DRIFT + 1))
     fi
     continue

@@ -56,7 +56,7 @@ sections below are for contributors working on the CLI source.
 |---|---|
 | `igris init` | Bootstrap `~/.igris/` (or upgrade an existing install) |
 | `igris configure` | Re-runnable settings editor for an existing install (persona, identity, VPS, cognition toggles, `USER.md` prefs). The `/setup` skill wraps it as guided onboarding + reconfigure |
-| `igris refresh` | Re-fetch `~/.igris/core/` from the configured channel and copy its skills to the harness folders; exits 1 if a copy does not match |
+| `igris refresh` | Re-fetch `~/.igris/core/` from the configured channel and copy its skills to the harness folders; exits 1 if a copy does not match, or if a harness skill folder is a link to the core skills |
 | `igris install <path>` | Register a project with the brain; no repo-local surfaces are copied |
 | `igris update [--all\|--slug X\|--self] [--dry-run]` | Update materialized layer |
 | `igris register-project [path]` | Write the brain registry row only |

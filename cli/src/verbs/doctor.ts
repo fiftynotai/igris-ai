@@ -20,10 +20,10 @@
  *                             symlink pointing AT the canonical source
  *                             (~/.igris/core/{skills,agents}), OR a stray
  *                             projection symlink leaked INTO that canonical
- *                             source. The whole-dir symlink makes a live
- *                             `igris harness compile --surface skills` write
- *                             per-item symlinks INTO the canonical source
- *                             (active damage). --fix migrates each root to a
+ *                             source. Through the whole-dir symlink a live
+ *                             `igris harness compile` wrote per-item symlinks
+ *                             INTO the canonical source; for skills it now
+ *                             refuses (BR-124). --fix migrates each root to a
  *                             REAL dir of per-item symlinks (direct-materialize,
  *                             never compile) and cleans the strays — TD-223
  *                             (RE-SCOPED, corrected root cause).

@@ -9,9 +9,10 @@
  * `~/.claude/skills` (and `~/.claude/agents`) are v6-era whole-dir symlinks
  * that point at the canonical source. The per-surface model (FR-149 etc.) wants
  * each of `~/.claude/{skills,agents}` to be a REAL dir of per-item symlinks. A
- * live `igris harness compile --surface skills` resolves `~/.claude/skills/<n>`
- * THROUGH the parent symlink and writes the per-item symlink INTO the canonical
- * source (`~/.igris/core/skills/<n>`) — active damage. The verified leaks are
+ * live `igris harness compile` resolved `~/.claude/skills/<n>` THROUGH the
+ * parent symlink and wrote the per-item symlink INTO the canonical source
+ * (`~/.igris/core/skills/<n>`). For skills this is now refused (BR-124,
+ * `skills-delegate.ts`). The verified leaks are
  * `~/.igris/core/skills/content-pipeline` + `~/.igris/core/agents/content-*.md`,
  * each a projection symlink into the loadout, not real core content.
  *
@@ -1088,7 +1089,7 @@ export function classifyMigration(
  * mistaken for being inside `/a/skills` (a naive `startsWith` would). NEVER
  * throws.
  */
-function isContained(child: string, parent: string): boolean {
+export function isContained(child: string, parent: string): boolean {
   if (child === parent) return true;
   const rel = relative(parent, child);
   // Inside iff rel does not climb out (`..`) and is not absolute (different
