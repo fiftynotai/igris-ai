@@ -1,7 +1,7 @@
 ---
 name: hunt
 tier: essential
-description: "Full hunt: plan, build, test, review for L/XL, release, schema or security briefs. Usage: /hunt BR-008"
+description: "Implement, fix or build a brief, or start working on one: plan, build, test, review. Usage: /hunt BR-008"
 disable-model-invocation: false
 allowed-tools:
   - Read
@@ -22,6 +22,11 @@ allowed-tools:
 triggers:
   - "HUNT"
   - "full hunt"
+  - "implement"
+  - "implement brief"
+  - "fix brief"
+  - "build brief"
+  - "start working on"
   - "ENGAGE"
 ---
 

@@ -366,17 +366,6 @@ List all bugs
 ### Implement a Brief
 
 ```
-/do BR-001
-```
-
-The session builds the change, a fresh reviewer on another model checks it, and
-the commit is merged into your local integration branch. Nothing is pushed to
-that branch without your yes.
-
-For a large brief, a release, a schema change or security work, use the full
-workflow:
-
-```
 /hunt BR-001
 ```
 
@@ -386,6 +375,16 @@ This activates the multi-agent workflow:
 3. **SENTINEL** runs tests
 4. **WARDEN** reviews the changes
 5. Commit and mark brief as Done
+
+For a small or medium brief you can ask for the shorter route by name:
+
+```
+/do BR-001
+```
+
+The session builds the change, a fresh reviewer on another model checks it, and
+the commit is merged into your local integration branch. Nothing is pushed to
+that branch without your yes.
 
 ---
 
@@ -412,7 +411,7 @@ This shows session status, active briefs, blockers, and recommendations.
 What should I work on next?
 
 # Implement the recommendation
-/do BR-005
+/hunt BR-005
 ```
 
 ### End of Day
@@ -434,8 +433,8 @@ This archives the current session to `~/.igris/projects/{project}/session/archiv
 | `/rest` | Pause/end session |
 | `/register` | Create new brief |
 | `/shape` | Decide and plan a brief before any code |
-| `/do` | Implement a brief: build, review, merge locally |
-| `/hunt` | Full workflow for large, release, schema or security briefs |
+| `/hunt` | Implement a brief: plan, build, test, review, commit |
+| `/do` | Shorter route for a small or medium brief: build, review, merge locally |
 | `/archive` | Archive completed brief |
 | `/document` | Documentation workflow |
 | `/ground` | Generate coding guidelines |
@@ -621,7 +620,7 @@ After setup:
 2. **Generate architecture docs** - Run `/document architecture`
 3. **Analyze codebase** - Run `/migrate-analyze`
 4. **Review generated briefs** - Run `List all briefs`
-5. **Start implementing** - Run `/do BR-XXX`
+5. **Start implementing** - Run `/hunt BR-XXX`
 
 ---
 

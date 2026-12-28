@@ -82,17 +82,17 @@ check_size() {
 check_desc() {
   local d h s
   d="$(desc "$1")"; h="$(desc "$2")"; s="$(desc "$3")"
-  [[ "${d:0:$SHOWN}" == *"Implement, fix or build"* ]] || { echo "do: $d" >&2; return 1; }
-  [[ "${d:0:$SHOWN}" == *"start working on"* ]] || { echo "do: $d" >&2; return 1; }
-  [[ "${h:0:$SHOWN}" == *"Full hunt"* ]] || { echo "hunt: $h" >&2; return 1; }
+  [[ "${d:0:$SHOWN}" == *"Only when asked for by name"* ]] || { echo "do: $d" >&2; return 1; }
+  [[ "${h:0:$SHOWN}" == *"Implement, fix or build"* ]] || { echo "hunt: $h" >&2; return 1; }
+  [[ "${h:0:$SHOWN}" == *"start working on"* ]] || { echo "hunt: $h" >&2; return 1; }
   [[ "${s:0:$SHOWN}" == *"shape or plan a brief"* ]] || { echo "shape: $s" >&2; return 1; }
-  ! grep -iq 'implement' <<<"$h" || { echo "hunt still says implement" >&2; return 1; }
+  ! grep -Eiq 'implement|fix|build|start working' <<<"$d" || { echo "do takes /hunt's words: $d" >&2; return 1; }
 }
 
 # check_triggers <do> <hunt>
 check_triggers() {
-  [ "$(triggers "$1")" = "implement|implement brief|fix brief|build brief|start working on" ] || { triggers "$1" >&2; return 1; }
-  [ "$(triggers "$2")" = "HUNT|full hunt|ENGAGE" ] || { triggers "$2" >&2; return 1; }
+  [ "$(triggers "$1")" = "/do" ] || { triggers "$1" >&2; return 1; }
+  [ "$(triggers "$2")" = "HUNT|full hunt|implement|implement brief|fix brief|build brief|start working on|ENGAGE" ] || { triggers "$2" >&2; return 1; }
 }
 
 # check_no_state <shape> — only the sentence that forbids it may name the flag.
@@ -243,21 +243,50 @@ check_hard_rules() {
   red 'bytes' check_size "$M"
 }
 
-@test "(S2) the routing words are in the first 90 characters; the old /hunt text fails" {
+@test "(S2) a bare \"implement X\" is /hunt's in the first 90 characters (TD-537); the texts of the D1 trial fail" {
   check_desc "$DO" "$HUNT" "$SHAPE"
-  sed 's/^description: .*/description: "Implement a brief with full workflow - usage: \/hunt BR-008"/' "$HUNT" > "$M"
+  sed 's/^description: .*/description: "Full hunt: plan, build, test, review for L\/XL, release, schema or security briefs. Usage: \/hunt BR-008"/' "$HUNT" > "$M"
   changed "$HUNT" "$M"
-  red 'hunt: Implement a brief' check_desc "$DO" "$M" "$SHAPE"
+  red 'hunt: Full hunt' check_desc "$DO" "$M" "$SHAPE"
   sed 's/^description: "/&Build one brief, have it reviewed by a fresh reviewer on another model, then merge it locally. /' "$DO" > "$M"
   changed "$DO" "$M"
   red 'do: Build one brief' check_desc "$M" "$HUNT" "$SHAPE"
+  local word
+  for word in Implement Fix Build 'Start working on'; do
+    sed "s/^description: \"[^\"]*/& $word a brief./" "$DO" > "$M"
+    changed "$DO" "$M"
+    red "do takes /hunt's words" check_desc "$M" "$HUNT" "$SHAPE"
+  done
 }
 
-@test "(S3) the trigger lists; the old /hunt list fails" {
+@test "(S3) the trigger lists (TD-537); the lists of the D1 trial fail" {
   check_triggers "$DO" "$HUNT"
-  awk '{ print } /^  - "HUNT"$/ { print "  - \"implement\"" }' "$HUNT" > "$M"
+  grep -vE '^  - "(implement|implement brief|fix brief|build brief|start working on)"$' "$HUNT" > "$M"
   changed "$HUNT" "$M"
-  red 'HUNT|implement|full hunt' check_triggers "$DO" "$M"
+  red 'HUNT|full hunt|ENGAGE' check_triggers "$DO" "$M"
+  awk '{ print } /^triggers:$/ { print "  - \"implement\"" }' "$DO" > "$M"
+  changed "$DO" "$M"
+  red 'implement|/do' check_triggers "$M" "$HUNT"
+}
+
+# check_next <shape> <register> — both name /hunt as the next command.
+check_next() {
+  grep -Fxq -- '- **Route:** `/hunt`. `/do` only when the operator asks for it, and never for L and XL, a release, a schema change, or security work' "$1" || { grep -F '**Route:**' "$1" >&2; return 1; }
+  grep -Fq 'To implement: /hunt {PREFIX}-{XXX}' "$2" || { grep -F 'To implement:' "$2" >&2; return 1; }
+}
+
+@test "(S3b) /shape and /register send the operator to /hunt (TD-537); the texts of the D1 trial fail" {
+  local register="$IGRIS_ROOT/core/skills/register/SKILL.md"
+  check_next "$SHAPE" "$register"
+  sed 's/^- \*\*Route:\*\* .*/- **Route:** `\/do` for XS, S and M./' "$SHAPE" > "$M"
+  changed "$SHAPE" "$M"
+  red '`/do` for XS' check_next "$M" "$register"
+  sed 's/, and never for L and XL, .*//' "$SHAPE" > "$M"
+  changed "$SHAPE" "$M"
+  red 'only when the operator asks for it' check_next "$M" "$register"
+  sed 's/^To implement: .*/To implement: \/do {PREFIX}-{XXX}/' "$register" > "$M"
+  changed "$register" "$M"
+  red 'To implement: /do' check_next "$SHAPE" "$M"
 }
 
 @test "(S4) /shape never sets current_brief and never commits; a planted command fails" {

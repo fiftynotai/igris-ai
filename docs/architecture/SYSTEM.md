@@ -106,7 +106,7 @@ These are intentional, not bugs — documented openly because a stated limitatio
 stateDiagram-v2
     [*] --> Draft
     Draft --> Ready: info filled
-    Ready --> InProgress: /do, /hunt or manual claim
+    Ready --> InProgress: /hunt, /do or manual claim
     InProgress --> Done: phases complete
     Done --> Archived: /archive
     InProgress --> Blocked: max retries
@@ -162,7 +162,7 @@ flowchart LR
 
 Agents per phase: `PLANNING` → architect; `BUILDING` → forger; `TESTING` → sentinel (with mender first for a `mechanism` finding); `REVIEWING` → warden; `DOCUMENTING` → `/document` skill (orchestrator-level, not delegated to an agent). `COMMITTING` is owned by the orchestrator, not forger (see L-248, PI-004). The finding's tag decides the fix and the re-check, and testing and review have separate counts: `core/docs/verdict-policy.md`. Full state-machine reference: `core/skills/hunt/SKILL.md`.
 
-**`/do` and `/shape` (FR-279).** `/do` is the shorter route for XS, S and M briefs: the session builds, warden reviews in a review worktree on another model, sentinel joins by the triggers in `core/skills/do/review-and-land.md`, and `core/scripts/land_commit.sh` merges the commit into the local integration branch before the brief is Done. L and XL briefs, and release, schema and security work, go to `/hunt`. `/shape` decides and plans a brief without code and sets it Ready.
+**`/do` and `/shape` (FR-279).** `/hunt` is the default: a bare "implement X" goes there (TD-537). `/do` runs when the operator asks for it by name. It is the shorter route for XS, S and M briefs: the session builds, warden reviews in a review worktree on another model, sentinel joins by the triggers in `core/skills/do/review-and-land.md`, and `core/scripts/land_commit.sh` merges the commit into the local integration branch before the brief is Done. L and XL briefs, and release, schema and security work, go to `/hunt`. `/shape` decides and plans a brief without code and sets it Ready.
 
 **Escape hatches** (one-shot, never `export`, loud + event-logged):
 - `IGRIS_BYPASS_BRIEF_GATE=1` — bypass the brief-gate hook for one command.

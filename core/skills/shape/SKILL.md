@@ -70,7 +70,7 @@ Complete `{ID}-plan.md` and keep its ledger:
 - **Acceptance criteria:** `- [ ]` items that a command or a file can prove
 - **Expected triggers:** which of R1 to R8 (the table in `~/.igris/core/skills/do/review-and-land.md`) will be true
 - **One end-to-end check**
-- **Route:** `/do` for XS, S and M. `/hunt` for L and XL, a release, a schema change, or security work
+- **Route:** `/hunt`. `/do` only when the operator asks for it, and never for L and XL, a release, a schema change, or security work
 - **Assumptions**
 - **Decision Ledger**
 
@@ -85,6 +85,6 @@ Show the plan in a few lines with its path. Ask: approve, adjust, split or park?
 
 ## 7. Hand over
 1. `igris_brief_release` with `project`, `brief_id`, `instance_id`.
-2. Print the next command, `/do {ID}` or `/hunt {ID}`, and recommend a new session for it. After Park, print none.
+2. Print the next command, `/hunt {ID}` or `/do {ID}`, and recommend a new session for it. After Park, print none.
 
 `igris ceremony stop --name shape --project {project} --brief {ID} --instance-id {instance_id} 2>/dev/null || true`

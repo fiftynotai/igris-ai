@@ -1,7 +1,7 @@
 ---
 name: do
 tier: essential
-description: "Implement, fix or build a brief, or start working on one: build, review, merge. Usage: /do FR-008"
+description: "Only when asked for by name: the short route for a small or medium brief. Usage: /do FR-008"
 disable-model-invocation: false
 allowed-tools:
   - Read
@@ -17,11 +17,7 @@ allowed-tools:
   - mcp__igris-brain__igris_brief_release
   - mcp__igris-brain__igris_agent_event
 triggers:
-  - "implement"
-  - "implement brief"
-  - "fix brief"
-  - "build brief"
-  - "start working on"
+  - "/do"
 ---
 
 # DO - Build one brief, have it reviewed, merge it

@@ -30,13 +30,14 @@ section of `igris kpi`, not a `/scan` line, and not under `core/`.
 **Altitude test** ("would a consumer with a fresh install benefit?"): **not
 today.**
 
-- Lists 1 and 2 read `independence:` records. `/do` writes them (FR-279), and
-  `/do` is on trial: the D1 readout decides if it stays the default route.
+- Lists 1 and 2 read `independence:` records. Only `/do` writes them (FR-279),
+  and since the D1 trial was stopped (2026-12-24) `/do` runs only when it is
+  asked for by name (TD-537).
 - List 3 reads the igris-ai `develop` branch model. It becomes a true chore list
   only when FR-280's marker exists.
 - The shadow-review exclusion exists only for the igris-ai D1 trial (TD-501).
 
-So every list is a framework-dev instrument for the D1 trial. The altitude
+So every list is a framework-dev instrument, made for the D1 trial. The altitude
 rule puts that in project scope or automation, not `cli/`.
 
 **`/scan` rejected:** `core/skills/scan/SKILL.md` ships to consumers, and a line
@@ -66,12 +67,12 @@ cd <repo>/brain-mcp-server && npx tsx scripts/td499_weekly_audit.ts \
 - Creating the schedule is a live-brain write, so it is an operator step and
   not part of any build or test.
 - Schedules are machine-local and fire only while a brain process is up
-  (TD-361). The fallback is a manual run at the D1 weekly K5 check.
+  (TD-361). The fallback is a manual run.
 
 **Promotion path.** The file is laid out like `kpi-read.ts`: pure SQL
 constants, plus `buildAudit(db, opts)`, `renderAuditMarkdown` and
-`auditSqlListing`. Moving it into `igris kpi --audit` is mechanical. Promote it
-only after the D1 readout keeps `/do`, and re-run the altitude test first.
+`auditSqlListing`. Moving it into `igris kpi --audit` is mechanical. Re-run the
+altitude test before you promote it.
 
 ---
 
