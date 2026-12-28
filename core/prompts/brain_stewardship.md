@@ -364,11 +364,11 @@ igris_brief_dashboard({ project: "igris-ai", summary_only: true })
 **Tools:** `igris_error_lookup`, `igris_error_dashboard`.
 
 **What's there:** error fingerprints (file-path/line-number-agnostic) mapped
-to known root causes and solutions. Built up over time from mender's diagnoses.
+to known root causes and solutions. Built up over time from error diagnoses.
 
 ### When to call
 
-- **mender's first action** when receiving any error report: lookup before
+- **The first action of any diagnosis:** lookup before
   parsing. A fingerprint match short-circuits the entire diagnosis loop.
 - When the same stack trace surfaces twice in a session: stop guessing,
   look it up.
@@ -377,7 +377,7 @@ to known root causes and solutions. Built up over time from mender's diagnoses.
   so the next agent doesn't relearn it.
 - During `/scan` or after a long debug session: `igris_error_dashboard` to
   spot recurring errors that warrant a `/hunt`. The top-N recurring rows
-  without a recorded solution are the next mender targets — pair the
+  without a recorded solution are the next errors to diagnose — pair the
   `summary_only: true` mode with `project` filter for a focused triage view.
 
 ### Example invocation

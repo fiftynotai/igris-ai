@@ -2,7 +2,7 @@
 
 Contributor-facing reference for how the system fits together.
 
-**Start here if you're new:** [`SYSTEM.md`](./SYSTEM.md) is the canonical system overview — the 4 layers, the registered brain components, the brief lifecycle, the hook dataflow, the agent roster + the skills, and "how do I add X?" extension points. It links out to the per-feature docs below for every subsystem.
+**Start here if you're new:** [`SYSTEM.md`](./SYSTEM.md) is the canonical system overview — the 3 layers, the registered brain components, the brief lifecycle, the hook dataflow, the agent roster + the skills, and "how do I add X?" extension points. It links out to the per-feature docs below for every subsystem.
 
 For any specific subsystem, read its per-feature doc directly. These are the source of truth; `SYSTEM.md` summarizes and cross-links.
 
@@ -10,7 +10,7 @@ For any specific subsystem, read its per-feature doc directly. These are the sou
 
 ## System overview
 
-- **[`SYSTEM.md`](./SYSTEM.md)** — Contributor map of the entire system. The 4 layers (brain DB / orchestrator / subagents+skills / agent teams), the brief lifecycle, the hooks resolution order, the sync model, and the extension-point templates.
+- **[`SYSTEM.md`](./SYSTEM.md)** — Contributor map of the entire system. The 3 layers (brain DB / orchestrator / subagents+skills), the brief lifecycle, the hooks resolution order, the sync model, and the extension-point templates.
 
 ## Graph & data model
 

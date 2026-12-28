@@ -20,7 +20,8 @@ set -euo pipefail
 #     (b) no window passes duration_ms or round (`key:` or `key=`);
 #     (c) the set of agents named in START windows covers architect, forger,
 #         sentinel, warden, document and mender — the roles the Agent Log
-#         names and the commit-msg event gate therefore demands;
+#         names and the commit-msg event gate therefore demands. mender
+#         names the diagnosis step, whoever does it (TD-502);
 #     (d) at least 13 sites exist (12 phase sites + the mender pair minus
 #         one, the floor the FR-267 plan fixed) — a rewrite that drops sites
 #         must move this floor on purpose.

@@ -125,7 +125,7 @@ value**. These are conventions, not enforced rules — code does not check them.
   directly read in the codebase or test output: `observed` (the default).
 - **seeker** — when storing reasoning-derived learnings (e.g., "this looks
   like the same pattern we saw in project X"): `inferred`.
-- **mender** — when bundling root-cause hypotheses across multiple errors:
+- Whoever diagnoses an error — when bundling root-cause hypotheses across multiple errors:
   `synthesized`.
 - Any agent — when capturing user-confirmed ground truth (e.g., "user said the
   feature must support offline mode"): `human_asserted`.

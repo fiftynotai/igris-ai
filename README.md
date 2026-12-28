@@ -25,7 +25,7 @@ IGRIS is the workbench around the model. it makes the brief the contract, makes 
 | Spearhead | What changes |
 |-----------|--------------|
 | Bounded-role delivery pipeline | `/hunt` takes one brief through architect -> forger -> sentinel -> warden -> commit, each a separate role with its own tools. A failing test or a review REJECT loops back and re-verifies before anything lands. `/do`, which you ask for by name, is the shorter route for small and medium briefs: the session builds, a fresh reviewer on another model checks, and the commit lands on your local integration branch. |
-| Self-healing test failures | A failed test routes to a diagnosis role that looks the error up against a memory of fingerprinted failures — known cause and fix, matched by cause not file or line — before it retries, and records every verified fix so the next occurrence resolves on sight. It recovers up to three times, then stops and hands you a diagnosed blocker instead of thrashing. |
+| Self-healing test failures | A failed test routes to a diagnosis step that looks the error up against a memory of fingerprinted failures — known cause and fix, matched by cause not file or line — before it retries, and records every verified fix so the next occurrence resolves on sight. It recovers up to three times, then stops and hands you a diagnosed blocker instead of thrashing. |
 | Cross-harness work-state handoff | A new harness resumes the actual work state: brief, phase, atomic claim, instance identity, supersession lifecycle, working tree, and agent log. |
 | Enforcement-as-code | Brief-first write gates, role tool restrictions, test phases, and review phases are installed as executable workflow constraints the agent cannot talk its way around. |
 | One brain across every harness | SQLite + FTS5 at `~/.igris/memory/knowledge.db` stores briefs, sessions, plans, learnings, claims, and sync state for every registered project. |
@@ -273,7 +273,6 @@ IGRIS is for the failure mode where pieces are not enough: multiple harnesses, m
 
 ## the unfinished edges.
 
-- Agent teams (`/team hunt`) remain experimental. Parallelism works; the ergonomics are still being hardened.
 - Resume path was proven in B2, but deterministic phase entry is still being tightened so every harness follows the same skip/re-walk behavior.
 - Cross-machine B2 is the next frontier; same-machine cross-harness is proven.
 - Some brain components are mature and heavily used. Others are intentionally parked until a real workflow needs them.

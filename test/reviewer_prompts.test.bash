@@ -16,7 +16,7 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #       the harness-manifest.json model tier map's claude column (FR-277)
 #   P5  the prompts' load-bearing text, and no TS- brief or mirror instruction
 #   P6  (FR-277) all twelve core-role event sites (architect, forger,
-#       sentinel, mender, warden) request the per-run model, else the model the
+#       sentinel, the mender diagnosis step, warden) request the per-run model, else the model the
 #       loaded definition names, else `inherit:`; the two document sites keep
 #       the old form (control)
 #   P7  the APPROVE-WITH-EDITS branch exists, reviewers no longer write paths
@@ -28,6 +28,13 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #   P9  (FR-277, AC5) Phases 2, 3 and 5 run `<model_tier> resolve`, name its
 #       refusal branch, and Phase 5 passes `--differ-from`; PM9 mutation:
 #       deleting Phase 3's step turns P9 red
+#   P11 (TD-502) /audit names warden for its security type and gives it the
+#       security lens and the safety rules, and `full` covers every type;
+#       PM11 mutation: without the delegation P11 is red; PM11b: a lost or
+#       reversed rule is red; C11: a reworded rule stays green
+#   P12 (TD-502) forger's workflow and its constraint list both carry the rule
+#       that the change corrects every statement it makes false; PM12: a
+#       reversed rule is red
 #
 # Every needle is a LITERAL (grep -F) unless stated.
 
@@ -36,6 +43,8 @@ load test_helper
 HUNT="$IGRIS_ROOT/core/skills/hunt/SKILL.md"
 WARDEN="$IGRIS_ROOT/core/agents/warden.md"
 SENTINEL="$IGRIS_ROOT/core/agents/sentinel.md"
+FORGER="$IGRIS_ROOT/core/agents/forger.md"
+AUDIT="$IGRIS_ROOT/core/skills/audit/SKILL.md"
 AE_TS="$IGRIS_ROOT/brain-mcp-server/src/tools/agent_events.ts"
 
 setup() {
@@ -327,4 +336,134 @@ p10_check() {
   run p10_check "$m"
   [ "$status" -ne 0 ] || return 1
   [[ "$output" == *"shared count is left"* ]] || { echo "$output"; return 1; }
+}
+
+# p11_check <audit skill> — P11's assertions over an audit skill file.
+p11_check() {
+  local sec flat types want rule
+  grep -qxF '  - Agent' "$1" || { echo "the skill may not use the Agent tool"; return 1; }
+  grep -qxF '  - "audit security"' "$1" || { echo "no security trigger"; return 1; }
+  sec="$(awk '/^### Step 2a: Security Audit$/{on=1;print;next} on&&/^### /{exit} on' "$1")"
+  [ -n "$sec" ] || { echo "no Step 2a"; return 1; }
+  grep -qF -- '- subagent_type: "warden"' <<<"$sec" || { echo "the security audit does not go to warden"; return 1; }
+  grep -qF 'Judge only Security, item 2 of "What to judge".' <<<"$sec" || { echo "no security lens"; return 1; }
+  grep -qF 'First line of your report is the verdict.' <<<"$sec" || { echo "no verdict line asked for"; return 1; }
+  grep -qF 'Without a listed verdict the audit did not finish' <<<"$sec" || { echo "no branch for a missing verdict"; return 1; }
+  # Rules that fail silently when they are lost. The patterns allow the usual
+  # synonyms; a reversed sentence does not match.
+  flat="$(tr -s ' \n' ' ' <<<"$sec")"
+  while IFS='~' read -r want rule; do
+    grep -qE -- "$want" <<<"$flat" || { echo "lost rule: $rule"; return 1; }
+  done <<'RULES'
+For `security`, (also|even) as part of `full`, do not judge the code yourself~the session does not judge, also under full
+(Keep|Limit|Restrict) the shell to read-only~the shell is read-only
+([Dd]o not|[Nn]ever) (run|execute) (them|exploits|an exploit)~no exploit is run
+([Dd]o not|[Nn]ever) (print|show|quote|repeat) (the value of )?(a|any) secret~no secret is printed
+security rules: \{[^}]*(docs|document)~the project security rules are passed on
+run (with|so that) (its )?values (are )?(redacted|masked)~the secret scan is redacted
+trust boundaries in scope~trust boundaries are named
+follow untrusted input from (each|every) entry point~untrusted input is followed
+severity \(Critical, High, Medium or Low~findings have a severity
+exploit path step by step~findings have an exploit path
+without an exploit path goes under Non-blocking~a weakness without an exploit path does not block
+report nothing as clean~an audit without a verdict is not clean
+Read (each|every) Critical and High finding at its file:line before you create a brief~findings are read before a brief
+RULES
+  # `full` runs every listed type: both sentences carry the length of the list.
+  types="$(grep -cE '^- `[a-z_]+` -> .*\(creates ' "$1")"
+  grep -qE '^- `security` -> ' "$1" || { echo "security is not a listed type"; return 1; }
+  grep -qE "^- .full. -> Run (ALL|all) $types audit types\$" "$1" || { echo "full does not run all $types types"; return 1; }
+  grep -qE "^- If .full., run (ALL|all) $types types( |\$)" "$1" || { echo "Step 1 does not run all $types types"; return 1; }
+}
+
+@test "(P11, TD-502 AC2) /audit security delegates to warden with the security lens" {
+  run p11_check "$AUDIT"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  # The lens is named by number and title, so warden's list must agree.
+  grep -q '^2\. \*\*Security\*\*' "$WARDEN" || { echo "warden's item 2 is not Security"; return 1; }
+}
+
+@test "(PM11) mutation: send the security audit to another agent in a copy and P11 goes red" {
+  local m="$TEST_TEMP_DIR/audit-mut.md"
+  sed 's/^- subagent_type: "warden"$/- subagent_type: "seeker"/' "$AUDIT" > "$m"
+  ! cmp -s "$AUDIT" "$m" || { echo "the mutation changed nothing"; return 1; }
+  run p11_check "$m"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"does not go to warden"* ]] || { echo "$output"; return 1; }
+}
+
+# audit_mut <perl substitution> — a mutated copy of the audit skill in $m.
+audit_mut() {
+  m="$TEST_TEMP_DIR/audit-mut.md"
+  perl -0pe "$1" "$AUDIT" > "$m"
+  ! cmp -s "$AUDIT" "$m" || { echo "the mutation changed nothing: $1"; return 1; }
+}
+
+@test "(PM11b) a lost or reversed audit rule turns P11 red, naming that rule" {
+  local m mutation want n=0
+  while IFS='~' read -r mutation want; do
+    audit_mut "$mutation" || return 1
+    run p11_check "$m"
+    [ "$status" -ne 0 ] && [[ "$output" == *"$want"* ]] || { echo "row: $mutation"; echo "$output"; return 1; }
+    n=$((n + 1))
+  done <<'ROWS'
+s/, also as part of `full`, do not judge the code yourself\.//~does not judge
+s/, also as part of `full`,/, but not as part of `full`,/~does not judge
+s/ Keep the shell to read-only git and search commands\.//~shell is read-only
+s/Keep the shell to read-only git and search commands/Use the full shell/~shell is read-only
+s/ do not run them\.//~no exploit is run
+s/Describe exploits; do not run them/Run each exploit to prove it/~no exploit is run
+s/Never print the value of a secret/Print the value of a secret/~no secret is printed
+s/ with values redacted//~redacted
+s/, run( with values redacted) \(gitleaks: --redact\)/$1/~redacted
+s/ *Project security rules: [^\n]*\n//~project security rules
+s/ and the trust boundaries in scope//~trust boundaries
+s/Then follow untrusted input from each entry point\.//~untrusted input
+s/severity \(Critical,\s+High, Medium or Low, from impact and likelihood\), //~severity
+s/, the exploit\s+path step by step//~exploit path
+s/goes under\s+Non-blocking/goes under Blocking/~does not block
+s/report nothing as clean/report the code as clean/~not clean
+s/ Read each Critical and High finding at its file:line before you create a brief for it\.//~read before a brief
+s/Run ALL 8 audit types/Run the 7 types above except security/~full does not run
+s/run all 8 types/run 7 types/~Step 1 does not run
+s/^- `security` -> [^\n]*\n//m~security is not a listed type
+s/^- `bugs` -> [^\n]*\n//m~full does not run
+ROWS
+  [ "$n" -eq 21 ] || { echo "$n rows ran"; return 1; }
+}
+
+@test "(C11) control: reworded audit rules keep P11 green" {
+  local m
+  audit_mut 's/Keep the shell to read-only git and search/Limit the shell to read-only/ or die; s/do not run them/never execute them/ or die;
+    s/Never print the value of a secret/Do not show any secret/ or die; s/from each entry point/from every entry point/ or die;
+    s/what its context docs say about security, or none/security rules from its docs, or "none"/ or die; s/run with values redacted/run so that values are masked/ or die' || return 1
+  run p11_check "$m"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+# p12_check <forger prompt> — P12's assertions over a forger prompt.
+p12_check() {
+  local step cons
+  step="$(awk '/^### Step 4: Validate$/{on=1;next} on&&/^#/{exit} on' "$1")"
+  cons="$(awk '/^## CONSTRAINTS$/{on=1;next} on&&/^## /{exit} on' "$1")"
+  has "$step" 'Correct the docs, comments and changelog text that the change makes false, in this change.' || return 1
+  has "$step" 'Search the whole tree for the old statement, not only the files you edited' || return 1
+  has "$cons" 'NOT done while the change leaves a false statement behind' || return 1
+  has "$cons" 'corrected in the same change'
+}
+
+@test "(P12, TD-502 AC6) forger's done rule: correct every statement the change makes false, over the whole tree" {
+  run p12_check "$FORGER"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "(PM12) a reversed done rule turns P12 red" {
+  local m="$TEST_TEMP_DIR/forger-mut.md" mutation
+  for mutation in 's/in this change\. Search/in a later change. Search/' 's/, not only the files you edited/, but only in the files you edited/' \
+    's/corrected in the same change/left for a later brief/'; do
+    perl -0pe "$mutation" "$FORGER" > "$m"
+    ! cmp -s "$FORGER" "$m" || { echo "the mutation changed nothing: $mutation"; return 1; }
+    run p12_check "$m"
+    [ "$status" -ne 0 ] || { echo "survived: $mutation"; return 1; }
+  done
 }

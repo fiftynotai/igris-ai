@@ -441,7 +441,6 @@ This archives the current session to `~/.igris/projects/{project}/session/archiv
 | `/release` | Release preparation |
 | `/ideate` | Feature brainstorming |
 | `/audit` | Codebase audit |
-| `/team` | Parallel execution |
 | `/ops` | Cross-project command center: in-flight work, blockers, projects, and brain health |
 
 ---

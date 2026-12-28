@@ -88,7 +88,7 @@ teardown() {
 }
 
 # -----------------------------------------------------------------------------
-# (R3) rule (c): the mender start site is what makes mender a covered role.
+# (R3) rule (c): the mender start site is what makes the diagnosis step a covered role.
 # -----------------------------------------------------------------------------
 @test "(R3) the mender start agent misspelled -> FAIL naming mender" {
   sed 's/^     - agent: "mender"$/     - agent: "mendr"/' "$SKILL" > "$SCRATCH/a.md"

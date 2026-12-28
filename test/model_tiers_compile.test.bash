@@ -10,14 +10,14 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 # root, `--surface agents` only. The copy is a git work tree (the stamp writes
 # canonicals only there, S7) except in MT8.
 #
-#   MT0  (AC2/AC3) --target all: 36 targets — 36 ok; role keys = agents[].name
+#   MT0  (AC2/AC3) --target all: 20 targets — 20 ok; role keys = agents[].name
 #        = core/agents stems; canonical model/effort = the claude column (read
-#        by this test's own python); 9 TOMLs carry the codex column; 18
+#        by this test's own python); 5 TOMLs carry the codex column; 10
 #        Gemini/OpenCode files carry no ^model / ^effort
 #   MT0M mutation M3: the resolver ignores the role effort -> MT0 goes red
 #   MT1  (AC4, Claude) tiers.fast.claude.model=probe-c moves exactly
 #        sentinel.md and warden.md, their model line only
-#   MT1M mutation M1: stamping every role with warden's tier -> 9 files move
+#   MT1M mutation M1: stamping every role with warden's tier -> 5 files move
 #   MT2  (AC4, Codex) tiers.fast.codex.model=probe-x moves only those two
 #        harness.codex.toml, their `model =` line only; canonicals unchanged
 #   MT2M mutation M2: the Codex lookup dropped -> MT2 goes red
@@ -26,7 +26,7 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #   MT4  a recompile changes nothing: canonical inode + mtime, loadout bytes
 #        (GNU `stat -c` first: on Linux `stat -f` is filesystem status, whose
 #        free-block counts change between runs — CI 45417354889)
-#   MT5  (AC3) check_harness_drift.sh --surface agents: 9 [x/model-tier]
+#   MT5  (AC3) check_harness_drift.sh --surface agents: 5 [x/model-tier]
 #        MATCH, exit 0; a hand-edited warden model: line is DRIFTED, exit 1
 #   MT6  --target codex leaves canonicals alone; --target claude only stamps
 #        (the fenced loadout stays absent)
@@ -42,7 +42,7 @@ load test_helper
 
 ADAPTERS="$IGRIS_ROOT/core/scripts/cli-adapters"
 FIXTURES="$IGRIS_ROOT/cli/src/__tests__/fixtures"
-CORE_AGENTS="aegis architect forger mender sage scribe seeker sentinel warden"
+CORE_AGENTS="architect forger seeker sentinel warden"
 
 setup() {
   require_python3
@@ -108,7 +108,7 @@ mt0_check() {
   local out
   out="$(bash "$1/compile_harnesses.sh" --project-root "$PROJ" --manifest "$PROJ/harness-manifest.json" \
            --surface agents --target all 2>&1)" || { echo "$out"; return 1; }
-  [[ "$out" == *"36 targets — 36 ok, 0 failed"* ]] || { echo "$out"; return 1; }
+  [[ "$out" == *"20 targets — 20 ok, 0 failed"* ]] || { echo "$out"; return 1; }
   python3 - "$PROJ" "$IGRIS_BRAIN_DIR" "$HOME" <<'PY'
 import json, os, re, sys
 proj, brain, home = sys.argv[1:4]
@@ -116,7 +116,7 @@ m = json.load(open(os.path.join(proj, "harness-manifest.json"), encoding="utf-8"
 mt = m["model_tiers"]
 names = sorted(a["name"] for a in m["agents"])
 stems = sorted(f[:-3] for f in os.listdir(os.path.join(proj, "core/agents")) if f.endswith(".md"))
-assert sorted(mt["roles"]) == names == stems and len(names) == 9, (sorted(mt["roles"]), names, stems)
+assert sorted(mt["roles"]) == names == stems and len(names) == 5, (sorted(mt["roles"]), names, stems)
 def want(name, col):
     role = mt["roles"][name]
     t = mt["tiers"][role["tier"]][col]
@@ -158,13 +158,13 @@ sys.exit(1 if bad else 0)
 PY
 }
 
-@test "MT0 (AC2/AC3): 36 targets — 36 ok; canonical = claude column, TOML = codex column, Gemini/OpenCode drop both" {
+@test "MT0 (AC2/AC3): 20 targets — 20 ok; canonical = claude column, TOML = codex column, Gemini/OpenCode drop both" {
   run mt0_check "$ADAPTERS"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  # The 18 Gemini/OpenCode targets resolve into the fence (count guard).
+  # The 10 Gemini/OpenCode targets resolve into the fence (count guard).
   local n
   n="$(find "$IGRIS_BRAIN_DIR/loadout/agents" -name 'harness.gemini.md' -o -name 'harness.opencode.md' | grep -c .)"
-  [ "$n" -eq 18 ] || { echo "gemini+opencode files: $n"; return 1; }
+  [ "$n" -eq 10 ] || { echo "gemini+opencode files: $n"; return 1; }
 }
 
 @test "MT0M: mutation M3 — a resolver that ignores the role effort turns MT0 red (architect reads medium)" {
@@ -198,7 +198,7 @@ PY
   [[ "$output" == *"> model: probe-c"* ]] || { echo "$output"; return 1; }
 }
 
-@test "MT1M: mutation M1 — stamping every role with one role's tier moves all 9 canonicals" {
+@test "MT1M: mutation M1 — stamping every role with one role's tier moves all 5 canonicals" {
   local root="$TEST_TEMP_DIR/mut"
   mkdir -p "$root/core/scripts"
   cp -R "$ADAPTERS" "$root/core/scripts/cli-adapters"
@@ -217,7 +217,7 @@ PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   snapshot "$TEST_TEMP_DIR/b"
   run changed "$TEST_TEMP_DIR/a" "$TEST_TEMP_DIR/b"
-  [ "$(printf '%s\n' "$output" | grep -c '^proj/core/agents/')" -eq 9 ] || { echo "$output"; return 1; }
+  [ "$(printf '%s\n' "$output" | grep -c '^proj/core/agents/')" -eq 5 ] || { echo "$output"; return 1; }
 }
 
 @test "MT2 (AC4, Codex): fast.codex.model moves only sentinel's and warden's harness.codex.toml, the model line only" {
@@ -283,13 +283,13 @@ t["tiers"]["deep"]["claude"]["model"] = "probe-deep"'
   cmp "$TEST_TEMP_DIR/a" "$TEST_TEMP_DIR/b" || return 1
 }
 
-@test "MT5 (AC3): the drift guard reads 9 [x/model-tier] MATCH; a hand-edited warden model: line is DRIFTED" {
+@test "MT5 (AC3): the drift guard reads 5 [x/model-tier] MATCH; a hand-edited warden model: line is DRIFTED" {
   run compile --target all
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   run bash "$GUARD" --project-root "$PROJ" --manifest "$PROJ/harness-manifest.json" --surface agents
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [ "$(printf '%s\n' "$output" | grep -cE '^  \[[a-z]+/model-tier\] MATCH$')" -eq 9 ] || { echo "$output"; return 1; }
-  [[ "$output" == *"36 targets — 36 in sync, 0 drifted/missing"* ]] || { echo "$output"; return 1; }
+  [ "$(printf '%s\n' "$output" | grep -cE '^  \[[a-z]+/model-tier\] MATCH$')" -eq 5 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"20 targets — 20 in sync, 0 drifted/missing"* ]] || { echo "$output"; return 1; }
   # Planted: a hand edit of a stamped line.
   sed -i.bak -e 's/^model: sonnet$/model: opus/' "$PROJ/core/agents/warden.md"
   grep -qx 'model: opus' "$PROJ/core/agents/warden.md" || return 1
@@ -309,7 +309,7 @@ t["tiers"]["deep"]["claude"]["model"] = "probe-deep"'
   rm -rf "$IGRIS_BRAIN_DIR"; mkdir -p "$IGRIS_BRAIN_DIR"
   run compile --target claude
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [[ "$output" == *"9 targets — 9 ok, 0 failed"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"5 targets — 5 ok, 0 failed"* ]] || { echo "$output"; return 1; }
   grep -qx 'model: probe-c' "$PROJ/core/agents/warden.md" || return 1
   [ ! -e "$IGRIS_BRAIN_DIR/loadout" ] || { ls -R "$IGRIS_BRAIN_DIR"; return 1; }
 }

@@ -25,10 +25,9 @@
 #                    ai/ paths, no igris_os.md load, no identity-breaking text.
 #              It judges none of the prose; a reviewer does.
 #
-#              Not wired into pre-commit (TD-497 decision D6). The seven core
-#              agents that have not been rewritten yet fail it until TD-502
-#              and the forger/architect rewrites land; warden and sentinel
-#              pass. test/validate_agent.test.bash is its bats twin.
+#              Not wired into pre-commit (TD-497 decision D6). The core agents
+#              that have not been rewritten yet (architect, forger, seeker)
+#              fail it; warden and sentinel pass. test/validate_agent.test.bash is its bats twin.
 # Usage: validate_agent.sh <agent_file.md>
 # Exit codes:
 #   0 - Validation passed (warnings allowed)

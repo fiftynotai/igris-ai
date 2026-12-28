@@ -2,11 +2,11 @@
 source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" || exit 2
 # core_agents_no_memory_key.test.bash — TD-496 part 2 (AC4).
 #
-# No compiled Codex, Gemini or OpenCode target of the nine core agents carries a
+# No compiled Codex, Gemini or OpenCode target of the five core agents carries a
 # `memory` key. The source edit (no `memory:` line in core/agents/*.md) is what
 # clears them: Gemini's translator already drops the key, Codex emits only
 # description / developer_instructions / name, and OpenCode copies every source
-# key it does not map, so before part 2 the nine OpenCode targets carried
+# key it does not map, so before part 2 the nine OpenCode targets of that day carried
 # `memory: project`. The drift gate cannot see this: it compares link paths, not
 # file contents, so this suite greps the bytes each target resolves to.
 #
@@ -16,17 +16,17 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 # never touches the operator's ~/.gemini, ~/.config/opencode, ~/.igris or this
 # checkout's .codex.
 #
-#   N1  vacuity: the compile projects exactly 27 targets (9 agents x codex,
+#   N1  vacuity: the compile projects exactly 15 targets (5 agents x codex,
 #       gemini, opencode) and every one resolves to a file in the fenced brain;
-#       with FR-277's nine `<name>/model-tier` stamp rows the summary reads 36
+#       with FR-277's five `<name>/model-tier` stamp rows the summary reads 20
 #       (the copy is not a git work tree, so the stamp only checks — S7);
-#   N2  none of the 27 resolved files has a memory line (TOML `^memory\s*=`,
+#   N2  none of the 15 resolved files has a memory line (TOML `^memory\s*=`,
 #       Markdown `^memory\s*:`);
 #   N3  negative control: the detector reports a planted key in both formats.
 
 load test_helper
 
-CORE_AGENTS="aegis architect forger mender sage scribe seeker sentinel warden"
+CORE_AGENTS="architect forger seeker sentinel warden"
 
 setup() {
   COMPILE="$IGRIS_ROOT/core/scripts/cli-adapters/compile_harnesses.sh"
@@ -46,7 +46,7 @@ setup() {
   cp -R "$IGRIS_ROOT/core/agents" "$PROJ/core/agents"
 }
 
-# Compile the nine agents into the fence. Prints the compile output.
+# Compile the five agents into the fence. Prints the compile output.
 compile_core_agents() {
   bash "$COMPILE" --project-root "$PROJ" --manifest "$PROJ/harness-manifest.json" \
                   --surface agents --target all
@@ -81,16 +81,16 @@ memory_offenders() {
   return 0
 }
 
-@test "N1: vacuity — the compile projects 27 targets for the 9 core agents, all resolved into the fence" {
+@test "N1: vacuity — the compile projects 15 targets for the 5 core agents, all resolved into the fence" {
   run compile_core_agents
   echo "$output" >&2
   [ "$status" -eq 0 ]
-  [[ "$output" == *"36 targets — 36 ok, 0 failed"* ]] || return 1
-  [ "$(printf '%s\n' "$output" | grep -c '/model-tier -> core/agents/')" -eq 9 ] || return 1
+  [[ "$output" == *"20 targets — 20 ok, 0 failed"* ]] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c '/model-tier -> core/agents/')" -eq 5 ] || return 1
 
   run list_targets
   [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 27 ]
+  [ "${#lines[@]}" -eq 15 ]
   local a ty
   for a in $CORE_AGENTS; do
     for ty in codex gemini opencode; do
@@ -109,14 +109,14 @@ memory_offenders() {
   done < <(list_targets)
 }
 
-@test "N2: no compiled target of the 9 core agents carries a memory key" {
+@test "N2: no compiled target of the 5 core agents carries a memory key" {
   run compile_core_agents
   [ "$status" -eq 0 ]
   local files=() name type file
   while IFS=$'\t' read -r name type file; do
     files+=("$file")
   done < <(list_targets)
-  [ "${#files[@]}" -eq 27 ]
+  [ "${#files[@]}" -eq 15 ]
   run memory_offenders "${files[@]}"
   echo "offenders:" >&2
   echo "$output" >&2

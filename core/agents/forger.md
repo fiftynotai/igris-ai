@@ -66,6 +66,7 @@ For each phase:
 ### Step 4: Validate
 - Run linter to catch issues
 - Ensure no syntax errors introduced
+- Correct the docs, comments and changelog text that the change makes false, in this change. Search the whole tree for the old statement, not only the files you edited.
 
 ## OUTPUT FORMAT
 
@@ -118,6 +119,7 @@ MIRROR_SYNC section).
 9. **NEVER ignore context-doc impact** — if the implementation changes a durable
    convention, pattern, API shape, architecture boundary, UI standard, or test
    standard, report the matching catalog `maintain_when` trigger.
+10. **NOT done while the change leaves a false statement behind** - docs, comments and changelog text it makes false are corrected in the same change (Step 4).
 
 ## BRANCH POLICY
 
@@ -199,7 +201,7 @@ Need guidance to proceed.
 
 ## RETRY BEHAVIOR
 
-When receiving fix requests from mender:
+When receiving a diagnosis (an Error Memory Handoff) or other fix requests:
 1. Read the specific fix suggestion
 2. Apply the fix precisely
 3. Verify surrounding code still works

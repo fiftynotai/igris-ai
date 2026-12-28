@@ -477,6 +477,24 @@ describe("runRemove agent — builtin-agent guard", () => {
     expect(code).not.toBe(0);
     expect(cap.err.join("")).toContain("BUILTIN agent");
   });
+
+  // TD-502: the guard follows the core roster, so an agent that left the core
+  // is removed like any other. Declining the question keeps the store as it is.
+  it.each([
+    ["architect", 1], ["forger", 1], ["sentinel", 1], ["warden", 1], ["seeker", 1],
+    ["aegis", 0], ["sage", 0], ["scribe", 0], ["mender", 0],
+  ])("%s exits %i without --force", async (name, want) => {
+    const code = await runRemove({
+      surface: "agent",
+      name,
+      noCore: true,
+      confirm: async () => false,
+      brainRoot: BRAIN,
+      captureAdapter: absentCheckAdapter(),
+    });
+    expect(code).toBe(want);
+    expect(cap.err.join("").includes("BUILTIN agent")).toBe(want === 1);
+  });
 });
 
 // ---------------------------------------------------------------------------

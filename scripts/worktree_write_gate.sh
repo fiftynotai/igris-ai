@@ -13,7 +13,8 @@
 #   before and after the command. Any change to that delta means some tracked
 #   file's content, mode or symlink target moved while the command ran. Git is
 #   the instrument rather than `shasum` over `git ls-files` because a tracked
-#   symlink whose target is absent (this repo has one: `.claude/rules/`) is
+#   symlink whose target is absent (this repo had one until TD-502:
+#   `.claude/rules/`) is
 #   unreadable by `shasum` yet perfectly comparable by git.
 #
 # WHAT IT DELIBERATELY IGNORES

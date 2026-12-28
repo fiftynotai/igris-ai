@@ -35,7 +35,7 @@
  * WHY NOT compile-repopulate (Option 2a — rejected): the live runtime adapter
  * runs under `~/.igris/`, so the TD-224 commonpath gate does NOT union the core
  * skills block from a normal operator project-root (zero core skills projected),
- * and there is NO `claude` target for the 7 core agents at all. Replacing the
+ * and there is NO `claude` target for the core agents at all. Replacing the
  * symlink with an empty real dir + `igris harness compile` would LOSE every
  * skill and every core agent. Therefore `--fix` DIRECTLY MATERIALIZES per-item
  * symlinks from a verified inventory (canonical source walk + personal overlay).
@@ -196,7 +196,7 @@ export interface SurfaceRoot {
  *
  * The skills root is read from the manifest's `surfaces.skills[*].targets[]`
  * (type=claude, method=symlink). The agents root is `~/.claude/agents` — the
- * manifest has no claude agent target (the 7 core agents reach `~/.claude/agents`
+ * manifest has no claude agent target (the core agents reach `~/.claude/agents`
  * EXCLUSIVELY through the legacy whole-dir symlink, §1.3), so it is synthesized
  * here against $HOME.
  */

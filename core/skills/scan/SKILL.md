@@ -175,9 +175,7 @@ X agents registered (Y skills available)
 | forger | Code implementation | 1 |
 | sentinel | Test execution | 1 |
 | warden | Code review + security | 1 |
-| mender | Error recovery | 3 |
 | seeker | Codebase research | 4 |
-| sage | Flutter MVVM + Actions architecture | 5 |
 
 (The table is DISCOVERED from `core/agents/manifest.yaml` per §4 — the rows above are an illustration of the current registry, not a hand-maintained list. If the manifest is unreadable, render a name-only roster from the os/ INDEX agent roster; if neither exists, render only the count line above.)
 

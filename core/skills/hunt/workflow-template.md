@@ -19,10 +19,10 @@
                   └──────────┘                          │ │              │ │
                                                         │ │              │ │
                        ┌────────────────────────────────┘ │              │ │
-                       │ (fail, retry<3: mender)        │              │ │
+                       │ (fail, retry<3: diagnose)      │              │ │
                        ▼                                  │              │ │
                   ┌──────────┐                            │              │ │
-                  │ DEBUGGER │────────────────────────────┘              │ │
+                  │ DIAGNOSE │────────────────────────────┘              │ │
                   └──────────┘                                           │ │
                                                                          │ │
                        ┌─────────────────────────────────────────────────┘ │
@@ -66,7 +66,7 @@
 ### TESTING
 - Delegate to sentinel agent
 - Run linter, tests
-- Self-heal via mender (max 3 retries)
+- Diagnose, then fix (max 3 retries)
 
 ### REVIEWING
 - Delegate to warden agent

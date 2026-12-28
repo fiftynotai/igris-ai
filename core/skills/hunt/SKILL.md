@@ -63,7 +63,7 @@ Execute the complete implementation workflow for a brief, from planning through 
 | APPROVAL | User approves | BUILDING |
 | BUILDING | Code complete | TESTING |
 | TESTING | Tests pass | REVIEWING |
-| TESTING | FAIL with a `mechanism` or `behavior-claim` finding (testing count < 3) | BUILDING (mender first for `mechanism`), then TESTING (narrow re-check) |
+| TESTING | FAIL with a `mechanism` or `behavior-claim` finding (testing count < 3) | BUILDING (diagnosis first for `mechanism`), then TESTING (narrow re-check) |
 | TESTING | FAIL with only `record` findings (testing count < 3) | TESTING (edits applied, narrow re-check) |
 | TESTING | FAIL (testing count >= 3) | BLOCKED |
 | TESTING | No verdict, or the review-worktree check failed | BLOCKED |
@@ -557,11 +557,10 @@ Agent tool parameters:
 
 6. **If PASS:**
    - If the report has a tagged finding, take step 7 or 8 instead: it blocks.
-   - If this PASS follows a mender-guided retry and mender returned an Error
-     Memory Handoff, store the verified recovery before leaving TESTING:
-     call `igris_error_lookup` with `project={current project slug}`,
-     `message={Canonical Error Message from mender}`, and
-     `solution={verified Root Cause + fix summary from the applied changes}`.
+   - If this PASS follows a retry that had an Error Memory Handoff, store the
+     verified recovery before leaving TESTING: call `igris_error_lookup` with
+     `project={current project slug}`, `message={its Canonical Error Message}`,
+     and `solution={verified Root Cause + fix summary from the applied changes}`.
      This storage step is orchestrator-owned because only the orchestrator sees
      the post-fix sentinel PASS. If brain MCP or `igris_error_lookup` is
      unavailable, skip silently; never block a passing hunt on memory storage.
@@ -580,8 +579,8 @@ Agent tool parameters:
      - phase: "TESTING"
      - metadata: '{"attempt": {testing count}, "reason": "test failure"}'
      Skip silently if unavailable.
-   - Without a `mechanism` finding, skip mender. With only `record` findings,
-     skip BUILDING too.
+   - Without a `mechanism` finding, skip the diagnosis. With only `record`
+     findings, skip BUILDING too.
    - **Emit agent event (start):** Call `igris_agent_event` with:
      - instance_id: {Instance ID}
      - agent: "mender"
@@ -589,18 +588,27 @@ Agent tool parameters:
      - model_requested: {the per-run model you requested for this agent, else the model named by the agent definition your harness loaded for it, else "inherit:<your own model id>"}
      - brief_id: {brief ID}
      - phase: "TESTING"
-     Skip silently if unavailable. Mender is a role the Agent Log names, so it
-     needs its own start/stop pair like every other agent (FR-267).
-   - Delegate to mender agent for diagnosis. Include the sentinel failure output
-     verbatim and instruct mender that its first diagnostic action MUST be
-     `igris_error_lookup` with the canonical error message before parsing,
-     grepping, hypothesizing, or inspecting files. Require mender to return an
-     `Error Memory Handoff` block containing `Canonical Error Message`, `Root
-     Cause`, and `Proposed Solution`.
-   - **Emit agent event (stop or error):** After mender returns, call `igris_agent_event` with:
+     Skip silently if unavailable. `mender` names the diagnosis step, whoever
+     does it: write the start/stop pair also when you diagnose yourself (FR-267).
+   - Diagnose before any fix. If your harness lists a mender agent, delegate to
+     it with the sentinel failure output verbatim and these rules. Otherwise
+     follow them yourself:
+     - The first diagnostic action MUST be `igris_error_lookup` with `project` and `message`.
+       `message` is the canonical error message: the shortest stable text that
+       names the failure. Keep exception names, failed assertions, and command,
+       package and tool names; drop paths, line numbers and timestamps. Do not
+       parse, grep, hypothesize or inspect files until that lookup completes.
+       If it is unavailable, go on.
+     - A stored solution with a fingerprint match is the first candidate for the
+       fix. Without one, find the root cause. Change no file.
+     - Do not store a solution for a hypothesis; step 6 stores it after a PASS.
+     - End with an `Error Memory Handoff` block: `Lookup Source` (brain match, no
+       match or unavailable), `Canonical Error Message`, `Root Cause` and
+       `Proposed Solution` (with file:line). Copy it into the Agent Log.
+   - **Emit agent event (stop or error):** After the diagnosis, call `igris_agent_event` with:
      - instance_id: {Instance ID}
      - agent: "mender"
-     - event_type: "stop" (if it returned the handoff) or "error" (if it did not)
+     - event_type: "stop" (if there is a handoff) or "error" (if there is none)
      - model_requested: {the per-run model you requested for this agent, else the model named by the agent definition your harness loaded for it, else "inherit:<your own model id>"}
      - model_resolved: {the model the harness reports the agent ran on — omit when unknown}
      - input_tokens, output_tokens, cache_read, cache_create: {only when the harness reports them — omit otherwise, NEVER 0}
@@ -609,7 +617,7 @@ Agent tool parameters:
      - result: {the handoff's Root Cause + Proposed Solution, one line}
      Skip silently if unavailable.
    - Apply the `record` edits yourself. Return to BUILDING with fix instructions:
-     every other finding with its tag, and mender's handoff when there is one.
+     every other finding with its tag, and the handoff when there is one.
    - Then run this phase again from step 1 as the policy's narrow re-check.
 
 8. **If FAIL and the testing count is 3 or more:**

@@ -558,7 +558,7 @@ function handleErrorDashboard(args: ErrorDashboardInput): { content: { type: str
   let samples: Record<string, unknown> | undefined;
   if (!summaryOnly) {
     // top_recurring: highest occurrence_count rows. Limit 10.
-    // Without a solution gets the spotlight — those are mender targets —
+    // Without a solution gets the spotlight — those are errors to diagnose —
     // but we surface ALL rows ordered by occurrence_count so the operator
     // sees the full top-N picture.
     const topSql = projectFilter

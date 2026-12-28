@@ -13,7 +13,7 @@ through the harness-agnostic adapter boundary, never by hardcoding one
 harness's env var, behavior flag, per-harness config path, or runtime-subagent
 API. When a harness-specific branch leaks into a skill or OS doc it silently
 breaks (or silently no-ops) on every other harness. TD-244 (the `/hunt`
-delegation contract) and TD-247 (`/team` Agent-Teams) are the cautionary tales.
+delegation contract) and TD-247 (the former `/team`, retired by TD-503) are the cautionary tales.
 
 The pre-commit validator scans `core/skills/*/SKILL.md`, `core/os/*.md`, and
 `core/prompts/*.md` and hard-fails on a genuine, instruction-level hit in the
@@ -37,11 +37,9 @@ CONTRACT, not a branch.
 ## Allowlist
 
 An explicit, commented constant in the validator exempts the files where
-harness-specific tokens are by design or a declared single-harness capability:
-`onboard-harness/SKILL.md` (the adapter-authoring guide),
-`core/os/surfaces-detail.md` (documents the adapter boundary), and
-`team/SKILL.md` (declared single-harness — Claude-native Agent-Teams, FR-202
-M6; intentional, not a leak to remove). The former `igris_os.md → TD-247`
+harness-specific tokens are by design:
+`onboard-harness/SKILL.md` (the adapter-authoring guide) and
+`core/os/surfaces-detail.md` (documents the adapter boundary). The former `igris_os.md → TD-247`
 deferred-leak exemption was removed when FR-187 deleted the monolith (its
 go-forward home is the scanned `core/os/` layer). The allowlist must never be
 broadened to launder a real leak — a new entry is questioned in review (L-448).

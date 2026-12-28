@@ -1,13 +1,14 @@
 ---
 name: audit
 tier: opt-in
-description: Codebase audit - 7 audit types for quality, security, architecture, and process analysis
+description: Codebase audit - 8 audit types for quality, security, architecture, and process analysis
 disable-model-invocation: false
 allowed-tools:
   - Read
   - Grep
   - Glob
   - Bash
+  - Agent
   - mcp__igris-brain__igris_brief_create
 triggers:
   - "AUDIT"
@@ -19,13 +20,14 @@ triggers:
   - "audit dependencies"
   - "audit performance"
   - "audit architecture"
+  - "audit security"
   - "audit full"
   - "run audit"
 ---
 
 # Audit Skill
 
-Comprehensive codebase audit workflow. Supports 7 audit types to detect quality, security, and architectural issues. Creates briefs for findings.
+Comprehensive codebase audit workflow. Supports 8 audit types to detect quality, security, and architectural issues. Creates briefs for findings.
 
 ## Arguments
 
@@ -37,7 +39,8 @@ Comprehensive codebase audit workflow. Supports 7 audit types to detect quality,
 - `dependencies` -> Dependency update/CVE checking (creates DU-XXX briefs)
 - `performance` -> Bottleneck identification (creates PF-XXX briefs)
 - `architecture` -> Redundancy and dead code detection (creates AC-XXX briefs)
-- `full` -> Run ALL 7 audit types
+- `security` -> Vulnerabilities and trust boundaries, delegated to warden (creates BR-XXX briefs)
+- `full` -> Run ALL 8 audit types
 - Empty -> Ask user which audit type to run
 
 ## Audit Operations
@@ -51,19 +54,52 @@ Comprehensive codebase audit workflow. Supports 7 audit types to detect quality,
 | DEPENDENCY_AUDIT | DU-XXX | Outdated deps, security vulnerabilities |
 | PERFORMANCE_ANALYSIS | PF-XXX | Bottlenecks, inefficiencies, memory leaks |
 | ARCHITECTURE_REVIEW | AC-XXX | Dead code, redundancy, layer violations |
+| SECURITY_AUDIT | BR-XXX | Vulnerabilities, threat paths, trust boundaries (warden) |
 
 ## Workflow
 
 ### Step 1: Select Audit Scope
 - Parse `$ARGUMENTS` for audit type
-- If `full`, run all 7 types sequentially
+- If `full`, run all 8 types sequentially
 - Identify target files/directories
 
 ### Step 2: Execute Audit
+For every type except `security`:
 - Scan codebase for issues matching audit type
 - Check against coding_guidelines.md standards
 - Identify specific file:line locations
 - Categorize findings by severity
+
+### Step 2a: Security Audit
+For `security`, also as part of `full`, do not judge the code yourself. **Delegate to the warden role** using your Agent tool:
+
+```
+Agent tool call:
+- subagent_type: "warden"
+- description: "Security audit of {scope}"
+- prompt: |
+    Security audit. This is not the review of a change: there is no diff, brief,
+    plan or review worktree. Keep the shell to read-only git and search commands.
+    Project root: {absolute path}
+    Commit: {output of git rev-parse HEAD}, plus uncommitted files if any
+    Scope: {files or directories}
+    Project security rules: {what its context docs say about security, or none}
+    Secret scan: {output of its secret scanner, run with values redacted (gitleaks: --redact), or "not run"}
+    Judge only Security, item 2 of "What to judge".
+    First name the entry points, the assets and the trust boundaries in scope.
+    Then follow untrusted input from each entry point.
+    Under Blocking, tag each finding `mechanism` and give: severity (Critical,
+    High, Medium or Low, from impact and likelihood), file:line, the exploit
+    path step by step, the fix. A weakness without an exploit path goes under
+    Non-blocking; say that you found none.
+    R1, R4 and every checklist item but Security are N/A.
+    REJECT means there is at least one finding, APPROVE means there is none.
+    Describe exploits; do not run them. Never print the value of a secret: give
+    its kind and file:line.
+    First line of your report is the verdict.
+```
+
+The verdict only says whether there are findings. Without a listed verdict the audit did not finish: say so and report nothing as clean. Read each Critical and High finding at its file:line before you create a brief for it. Then go on with Step 3, with the exploit path in **Issue**.
 
 ### Step 3: Generate Report
 - Summarize findings with severity counts

@@ -7,7 +7,8 @@ The HTTP hook-event receiver this document specified — `POST /api/hooks/event`
 (FR-088) — was deleted from `brain-mcp-server/src/index.ts` by FR-267, together
 with `POST /api/metrics` and the five `"type": "http"` hook groups in
 `.claude/settings.json` (`Stop`, `SubagentStart`, `SubagentStop`,
-`TaskCompleted`, `TeammateIdle`) that posted to it. Measured 2026-08-26:
+`TaskCompleted`, `TeammateIdle`) that posted to it (the last two events were
+removed with `/team`, TD-503). Measured 2026-08-26:
 nothing listened on `localhost:3001` (`curl` → HTTP 000, connection refused),
 so those hooks had exited 0 and landed nothing since the local HTTP brain was
 retired — the L-1248 class ("reports success without having checked") in

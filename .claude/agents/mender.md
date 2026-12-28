@@ -1,1 +1,0 @@
-/Users/m.elamin/.igris/core/agents/mender.md

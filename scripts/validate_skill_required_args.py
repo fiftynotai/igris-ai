@@ -368,14 +368,6 @@ LEDGER: dict[tuple[str, str, tuple[str, ...]], tuple[str, int, str]] = {
         "four required keys and is NOT flagged."),
 
     # --- hunt ----------------------------------------------------------------
-    ("core/skills/hunt/SKILL.md", "igris_error_lookup",
-     ('message', 'project')): (
-        "already-loud", 1,
-        "errors.ts:90-94 returns in-band 'Validation error: project must be "
-        "1-N characters.' / '... message must be ...'. The line instructs "
-        "MENDER what its first diagnostic action must be; the orchestrator's "
-        "own call in the same phase names project, message and solution and is "
-        "NOT flagged."),
     # FR-267 (2026-08-26) REMOVED the ('agent','event_type','instance_id')
     # entry for igris_agent_event that sat here: the `## Agent Event Emission`
     # topic sentence now names all four required keys itself (model_requested
@@ -493,18 +485,6 @@ LEDGER: dict[tuple[str, str, tuple[str, ...]], tuple[str, int, str]] = {
         "reads via X and Y'). Neither is a step."),
     ("core/skills/search/SKILL.md", "igris_memory_get", ('id',)): (
         "prose", 1, "The same 'only reads via X and Y' capability statement."),
-
-    # --- team ----------------------------------------------------------------
-    ("core/skills/team/SKILL.md", "igris_brief_get", ('brief_id', 'project')): (
-        "already-loud", 4,
-        "briefs.ts:497-501 returns in-band 'Error: \"project\" and "
-        "\"brief_id\" are required.' All four lines also offer a cache "
-        "fallback in the same breath, so a rejection is fail-SAFE."),
-    ("core/skills/team/SKILL.md", "igris_brief_update",
-     ('brief_id', 'project')): (
-        "prose", 2,
-        "A table cell, and a sentence comparing which record works across "
-        "CLIs. Neither is an instruction to call."),
 
     # --- visualize -----------------------------------------------------------
     ("core/skills/visualize/SKILL.md", "igris_brief_graph_render",

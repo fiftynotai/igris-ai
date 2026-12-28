@@ -6,19 +6,17 @@
 
 ## 1. The 30-Second Pitch
 
-Igris AI is an **open-source AI engineering OS** that orchestrates agent teams to implement software with human oversight. A local **brain** (SQLite + FTS5 + sqlite-vec) at `~/.igris/memory/knowledge.db` stores briefs, learnings, errors, tasks, perception events, and metrics. A unified `igris` CLI manages installation, sync, and lifecycle. The orchestrator (Claude Code grounded via the `/boot` ceremony, which loads the layered OS context from `core/os/INDEX.md`) enforces a **brief-first protocol** and delegates work to specialized agents discovered from `core/agents/*.md`. An optional VPS acts as an **async backup hub + dashboard backend + cross-machine sync**; local is always authoritative.
+Igris AI is an **open-source AI engineering OS** that orchestrates agents to implement software with human oversight. A local **brain** (SQLite + FTS5 + sqlite-vec) at `~/.igris/memory/knowledge.db` stores briefs, learnings, errors, tasks, perception events, and metrics. A unified `igris` CLI manages installation, sync, and lifecycle. The orchestrator (Claude Code grounded via the `/boot` ceremony, which loads the layered OS context from `core/os/INDEX.md`) enforces a **brief-first protocol** and delegates work to specialized agents discovered from `core/agents/*.md`. An optional VPS acts as an **async backup hub + dashboard backend + cross-machine sync**; local is always authoritative.
 
 ---
 
-## 2. The 4-Layer Stack
+## 2. The 3-Layer Stack
 
 ```mermaid
 flowchart TB
-    L3["Layer 3 — Agent Teams &amp; multi-session<br/>(experimental; brain DB is the shared state)"]
     L2["Layer 2 — Subagents &amp; Skills<br/>core/agents/*.md, core/skills/*/SKILL.md"]
     L1["Layer 1 — Igris OS Orchestrator<br/>core/os/ (layered context modules)"]
     L0["Layer 0 — Brain DB + MCP server<br/>brain-mcp-server/src/, ~/.igris/memory/knowledge.db"]
-    L3 --> L2
     L2 --> L1
     L1 --> L0
 ```
@@ -28,7 +26,6 @@ flowchart TB
 | **0 — Brain DB + MCP server** | Authoritative state: briefs, learnings, errors, tasks, events, perception. Tools served via the `igris-brain` MCP server with `additionalProperties: false` strict-input contract. | `brain-mcp-server/src/index.ts:1-250`; engine boot at `bootEngine()` in `brain-mcp-server/src/engine/index.ts` (cited by symbol — FR-267 shifted its span) |
 | **1 — Igris OS orchestrator** | Single Claude Code session that loads the layered OS context (via the `core/os/INDEX.md` module map), enforces brief-first protocol, tracks session state, and delegates to agents via the `Agent` tool. | `~/.igris/core/os/INDEX.md` + the boot-tier modules it lists (also live at `core/os/` in the repo) |
 | **2 — Subagents + skills** | The specialized agents (read or write tools restricted at the definition level) and the slash-command skills that compose multi-step workflows. | `~/.igris/core/agents/*.md`, `~/.igris/core/skills/*/SKILL.md` |
-| **3 — Agent Teams / multi-session** | Experimental layer that spawns parallel Claude Code instances; coordination via the shared brain DB and the VPS replication hub. | `core/skills/team/SKILL.md`; status: experimental |
 
 ---
 
@@ -160,7 +157,7 @@ flowchart LR
     COMMITTING --> COMPLETE
 ```
 
-Agents per phase: `PLANNING` → architect; `BUILDING` → forger; `TESTING` → sentinel (with mender first for a `mechanism` finding); `REVIEWING` → warden; `DOCUMENTING` → `/document` skill (orchestrator-level, not delegated to an agent). `COMMITTING` is owned by the orchestrator, not forger (see L-248, PI-004). The finding's tag decides the fix and the re-check, and testing and review have separate counts: `core/docs/verdict-policy.md`. Full state-machine reference: `core/skills/hunt/SKILL.md`.
+Agents per phase: `PLANNING` → architect; `BUILDING` → forger; `TESTING` → sentinel (with a diagnosis first for a `mechanism` finding: the mender agent if the harness lists one, else the session); `REVIEWING` → warden; `DOCUMENTING` → `/document` skill (orchestrator-level, not delegated to an agent). `COMMITTING` is owned by the orchestrator, not forger (see L-248, PI-004). The finding's tag decides the fix and the re-check, and testing and review have separate counts: `core/docs/verdict-policy.md`. Full state-machine reference: `core/skills/hunt/SKILL.md`.
 
 **`/do` and `/shape` (FR-279).** `/hunt` is the default: a bare "implement X" goes there (TD-537). `/do` runs when the operator asks for it by name. It is the shorter route for XS, S and M briefs: the session builds, warden reviews in a review worktree on another model, sentinel joins by the triggers in `core/skills/do/review-and-land.md`, and `core/scripts/land_commit.sh` merges the commit into the local integration branch before the brief is Done. L and XL briefs, and release, schema and security work, go to `/hunt`. `/shape` decides and plans a brief without code and sets it Ready.
 
@@ -184,7 +181,7 @@ Agents per phase: `PLANNING` → architect; `BUILDING` → forger; `TESTING` →
 
 **Claude-only** (project-local in `.claude/settings.json`; merged but not Igris-owned):
 
-`Stop`, `Notification`, `TaskCompleted`, `TeammateIdle` (`SubagentStart` and `SubagentStop` were removed by FR-267 on 2026-08-26 together with their dead `http` hooks — they held nothing else).
+`Stop`, `Notification` (TD-503 removed the two hooks of `/team`; `SubagentStart` and `SubagentStop` were removed by FR-267 on 2026-08-26 together with their dead `http` hooks — they held nothing else).
 
 The merge logic in `cli/src/lib/json-merge.ts` (`mergeCanonicalHooks()`) preserves project-local Claude hooks and inserts Igris hooks first.
 
@@ -244,7 +241,7 @@ Adapters under `core/hooks/bridges/` let non-Claude CLIs (OpenCode, Codex, Gemin
 
 ## 7. Agent + Skill Orchestration
 
-### 7.1 The 9-agent roster
+### 7.1 The agent roster
 
 ```mermaid
 flowchart LR
@@ -253,26 +250,18 @@ flowchart LR
     O --> F["forger<br/>implement, write"]
     O --> S["sentinel<br/>test + execute in a review worktree"]
     O --> W["warden<br/>review + security, read-only shell in a review worktree"]
-    O --> E["aegis<br/>security review, defensive"]
-    O --> D["scribe<br/>documentation, read/write docs"]
-    O --> M["mender<br/>diagnose, read-only"]
     O --> K["seeker<br/>research, read-only"]
-    O --> G["sage<br/>Flutter MVVM, read/write"]
 ```
 
-The table below lists each agent's `tools:` from its YAML frontmatter (`core/agents/<name>.md`) verbatim. Tool restrictions are enforced at the agent-definition level, not by prompt, except for warden and sentinel: what their `Bash` may do is set by prompt (read-only for warden; suites and reverted mutations inside the worktree for sentinel), and they run in a review worktree that `core/scripts/review_worktree.sh close` checks afterwards (the stash list, the branch and tag names, the checked-out branch and the claimed files). Close compares state, not actions: after an explicit `cd` out of the worktree, a change that leaves that state as it found it (a stash-then-pop, an index change, an edit to a file outside the claimed set) is not detected; see the script's "Limits, stated". The **Mode** column summarizes each agent's stated write boundary so the read-only vs read/write contract is unambiguous.
+The table below lists each agent's `tools:` from its YAML frontmatter (`core/agents/<name>.md`) verbatim. Tool restrictions are enforced at the agent-definition level, not by prompt, except for warden and sentinel: what their `Bash` may do is set by prompt (read-only for warden; suites and reverted mutations inside the worktree for sentinel), and they run in a review worktree that `core/scripts/review_worktree.sh close` checks afterwards (the stash list, the branch and tag names, the checked-out branch and the claimed files). `/audit security` has no change to isolate, so warden reads the project itself there. Close compares state, not actions: after an explicit `cd` out of the worktree, a change that leaves that state as it found it (a stash-then-pop, an index change, an edit to a file outside the claimed set) is not detected; see the script's "Limits, stated". The **Mode** column summarizes each agent's stated write boundary so the read-only vs read/write contract is unambiguous.
 
 | Agent | Role | Mode | Tools (verbatim from YAML) | When invoked |
 |-------|------|------|---------------------------|--------------|
 | **architect** | Strategic planning, impact analysis | Read-only (NEVER writes code) | `Read, Grep, Glob` | `/hunt` PLANNING; brief analysis |
 | **forger** | Code implementation | Read/Write (WRITES code) | `Read, Write, Edit, Bash, Grep, Glob` | `/hunt` BUILDING |
 | **sentinel** | Test execution & validation | Read + Execute in a review worktree (RUNS tests and mutations there, never edits source) | `Read, Grep, Glob, Bash` | `/hunt` TESTING |
-| **warden** | Code review & security | Read-only, with a read-only shell in a review worktree (REVIEWS, never modifies) | `Read, Grep, Glob, Bash` | `/hunt` REVIEWING |
-| **aegis** | Security review & threat analysis | Defensive review/hardening | `Read, Grep, Glob, Bash, Write, Edit` | On-demand for security review, threat modeling, and hardening |
-| **scribe** | Documentation | Clarifying docs/comments only | `Read, Write, Edit, Grep, Glob` | On-demand documentation work; `/document` remains the orchestrator-level skill |
-| **mender** | Error diagnosis & recovery | Read-only (DIAGNOSES, does not fix directly) | `Read, Grep, Glob, Bash, mcp__igris-brain__igris_error_lookup` | Auto on test/commit failure (self-heal); orchestrator applies fixes |
+| **warden** | Code review & security | Read-only, with a read-only shell in a review worktree (REVIEWS, never modifies) | `Read, Grep, Glob, Bash` | `/hunt` REVIEWING; `/audit security` |
 | **seeker** | Codebase research & investigation | Read-only (EXPLORES, does not modify) | `Read, Grep, Glob, Bash` (light model tier) | On-demand; `/audit`; research questions |
-| **sage** | Flutter MVVM + Actions domain expert | Read/Write (IMPLEMENTS Flutter code) | `Read, Write, Edit, Bash, Glob, Grep` | On-demand for Flutter MVVM work (custom Tier-5 agent; not part of `/hunt` by default) |
 
 Each agent's own CONTEXT PROTOCOL (in `core/agents/<name>.md`) names the context files it loads directly — self-contained, no routing tree (FR-187: `igris_tree.json` retired). E.g. architect loads `coding_guidelines` + `architecture_map`; forger adds `api_pattern`, plus `design_system` if the task is UI-flagged. The `/document` skill in `/hunt` DOCUMENTING is an orchestrator-level operation (not delegated to an agent).
 
@@ -284,7 +273,7 @@ Each agent's own CONTEXT PROTOCOL (in `core/agents/<name>.md`) names the context
 | **Brief management** | `/register`, `/archive`, `/scan` |
 | **Documentation & quality** | `/document`, `/audit`, `/ground` |
 | **Knowledge & reuse** | `/harvest`, `/promote`, `/reuse` |
-| **Collaboration & visibility** | `/team`, `/ops`, `/handoff` |
+| **Collaboration & visibility** | `/ops`, `/handoff` |
 | **Utilities** | `/sync`, `/release`, `/ideate` |
 | **Brand & design** | `/visualize` |
 | **Migrations & harness** | `/migrate-analyze`, `/onboard-harness` |
@@ -303,7 +292,7 @@ still projects exactly as before.
 | Tier | Skills | Meaning |
 |------|--------|---------|
 | **essential** (17) | `/setup`, `/boot`, `/rest`, `/register`, `/shape`, `/do`, `/hunt`, `/scan`, `/search`, `/archive`, `/harvest`, `/promote`, `/reuse`, `/ground`, `/sync`, `/igris-doctor`, `/ops` | The core workflow, diagnostics, and cross-project command center — shipped to every default install (FR-191's filter target). |
-| **opt-in** (8) | `/team`, `/audit`, `/document`, `/release`, `/ideate`, `/migrate-analyze`, `/visualize`, `/handoff` | Useful but not core — distributed opt-in (FR-206's channel target); FR-205 only classifies them, does NOT remove them from projection. |
+| **opt-in** (7) | `/audit`, `/document`, `/release`, `/ideate`, `/migrate-analyze`, `/visualize`, `/handoff` | Useful but not core — distributed opt-in (FR-206's channel target); FR-205 only classifies them, does NOT remove them from projection. |
 | **personal** (1) | `fifty-kit` | Machine/operator-personal; moved out of `core/skills/` to the FR-155 project-scoped personal overlay (no longer in consumer projection). |
 | **pending** (1) | `/onboard-harness` (TD-266) | Tiering DEFERRED to the owning brief — left untagged by FR-205. |
 

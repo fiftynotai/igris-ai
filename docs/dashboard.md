@@ -1291,10 +1291,10 @@ query-less, filter-based learning browse (`igris_memory_search` is FTS-only,
 counts).
 
 **The wrappers' wire output is byte-pinned.** Skills PARSE the text those six
-handlers emit — `igris_brief_get` is called by `/hunt`, `/archive` and `/team`,
-`igris_brief_list` by `/register`, `/audit` and `/team`, `igris_memory_get` by
+handlers emit — `igris_brief_get` is named by `/hunt`, `/archive`, `/do` and `/shape`,
+`igris_brief_list` by `/register` and `/audit`, `igris_memory_get` by
 `/harvest`, `/promote` and `/search`, `igris_memory_hybrid_search` by
-`/search`, and `igris_goal_list` by `/scan` (established by grep at FR-240;
+`/search`, and `igris_goal_list` by `/scan` (established by grep at FR-240, the first two again at TD-503;
 re-derive with `grep -rl <tool> ~/.igris/core/skills/` rather than trusting a
 committed list). So
 `brain-mcp-server/src/tools/__tests__/wrapper-wire-parity.test.ts` snapshots all

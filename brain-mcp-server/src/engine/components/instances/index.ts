@@ -334,7 +334,7 @@ export function createInstancesComponent(): BrainComponent {
               },
               agent: {
                 type: 'string',
-                description: 'Agent name: architect, forger, sentinel, warden, mender, seeker, sage',
+                description: 'Agent or step name: architect, forger, sentinel, warden, mender (diagnosis), document, seeker',
               },
               event_type: {
                 type: 'string',

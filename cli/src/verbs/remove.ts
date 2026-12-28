@@ -139,11 +139,7 @@ const BUILTIN_AGENTS = new Set([
   "forger",
   "sentinel",
   "warden",
-  "mender",
   "seeker",
-  "sage",
-  "aegis",
-  "scribe",
 ]);
 
 /** Options for `igris remove`. */

@@ -6,7 +6,7 @@ summary: The inline delegation recipe — adopt the agent's system prompt + tool
 
 # Inline delegation recipe
 
-Your harness runs as a **single agent with NO subagent spawning** — it can neither load Igris agents statically (`native-static`) nor define subagents at runtime (`dynamic-define`). So when a skill or workflow says "delegate to role X" (architect, forger, sentinel, warden, mender, seeker, sage, scribe, aegis), you cannot hand off to a separate subagent. Do NOT improvise the role either — that drops the agent's baked-in expertise and guardrails and makes the output drift.
+Your harness runs as a **single agent with NO subagent spawning** — it can neither load Igris agents statically (`native-static`) nor define subagents at runtime (`dynamic-define`). So when a skill or workflow says "delegate to role X" (architect, forger, sentinel, warden, seeker), you cannot hand off to a separate subagent. Do NOT improvise the role either — that drops the agent's baked-in expertise and guardrails and makes the output drift.
 
 Instead, **become that agent inline** for the span of the task:
 

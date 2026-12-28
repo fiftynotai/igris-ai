@@ -180,10 +180,9 @@ set -e
 #       scanner that flagged it would push someone to rewrite history. WARN
 #       only — surfaces the report, does NOT block the commit.
 #   - validate_error_fingerprint_loop.sh  (TD-240)
-#       Triggers if: core/agents/mender.md OR core/skills/hunt/SKILL.md is
-#                    staged.
-#       Ensures mender keeps lookup-before-diagnosis language and /hunt keeps
-#       verified post-fix storage ownership via igris_error_lookup.
+#       Triggers if: core/skills/hunt/SKILL.md is staged.
+#       Ensures /hunt keeps lookup-before-diagnosis language and verified
+#       post-fix storage ownership via igris_error_lookup.
 #   - gitleaks protect --staged  (TD-159)
 #       Always runs (gitleaks decides what to scan from the staged set).
 #       Deterministic secret-scanner — catches the secret-shaped strings
@@ -909,10 +908,10 @@ if [ -f "$REPO_ROOT/scripts/validate_harness_tier_claims.sh" ]; then
 fi
 
 # TD-240: keep the marketed "never debug twice" loop fed. The validator is
-# small and content-contract focused, so run it only when the two producer
-# prompts change.
+# small and content-contract focused, so run it only when the skill that holds
+# the rules changes.
 if [ -f "$REPO_ROOT/scripts/validate_error_fingerprint_loop.sh" ]; then
-  if echo "$staged" | grep -qE '^(core/agents/mender\.md|core/skills/hunt/SKILL\.md)$'; then
+  if echo "$staged" | grep -qE '^core/skills/hunt/SKILL\.md$'; then
     needs_error_loop_check=1
   fi
 fi

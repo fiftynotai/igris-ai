@@ -8,9 +8,10 @@
  * into thin wrappers. SKILLS PARSE the text these handlers emit, so a whitespace
  * change, a reordered JSON key or a dropped field is a silent skill breakage.
  *
- * The consumer set, established by grep at FR-240 rather than taken on trust:
- *   igris_brief_get            -> hunt (SKILL.md + workflow-template.md), archive, team
- *   igris_brief_list           -> register, audit, team
+ * The consumer set, established by grep at FR-240 rather than taken on trust
+ * (the first two rows re-derived at TD-503):
+ *   igris_brief_get            -> hunt (SKILL.md + workflow-template.md), archive, do, shape
+ *   igris_brief_list           -> register, audit
  *   igris_memory_get           -> harvest, promote, search
  *   igris_memory_hybrid_search -> search
  *   igris_goal_list            -> scan

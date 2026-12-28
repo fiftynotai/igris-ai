@@ -6,7 +6,7 @@ summary: The canonical delegation recipe — read the agent's system prompt, def
 
 # Delegation recipe
 
-Your harness defines subagents at runtime instead of loading Igris agents statically. When a skill or workflow says "delegate to role X" (architect, forger, sentinel, warden, mender, seeker, sage, scribe, aegis), do NOT improvise the role — that drops the agent's baked-in expertise and guardrails and makes the output drift.
+Your harness defines subagents at runtime instead of loading Igris agents statically. When a skill or workflow says "delegate to role X" (architect, forger, sentinel, warden, seeker), do NOT improvise the role — that drops the agent's baked-in expertise and guardrails and makes the output drift.
 
 Instead:
 

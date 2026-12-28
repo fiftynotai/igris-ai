@@ -10,7 +10,7 @@
  * OpenCode copies the key through to its compiled target, so the source line
  * is the one place to keep it out.
  *
- * Vacuity guard: the agent set is pinned at exactly nine, by name, and each
+ * Vacuity guard: the agent set is pinned at exactly five, by name, and each
  * file must open with a frontmatter block that names itself. A wrong directory,
  * an empty glob or a missing fence would otherwise read as "no memory key".
  *
@@ -29,12 +29,8 @@ const AGENTS_DIR = join(REPO_ROOT, "core", "agents");
 const TEMPLATE = join(REPO_ROOT, "core", "templates", "agent.md");
 
 const CORE_AGENTS = [
-  "aegis",
   "architect",
   "forger",
-  "mender",
-  "sage",
-  "scribe",
   "seeker",
   "sentinel",
   "warden",
@@ -49,7 +45,7 @@ function frontmatter(text: string): string | null {
 }
 
 describe("TD-496 part 2 — core agent frontmatter carries no memory key", () => {
-  it("vacuity: core/agents holds exactly the nine core agents", () => {
+  it("vacuity: core/agents holds exactly the five core agents", () => {
     const found = readdirSync(AGENTS_DIR)
       .filter((f) => f.endsWith(".md"))
       .map((f) => f.slice(0, -3))

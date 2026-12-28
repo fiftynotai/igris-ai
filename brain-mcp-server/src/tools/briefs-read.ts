@@ -76,8 +76,8 @@ export interface ListBriefsOptions {
  *
  * The MCP wrapper `JSON.stringify`s this object DIRECTLY, so the key ORDER here
  * is part of the wire contract the SKILLS parse. Verified by grep at FR-240,
- * not assumed: `igris_brief_list` is called by the `register`, `audit` and
- * `team` skills and `igris_brief_get` by `hunt`, `archive` and `team`.
+ * not assumed: `igris_brief_list` is named by the `register` and `audit`
+ * skills and `igris_brief_get` by `hunt`, `archive`, `do` and `shape`.
  * Re-derive rather than trust this list — the FR-240 plan named `/awaken` and
  * `/distill` here and BOTH were wrong (`/awaken` calls neither tool, and
  * `/distill` is the retired name of `/harvest`):

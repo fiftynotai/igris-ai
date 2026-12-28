@@ -10,27 +10,19 @@ schema: "https://igris.ai/schemas/agent-manifest.yaml"
 
 metadata:
   name: "IGRIS Agent Ecosystem"
-  description: "Agent definitions for IGRIS v7.0 - 9 agents across 4 tiers"
+  description: "Agent definitions for IGRIS v7.0 - 5 agents across 2 tiers"
   created: "2025-12-03"
   updated: "2026-02-13"
-  agent_count: 9
+  agent_count: 5
 
 tiers:
   1:
     name: "Core Workflow"
     description: "Essential agents for development workflow"
     required: true
-  3:
-    name: "Maintenance"
-    description: "Agents for debugging and self-healing"
-    required: false
   4:
     name: "Research"
     description: "Agents for codebase exploration"
-    required: false
-  5:
-    name: "Custom"
-    description: "User-defined agents"
     required: false
 
 agents:
@@ -100,61 +92,6 @@ agents:
       - "audit"
       - "inspect"
 
-  - name: aegis
-    file: aegis.md
-    tier: 1
-    role: "Security review and threat analysis"
-    description: "Finds vulnerabilities, models threats, and audits code/dependencies for defensive hardening"
-    tools:
-      - Read
-      - Write
-      - Edit
-      - Bash
-      - Grep
-      - Glob
-    triggers:
-      - "security"
-      - "threat model"
-      - "vulnerability"
-      - "audit"
-      - "aegis"
-
-  - name: scribe
-    file: scribe.md
-    tier: 1
-    role: "Documentation"
-    description: "Writes and maintains READMEs, API references, architecture docs, and code comments"
-    tools:
-      - Read
-      - Write
-      - Edit
-      - Grep
-      - Glob
-    triggers:
-      - "docs"
-      - "documentation"
-      - "README"
-      - "API reference"
-      - "scribe"
-
-  # Tier 3: Maintenance
-  - name: mender
-    file: mender.md
-    tier: 3
-    role: "Error recovery"
-    description: "Diagnoses errors and suggests fixes"
-    tools:
-      - Read
-      - Grep
-      - Glob
-      - Bash
-    triggers:
-      - "debug"
-      - "diagnose"
-      - "why failed"
-      - "fix error"
-      - "mender"
-
   # Tier 4: Research
   - name: seeker
     file: seeker.md
@@ -173,28 +110,3 @@ agents:
       - "explain"
       - "find"
       - "seeker"
-
-  # Tier 5: Custom (user-defined; via 'igris add agent')
-  # User-defined agents registered here
-
-  - name: sage
-    file: sage.md
-    tier: 5
-    role: "Flutter MVVM + Actions architecture"
-    description: "Expert Flutter specialist mastering Kalvad's MVVM + Actions Layer architecture with GetX. Enforces clean layer separation, reactive state, and type-safe patterns."
-    tools:
-      - Read
-      - Write
-      - Edit
-      - Bash
-      - Glob
-      - Grep
-    triggers:
-      - "flutter"
-      - "mvvm"
-      - "actions layer"
-      - "getx"
-      - "kalvad"
-      - "sage"
-      - "dart"
-      - "widget"
