@@ -23,6 +23,7 @@ import { dirname, join, resolve } from 'node:path';
 
 import {
   AUDIT_SQL,
+  CHORE_CAP,
   GIT_COMMANDS,
   LOCKFILES,
   sqliteParamSet,
@@ -30,6 +31,7 @@ import {
   buildAudit,
   classifyPath,
   openAuditDb,
+  parseChore,
   parseClosingIds,
   renderAuditMarkdown,
   resolveDbPath,
@@ -272,7 +274,8 @@ function seedRepo(): void {
   // T5c: 10 text lines plus a binary file (counted 0, shown in `bin`); the pipe in
   // the subject must be escaped in the rendered cell.
   commit('ten', { 'src/c.ts': lines(10, 'c'), 'assets/ten.bin': 'B\0\x01\x02' }, 'chore: ten | c', '2026-12-01T09:20:00Z');
-  commit('refs', { 'src/d.ts': lines(3, 'd') }, 'wip: thing\n\nRefs #FR-2, FR-1, #FR-1', '2026-12-01T09:30:00Z'); // T5d
+  // T5d. T25: this repository has no .igris-chores, so the last line is plain text.
+  commit('refs', { 'src/d.ts': lines(3, 'd') }, 'wip: thing\n\nRefs #FR-2, FR-1, #FR-1\n\nChore: docs', '2026-12-01T09:30:00Z');
   git(['checkout', '-q', '-b', 'side']);
   commit('side', { 'src/side.ts': lines(2, 's') }, 'chore: side', '2026-12-01T09:40:00Z');
   git(['checkout', '-q', 'develop']);
@@ -902,6 +905,148 @@ describe('TD-499 AC6 through the sqlite3 shell', () => {
     }
     expect(() => sqliteParamSet('v', 'a\nb')).toThrow(/cannot span lines/);
   }, 60_000);
+});
+
+describe('TD-499 declared chores (FR-280)', () => {
+  /** Each case starts dozens of git processes; on a busy machine that passes vitest's 5 s. */
+  const SLOW = 60_000;
+  const root = resolve(import.meta.dirname, '../../..');
+  // A repository of its own, so the counts of the main fixture stay as they are.
+  const inChoreRepo = <T>(work: (key: Record<string, string>) => T): T => {
+    const main = repo;
+    const mainSha = { ...sha };
+    repo = join(dir, 'chore-repo');
+    try {
+      return work(sha);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      repo = main;
+      for (const k of Object.keys(sha)) delete sha[k];
+      Object.assign(sha, mainSha);
+    }
+  };
+  const seedChores = () => {
+    mkdirSync(repo, { recursive: true });
+    git(['init', '-q', '-b', 'develop']);
+    commit('base', { '.igris-chores': 'path docs/*.md\nlock package-lock.json\n', 'docs/a.md': lines(3, 'a'), 'package-lock.json': lines(3, 'l') }, 'feat: base', '2026-11-20T12:00:00Z');
+    commit('one', { 'docs/a.md': lines(5, 'a'), 'docs/b|c.md': lines(4, 'b') }, 'docs: one\n\nChore: typo', '2026-12-01T09:00:00Z');
+    commit('two', { 'docs/a.md': lines(9, 'a') }, 'docs: two\n\nBody.\n\nChore: docs', '2026-12-01T10:00:00Z');
+    commit('over', { 'docs/a.md': lines(20, 'a') }, 'docs: over\n\nChore: docs', '2026-12-01T11:00:00Z');
+    commit('plain', { 'docs/a.md': lines(21, 'a'), 'package-lock.json': lines(4, 'l') }, 'chore: plain', '2026-12-01T12:00:00Z');
+    commit('lock', { 'package-lock.json': lines(60, 'l') }, 'build: bump\n\nChore: lockfile', '2026-12-01T13:00:00Z');
+  };
+  const run = (): Audit => {
+    const db = openAuditDb(dbPath);
+    try {
+      return buildAudit(db, { ...OPTS(), repo });
+    } finally {
+      db.close();
+    }
+  };
+
+  it('T21 a declared chore shows its kind, paths and lines; other commits leave both cells empty', () => {
+    inChoreRepo((key) => {
+      seedChores();
+      const a = run();
+      const got = Object.fromEntries(a.chores.map((c) => [c.sha, [c.chore, c.paths, c.lines, c.lock, c.mark]]));
+      expect(got).toEqual({
+        [key.one]: ['typo', ['docs/a.md', 'docs/b|c.md'], 6, 0, ''],
+        [key.two]: ['docs', ['docs/a.md'], 4, 0, ''],
+        [key.over]: ['docs', ['docs/a.md'], 11, 0, 'OVER(>10)'],
+        [key.plain]: ['', [], 1, 1, ''],
+        [key.lock]: ['lockfile', ['package-lock.json'], 0, 56, ''],
+      });
+      const md = renderAuditMarkdown(a);
+      expect(md).toContain('| sha | date | subject | lines | lock | bin | cap | refs | chore | paths |');
+      expect(md).toMatch(new RegExp(`\\| ${short(key.one)} \\|.*\\| typo \\| docs/a\\.md, docs/b\\\\\\|c\\.md \\|`));
+      expect(md).toMatch(new RegExp(`\\| ${short(key.plain)} \\|.*\\| 1 \\| 1 \\| 0 \\|  \\|  \\|  \\|  \\|`));
+      // One CI line, for the declared lockfile chore only; the table ends before it.
+      expect(md.match(/changed a lockfile/g)).toHaveLength(1);
+      expect(md).toContain(`\n\n- ${short(key.lock)} changed a lockfile. CI is not checked here; look for a green run on develop at or after it: gh run list --branch develop\n`);
+    });
+  }, SLOW);
+
+  it('T22 chore commits do not change the unreviewed closes (AC5)', () => {
+    const before = audit.unreviewed.map((r) => r.brief_id);
+    inChoreRepo(() => {
+      seedChores();
+      const a = run();
+      expect(a.chores.filter((c) => c.chore !== '')).toHaveLength(4);
+      expect(a.unreviewed.map((r) => r.brief_id)).toEqual(before);
+      expect(before.length).toBeGreaterThan(0);
+    });
+  }, SLOW);
+
+  it('T25 the lockfiles of a declared chore are the modified files on the lock lines of the list before it', () => {
+    // Without a list the line is plain text, as it is for the hook.
+    expect(audit.chores.find((c) => c.sha === sha.refs)).toMatchObject({ chore: '', paths: [], lockfile: false });
+    inChoreRepo((key) => {
+      mkdirSync(repo, { recursive: true });
+      git(['init', '-q', '-b', 'develop']);
+      const list = '# a comment\npath src/a.ts\npath yarn.lock\n  lock\tdeps/*.lock \n';
+      commit('base', { '.igris-chores': list, 'src/a.ts': 'a\n', 'yarn.lock': 'y\n', 'deps/mix.lock': 'm\n', 'deps/sub/mix.lock': 'm\n', 'deps/mixxlock': 'm\n' },
+        'feat: base', '2026-11-20T12:00:00Z');
+      const chore = (name: string, files: Record<string, string>) => commit(name, files, `build: ${name}\n\nChore: lockfile`, '2026-12-01T09:00:00Z');
+      chore('listed', { 'deps/mix.lock': 'm\n' + lines(100, 'm') });
+      chore('binary', { 'deps/mix.lock': 'm\0' });
+      chore('pathOnly', { 'yarn.lock': 'y\n' + lines(12, 'y') });
+      chore('source', { 'src/a.ts': 'a\n' + lines(3, 'a') });
+      chore('added', { 'deps/new.lock': lines(11, 'n') });
+      chore('deeper', { 'deps/sub/mix.lock': 'm\n' + lines(2, 'm') });
+      chore('noDot', { 'deps/mixxlock': 'm\n' + lines(2, 'm') });
+      chore('widened', { '.igris-chores': `${list}lock yarn.lock\n`, 'yarn.lock': 'y\n' });
+      const a = run();
+      expect(Object.fromEntries(a.chores.map((c) => [c.subject.slice(7), [c.lines, c.lock, c.bin, c.mark, c.lockfile]]))).toEqual({
+        listed: [0, 100, 0, '', true],
+        binary: [0, 0, 1, '', true],
+        pathOnly: [12, 0, 0, 'OVER(>10)', false],
+        source: [3, 0, 0, '', false],
+        added: [11, 0, 0, 'OVER(>10)', false],
+        deeper: [2, 0, 0, '', false],
+        noDot: [2, 0, 0, '', false],
+        widened: [13, 0, 0, 'OVER(>10)', false],
+      });
+      expect(renderAuditMarkdown(a).match(/^- \S+ changed a lockfile/gm)).toEqual(
+        expect.arrayContaining([`- ${short(key.listed)} changed a lockfile`, `- ${short(key.binary)} changed a lockfile`]));
+      expect(renderAuditMarkdown(a).match(/changed a lockfile/g)).toHaveLength(2);
+    });
+  }, SLOW);
+
+  it('T26 the count does not follow the user\'s diff.algorithm, as the hook\'s count does not', () => {
+    inChoreRepo((key) => {
+      mkdirSync(repo, { recursive: true });
+      git(['init', '-q', '-b', 'develop']);
+      git(['config', 'diff.algorithm', 'histogram']);
+      const text = (s: string) => [...s].join('\n') + '\n';
+      commit('base', { '.igris-chores': 'path docs/*.md\n', 'docs/a.md': text('}yxyyxy{}') }, 'feat: base', '2026-11-20T12:00:00Z');
+      commit('one', { 'docs/a.md': text('{}{yyxy') }, 'docs: one\n\nChore: docs', '2026-12-01T09:00:00Z');
+      // The fixture tells the two apart: the configured algorithm counts 12.
+      expect(git(['show', '--numstat', '--format=', key.one]).trim()).toBe('5\t7\tdocs/a.md');
+      expect(run().chores.map((c) => [c.lines, c.mark])).toEqual([[6, '']]);
+    });
+  }, SLOW);
+
+  // The hook reads the same rows in test/chore_commit.test.bash CH23.
+  const ESC: Record<string, string> = { '\\n': '\n', '\\t': '\t', '\\r': '\r' };
+  const table = readFileSync(join(root, 'test/fixtures/chore-markers.tsv'), 'utf8')
+    .split('\n')
+    .filter((line) => line !== '' && !line.startsWith('#'))
+    .map((line): [string, string] => {
+      const [kind, message] = line.split('\t');
+      return [message.replace(/\\[ntr]/g, (e) => ESC[e]), kind === '-' ? '' : kind];
+    });
+  it('T23 the shared table was read: 29 rows, and no escape was left undecoded', () => {
+    expect(table).toHaveLength(29);
+    expect(table.filter(([message]) => message.includes('\\'))).toEqual([]);
+  });
+  it.each(table)('T23 %j', (message, kind) => {
+    expect(parseChore(message)).toBe(kind);
+  });
+
+  it('T24 the cap equals the hook\'s', () => {
+    const hook = readFileSync(join(root, 'core/git-hooks/commit-msg'), 'utf8');
+    expect([...hook.matchAll(/^chore_cap=(\d+)$/gm)].map((m) => Number(m[1]))).toEqual([CHORE_CAP]);
+  });
 });
 
 describe('TD-499 T11 schema drift', () => {

@@ -1,0 +1,25 @@
+# Files a commit may change as a chore: no brief and no review (FR-280).
+# The rule is in core/os/standards.md, "Chores".
+#
+# path <pattern>   a chore may change this file
+# lock <pattern>   a lockfile: a chore may modify it, and those lines do not count
+#
+# A pattern starts at the repository root. `*` matches any characters except
+# `/`; no other character is special. One pattern on a line, without spaces.
+# The commit-msg hook reads this file from the commit before the change, and a
+# chore can never change this file.
+#
+# These files are read by people. Left out on purpose: code, gates, agent and
+# skill text, core/, generated docs, release files and changelog fragments.
+# A comment or a format change in a code file needs a brief: no hook can prove
+# that such a line does nothing.
+path README.md
+path CONTRIBUTING.md
+path docs/*.md
+path docs/architecture/*.md
+path docs/archive/*.md
+path docs/operations/*.md
+path docs/reference/hunt-cost-record.md
+path docs/reference/os-kpis.md
+path docs/reference/weekly-audit.md
+lock package-lock.json

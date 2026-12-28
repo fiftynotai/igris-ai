@@ -13,7 +13,8 @@ notice a brief closed without review, and the listing that DECISIONS rows 13
    closing commit.
 3. **Brief-less commits** — non-merge commits on the ref with no closing
    footer: lines excluding lockfiles, the row 26 cap mark (`OVER(>10)`), and any
-   brief ids the message mentions (`refs`).
+   brief ids the message mentions (`refs`). A declared chore also shows its
+   kind and its changed paths.
 4. **Diffstat vs registered size** — for each closing commit, non-test,
    non-doc, non-lockfile lines against the brief's folded effort, flagged
    `OVER`, `UNDER` or `NOSIZE`.
@@ -33,8 +34,8 @@ today.**
 - Lists 1 and 2 read `independence:` records. Only `/do` writes them (FR-279),
   and since the D1 trial was stopped (2026-12-24) `/do` runs only when it is
   asked for by name (TD-537).
-- List 3 reads the igris-ai `develop` branch model. It becomes a true chore list
-  only when FR-280's marker exists.
+- List 3 reads the igris-ai `develop` branch model. Its `chore`
+  column is filled only in a project that has an `.igris-chores` (FR-280).
 - The shadow-review exclusion exists only for the igris-ai D1 trial (TD-501).
 
 So every list is a framework-dev instrument, made for the D1 trial. The altitude
@@ -127,7 +128,7 @@ npx tsx scripts/td499_weekly_audit.ts --sql
 `query_only = ON`, and the header prints the read-back (`query_only=1`). There
 is no read-write fallback: a brain the script cannot open read-only exits 2.
 
-Git is only read: the script runs `rev-parse`, `log`, `show` and `config
+Git is only read: the script runs `rev-parse`, `log`, `show`, `cat-file` and `config
 --get-regexp`, which do not otherwise write. Every git spawn carries two variables:
 
 - `GIT_NO_LAZY_FETCH=1` closes the one real write path. On a partial clone,
@@ -196,7 +197,8 @@ commits appear in list 3.
 
 ## 4. Thresholds (JUDGMENT, labelled so in the output)
 
-- **Lockfiles** (excluded from every count):
+- **Lockfiles** (excluded from every count; a declared chore has its own rule,
+  see list 3):
   - `package-lock.json`, `npm-shrinkwrap.json`
   - `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`
   - `Cargo.lock`, `Gemfile.lock`, `poetry.lock`, `uv.lock`
@@ -207,7 +209,25 @@ commits appear in list 3.
     pure move of 300 lines counts 600. Paths are read unquoted (`-z`), so a
     non-ASCII doc or lockfile path is classified correctly.
   - A commit over 10 lines is marked `OVER(>10)`.
-  - Until FR-280 ships its marker, the list holds every brief-less commit.
+  - The list holds every brief-less commit. `chore` shows the kind of a declared
+    chore (FR-280) and is empty for the others. `paths` is filled for declared
+    chores only.
+  - A declared chore has a `Chore:` line and an `.igris-chores` in the commit
+    before it. Without that file the line is plain text, for the hook too.
+  - The lockfiles of a declared chore are the modified files on the `lock` lines
+    of that `.igris-chores`, as in the hook. The names above do not apply to it.
+  - Lines are counted with git's default algorithm, whatever `diff.algorithm`
+    says, because the hook counts that way.
+  - The hook refuses a chore over the limit. `OVER` on a declared chore means
+    that the hook did not run, or that it measured the change from another
+    commit: a rebase came after it, or it missed an amend
+    (`core/enforcement/chore-path.md`). Look at the commit.
+  - The audit does not repeat the hook's other checks. A path that is not on the
+    list, a mode change or a binary file gets no mark; read `paths` and `bin`.
+  - The same path in several rows of one week is the sign of one change cut
+    into pieces. Nothing counts this; read the column.
+  - Under the table, each declared chore that changed such a lockfile gets one
+    line that says CI was not checked, and how to look.
 - **List 4 path classes:**
   - Tests: a `__tests__/`, `test/`, `tests/`, `fixtures/` or `spec/` segment,
     or a basename matching `*.test.*`, `*.spec.*` or `*.bats`.
@@ -238,8 +258,10 @@ commits appear in list 3.
     script's search texts.
   - The session builds without a forger event. Its BUILDING mark takes that
     place, so a fix after the last review shows up in list 1.
-- **FR-280 (chore marker):** when the marker lands, add a `chore` column to
-  list 3.
+- **FR-280 (chore marker):** `parseChore` reads the `Chore: <kind>` line by the
+  same rule as the `commit-msg` hook. T23 and the hook's suite share the table
+  `test/fixtures/chore-markers.tsv`, and T24 compares the cap of 10 lines.
+  `choreLocks` reads the `lock` lines from the commit before the chore (T25).
 
 The contract row is in `MAINTAINING.md` (TD-499). A footer-grammar change in
 `commit-msg` sweeps `core/scripts/brief_closes.sh`, `parseClosingIds` and the

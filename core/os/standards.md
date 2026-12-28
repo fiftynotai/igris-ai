@@ -19,12 +19,29 @@ Conventional Commits: `<type>(<scope>): <summary>`
 | fix | Bug fix |
 | refactor | Code refactoring (no behavior change) |
 | docs | Documentation only |
-| chore | Maintenance tasks |
+| chore | Maintenance tasks (a label; see Chores) |
 | test | Test additions/changes |
 
 - Imperative mood, 72-char summary max (≤72; enforced by the `commit-msg` hook).
 - Reference briefs in the footer: `closes #<PREFIX>-<NNN>[a-z]` — a sub-brief carries one lowercase letter (`closes #FR-003e`, a different brief from `FR-003`); one id per `closes`, or a comma-separated list (`closes #FR-003, #FR-003e`); `closes` and `fixes` are the verbs the `commit-msg` gates read (TD-468).
 - **No AI signatures** — no "Generated with…", no Co-Authored-By tags. Enforced by the `commit-msg` signature gate (TD-470; one-shot `IGRIS_BYPASS_SIGNATURE_GATE=1` for a genuine human pair) and, where a harness has an attribution setting, prevented by the default `igris init` / `igris update` write (`core/enforcement/no-ai-signatures.md`).
+
+### Chores: small changes without a brief
+
+In a project with a `.igris-chores` file at its root, a small change may skip the brief and the review. Declare it with a last paragraph of its own: `Chore: <kind>` (typo, docs, comment, format or lockfile). The `commit-msg` hook then refuses the commit unless all of these hold:
+
+- it has no `closes #` footer and is not a merge;
+- every changed path is on the list, and is a plain file;
+- at most 10 lines change, added plus deleted. A modified file on a `lock` line of the list does not count; one that is added or deleted does.
+
+An amend is measured as the whole new commit. The hook checks paths and lines. That the change is only a typo, wording, a comment or formatting is your word.
+
+- **Outside the allowlist needs a brief.** So does one larger change cut into several chores.
+- **Chores skip review** and record none. The `Chore:` line stays in the commit message: `git log --grep='^Chore:'` finds them.
+- A lockfile chore is finished only when CI is green on a push that holds it.
+- The hook prints a `chore:` line when it took the commit as a chore. No line means it did not.
+- The edit hook does not know chores. With no brief In Progress it refuses an edit, except in the paths it always allows (such as `core/` and `test/`). When it refuses, do not go round it; ask the operator or register a brief.
+- The type `chore:` alone declares nothing.
 
 ## Code Quality
 
@@ -86,4 +103,4 @@ instances, and this obligation's true enforcement strength:
 ## Brief-First
 
 Before **any** file modification, a brief must exist for the work.
-Exceptions: read-only operations, `git status`/`log`, research, and brief management itself.
+Exceptions: read-only operations, `git status`/`log`, research, brief management itself, and a declared chore (see Chores).

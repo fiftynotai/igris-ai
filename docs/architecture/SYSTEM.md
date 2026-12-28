@@ -407,7 +407,7 @@ The **live** agent roster is discovered from each agent's own frontmatter (`name
 
 ## 9. Invariants
 
-1. **Brief-first protocol** — every file modification requires an active `In Progress` brief. Enforced by `pre_tool_use.sh`; bypass only via `IGRIS_BYPASS_BRIEF_GATE=1` (one-shot).
+1. **Brief-first protocol** — every file modification requires an active `In Progress` brief. Enforced by `pre_tool_use.sh`; bypass only via `IGRIS_BYPASS_BRIEF_GATE=1` (one-shot). A declared chore needs no brief (`core/os/standards.md`, "Chores"), but this hook does not know chores.
 2. **Mirror invariant (TD-096)** — `~/.igris/core/` mirrors repo `core/` byte-for-byte. Verify with `core/scripts/verify_mirror.sh` at deploy, after merge, from the main checkout; the rule lives in igris-ai `test_standards.md` → Reviewer checks (TD-497).
 3. **Strict-input MCP gateway (TD-128)** — every brain tool's `inputSchema` declares `additionalProperties: false`; callers use `ALLOWED_KEYS_PER_OP` allowlists.
 4. **Local-primary sync** — never treat the VPS as authoritative; on divergence, trust the local DB.

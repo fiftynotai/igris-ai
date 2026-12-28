@@ -1,0 +1,38 @@
+# The chore-marker table: which commit messages declare a chore (FR-280). HAND-WRITTEN, never generated from a parser.
+# Readers: test/chore_commit.test.bash CH23 (the commit-msg hook) and brain-mcp-server/scripts/__tests__/
+# td499_weekly_audit.test.ts T23 (parseChore). A change of the marker edits this table, the hook and parseChore together.
+#
+# Columns (one TAB between them):
+#   kind     the declared kind; `(no kind)` for a marker with an empty value; `-` when the message declares no chore
+#   message  the commit message on one line. \n \t \r are escapes and the only backslashes allowed, so bash `printf '%b'`
+#            and a small map in TypeScript decode it alike.
+#
+docs	docs(x): y\n\nChore: docs
+typo	docs(x): y\n\nA body.\n\nChore: typo
+typo	docs(x): y\n\nSigned-off-by: A <a@b.c>\nChore: typo
+typo	docs(x): y\n\nChore: typo\nSigned-off-by: A <a@b.c>
+docs	docs(x): y\n\nChore: docs\nand a line of prose after it
+two words	docs(x): y\n\nChore:  two words \t
+docs	docs(x): y\n\nChore:docs
+docs	docs(x): y\n\nChore: typo\nChore: docs
+(no kind)	docs(x): y\n\nChore:
+(no kind)	docs(x): y\n\nChore: \t
+docs	docs(x): y\n\nChore: docs\n# a comment line
+docs	docs(x): y\n\nChore: docs\n\n# a comment paragraph
+docs	docs(x): y\r\n\r\nChore: docs\r
+docs	docs(x): y\n \t\nChore: docs
+docs	docs(x): y\n\nChore: docs\n# ------------------------ >8 ------------------------\ndiff text\n\nmore
+docs	# a comment\n\ndocs(x): y\n\nChore: docs
+-	docs(x): y\n\nChore: docs\n\nA later paragraph.
+-	docs(x): y\nChore: docs
+-	Chore: x
+-	# a comment\n\nChore: x
+-	docs(x): y\n\nchore: docs
+-	docs(x): y\n\nCHORE: docs
+-	docs(x): y\n\n Chore: docs
+-	docs(x): y\n\n> Chore: docs
+-	docs(x): y\n\n# Chore: docs
+-	docs(x): y\n\nChore docs
+-	docs(x): y\n\nThis is a Chore: docs
+-	chore(x): y\n\nBody.
+-	docs(x): y\n\n# ------------------------ >8 ------------------------\n\nChore: docs

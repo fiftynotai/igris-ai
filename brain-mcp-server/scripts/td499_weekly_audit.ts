@@ -10,7 +10,7 @@
  * with `query_only = ON`, read back; any other value exits 2. Unlike
  * `openBrainReadonly` there is NO read-write fallback: a brain this cannot open
  * read-only is reported, never opened writable. Git is only read: the script
- * runs `rev-parse`, `log`, `show` and `config --get-regexp`, which do not
+ * runs `rev-parse`, `log`, `show`, `cat-file` and `config --get-regexp`, which do not
  * otherwise write. The one real write path — a partial clone's `show --numstat`
  * lazily fetching blobs into `.git/objects` — is closed by refusing every partial
  * clone up front; `GIT_NO_LAZY_FETCH=1` stays in each spawn's env as
@@ -171,11 +171,12 @@ SELECT
 export const GIT_COMMANDS = {
   G0: 'git -C <repo> rev-parse --git-dir',
   G1: 'git -C <repo> log <ref> --no-merges -z --format=%H%x00%cI%x00%s%x00%B --',
-  G2: 'git -C <repo> show --numstat --no-renames -z --format= <sha>',
+  G2: 'git -C <repo> show --raw --numstat --no-renames --diff-algorithm=myers -z --format= <sha>',
   G3: 'git -C <repo> log <ref> -z --format=%H%x00%cI%x00%B -E -i --grep=<ID> --',
   G4: 'git -C <repo> rev-parse --verify --quiet <ref>^{commit}',
   G5: 'git -C <repo> rev-parse --is-shallow-repository',
   G6: 'git -C <repo> config --get-regexp ^(remote\\..*\\.promisor|extensions\\.partialclone)$',
+  G7: 'git -C <repo> cat-file blob <sha>^:.igris-chores',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -191,7 +192,10 @@ const TEST_SEGMENTS = ['__tests__', 'test', 'tests', 'fixtures', 'spec'];
 const TEST_BASENAME = /\.(test|spec)\.|\.bats$/;
 const DOC_BASENAME = /^(CHANGELOG|README|LICENSE)|^(MAINTAINING|CONTRIBUTING)\.md$/;
 
-/** Row 26's chore cap: a brief-less commit over this many lines is marked. */
+/**
+ * Row 26's chore cap: a brief-less commit over this many lines is marked. The commit-msg
+ * hook refuses a declared chore over the same number (`chore_cap`); T24 compares the two.
+ */
 export const CHORE_CAP = 10;
 /** Upper bound of each size band in changed source lines (XL unbounded). */
 export const BAND_UPPER: Record<string, number> = { XS: 30, S: 150, M: 500, L: 1500, XL: Infinity };
@@ -246,6 +250,48 @@ export function parseClosingIds(message: string): string[] {
   return [...ids].sort();
 }
 
+/**
+ * The kind a commit message declares with a `Chore: <kind>` line (FR-280), `(no kind)` for an
+ * empty value, or '' when it declares none. The same rule as `chore_declared` in the commit-msg
+ * hook: the last paragraph's last such line, at column 0, when that is not the subject's
+ * paragraph. T23 and the hook's suite share test/fixtures/chore-markers.tsv.
+ */
+export function parseChore(message: string): string {
+  const all = message.split('\n');
+  const cut = all.findIndex((l) => /^# -+ >8 -+$/.test(l));
+  const text = (cut < 0 ? all : all.slice(0, cut)).filter((l) => !l.startsWith('#'));
+  const paragraphs: string[][] = [];
+  let open = false;
+  for (const line of text) {
+    if (/^[ \t\r]*$/.test(line)) {
+      open = false;
+      continue;
+    }
+    if (!open) paragraphs.push([]);
+    open = true;
+    paragraphs[paragraphs.length - 1].push(line);
+  }
+  if (paragraphs.length < 2) return '';
+  const marker = paragraphs[paragraphs.length - 1].filter((l) => l.startsWith('Chore:')).pop();
+  return marker === undefined ? '' : marker.slice('Chore:'.length).trim() || '(no kind)';
+}
+
+/**
+ * The `lock` patterns of the `.igris-chores` in the commit before `sha`, or null when that commit
+ * has none: the line `Chore:` is plain text there, for the commit-msg hook too. The matching is
+ * the hook's `chore_match`: a star stands for any characters except `/`.
+ */
+function choreLocks(repo: string, sha: string): RegExp[] | null {
+  let list: string;
+  try {
+    list = gitRead(repo, ['cat-file', 'blob', `${sha}^:.igris-chores`]);
+  } catch {
+    return null;
+  }
+  return [...list.matchAll(/^[ \t]*lock[ \t]+([\w./@+*-]+)[ \t]*$/gm)]
+    .map((m) => new RegExp(`^${m[1].replace(/[.+]/g, '\\$&').replace(/\*/g, '[^/]*')}$`));
+}
+
 /** Brief ids mentioned anywhere in a message (stage 2 only): the §3 `refs` hint. */
 function mentionedIds(message: string): string[] {
   return [...new Set([...message.matchAll(STAGE2)].map((m) => m[0]))].sort();
@@ -291,6 +337,12 @@ export interface ChoreRow {
   bin: number;
   mark: string;
   refs: string[];
+  /** The declared kind (FR-280), '' for a commit that is not a declared chore. */
+  chore: string;
+  /** A declared chore that modified a file on a `lock` line of its project's list. */
+  lockfile: boolean;
+  /** Every changed path of a declared chore, lockfiles included; empty for the others. */
+  paths: string[];
 }
 export type DiffFlag = 'OVER' | 'UNDER' | 'NOSIZE' | 'ok';
 /** §4: a closing commit's source lines against the registered size. */
@@ -432,22 +484,38 @@ interface Numstat {
   nonLock: number;
   lock: number;
   bin: number;
+  paths: string[];
+  lockfile: boolean;
 }
 
-function numstat(repo: string, sha: string): Numstat {
-  const n: Numstat = { source: 0, nonLock: 0, lock: 0, bin: 0 };
+/** `locks` (a declared chore only) replaces LOCKFILES, and then only a modified file is a lockfile. */
+function numstat(repo: string, sha: string, locks: RegExp[] | null): Numstat {
+  const n: Numstat = { source: 0, nonLock: 0, lock: 0, bin: 0, paths: [], lockfile: false };
+  const modified = new Set<string>();
   // -z: NUL-terminated records with RAW paths. Without it git quotes a non-ASCII
   // or tab-containing path ("docs/caf\303\251.md"), and the classifier misreads it.
-  for (const line of gitRead(repo, ['show', '--numstat', '--no-renames', '-z', '--format=', sha]).split('\0')) {
-    const f = line.split('\t');
+  // --raw comes first: `:<modes> <ids> <status>` and the path, as two records.
+  // --diff-algorithm: `show` follows the user's diff.algorithm, the hook's diff-index does not.
+  const records = gitRead(repo, ['show', '--raw', '--numstat', '--no-renames', '--diff-algorithm=myers', '-z', '--format=', sha]).split('\0');
+  for (let i = 0; i < records.length; i++) {
+    if (records[i].startsWith(':')) {
+      if (records[i].endsWith(' M')) modified.add(records[i + 1]);
+      i += 1;
+      continue;
+    }
+    const f = records[i].split('\t');
     if (f.length < 3) continue;
-    const cls = classifyPath(f.slice(2).join('\t'));
+    const path = f.slice(2).join('\t');
+    n.paths.push(path);
+    const cls = classifyPath(path);
+    const isLock = locks ? modified.has(path) && locks.some((r) => r.test(path)) : cls === 'lock';
+    if (locks && isLock) n.lockfile = true;
     if (f[0] === '-') {
       n.bin += 1;
       continue;
     }
     const lines = Number(f[0]) + Number(f[1]);
-    if (cls === 'lock') n.lock += lines;
+    if (isLock) n.lock += lines;
     else n.nonLock += lines;
     if (cls === 'source') n.source += lines;
   }
@@ -496,14 +564,18 @@ export function buildAudit(db: Database.Database, opts: AuditOptions): Audit {
   const closing: { c: Commit; ids: string[]; n: Numstat }[] = [];
   for (const c of commits) {
     const ids = parseClosingIds(c.body);
-    const n = numstat(repo, c.sha);
     if (ids.length > 0) {
-      closing.push({ c, ids, n });
+      closing.push({ c, ids, n: numstat(repo, c.sha, null) });
       continue;
     }
+    const kind = parseChore(c.body);
+    const locks = kind === '' ? null : choreLocks(repo, c.sha);
+    const n = numstat(repo, c.sha, locks);
+    const chore = locks ? kind : '';
     chores.push({
       sha: c.sha, date: c.date, subject: c.subject, lines: n.nonLock, lock: n.lock, bin: n.bin,
       mark: n.nonLock > CHORE_CAP ? `OVER(>${CHORE_CAP})` : '', refs: mentionedIds(c.body),
+      chore, lockfile: n.lockfile, paths: chore === '' ? [] : n.paths,
     });
   }
 
@@ -549,7 +621,7 @@ export const DEFINITIONS: readonly string[] = [
   'Record = a "| independence:" cell under the first "## agent log" heading (lowercased). Section 2 lists every brief with one: kind no-review is "| independence: none (operator accepted)", kind solo is "| independence: operator", and other is any other wording.',
   'Closing commit = a footer matched by the commit-msg grammar (closes|fixes #ID). Done date = brief_status.updated_at of a Done row; a post-Done edit moves it. The window filters on committer date in the script; git returns the ref\'s whole history (--since would stop at the first older-dated commit).',
   'Blind spot: edits that emit no build row are invisible — a /do build or fix whose BUILDING mark was not written, APPROVE-WITH-EDITS record edits, document-agent and DOCUMENTING-phase forger edits, COMMITTING-phase CHANGELOG/MAINTAINING edits, and hand edits between the last review and the commit. Brain event times are not compared with git commit times. A merge commit\'s closing footer gets no §4 row (non-merge commits only); its brief\'s closing sha may be the merge, and the merged work commits appear in §3.',
-  `JUDGMENT (section 3): lines = added + deleted excluding lockfiles (${LOCKFILES.join(', ')}); binary entries count 0; a rename counts as a full delete plus a full add (--no-renames); paths are read unquoted (-z); over ${CHORE_CAP} lines is marked OVER(>${CHORE_CAP}). Until FR-280 ships its marker, this lists every brief-less commit.`,
+  `JUDGMENT (section 3): lines = added + deleted excluding lockfiles (${LOCKFILES.join(', ')}); binary entries count 0; a rename counts as a full delete plus a full add (--no-renames); paths are read unquoted (-z); over ${CHORE_CAP} lines is marked OVER(>${CHORE_CAP}). The list holds every brief-less commit; chore shows the kind of a declared chore (FR-280) and is empty for the others, and paths is filled for declared chores only. A declared chore has a Chore: line and an .igris-chores in the commit before it; there the lockfiles are the modified files on that list's lock lines, not the names above. The commit-msg hook refuses a chore over the limit, so OVER on a declared chore means that the hook did not run or measured the change from another commit.`,
   'JUDGMENT (section 4): source lines exclude tests (__tests__/ test/ tests/ fixtures/ spec/ segments, *.test.*, *.spec.*, *.bats), docs (docs/**, CHANGELOG*, README*, LICENSE*, MAINTAINING.md, CONTRIBUTING.md) and lockfiles; other .md counts. Bands XS 30, S 150, M 500, L 1500, XL unbounded. OVER > 2x the band; UNDER = L or XL with <= 30 lines; NOSIZE = no canonical size. A commit closing several ids is judged on its total against the largest registered size. A rename counts as a full delete plus a full add (--no-renames); paths are read unquoted (-z).',
 ];
 
@@ -559,6 +631,14 @@ const short = (s: string) => (/^[0-9a-f]{40}$/.test(s) ? s.slice(0, 10) : s);
 function table(head: string[], rows: string[][]): string[] {
   if (rows.length === 0) return ['(none)'];
   return [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map((r) => `| ${r.map(cell).join(' | ')} |`)];
+}
+
+/** A line per declared chore that modified a lockfile: the hook cannot see CI, and neither can this. */
+function lockfileNotes(a: Audit): string[] {
+  const notes = a.chores
+    .filter((c) => c.lockfile)
+    .map((c) => `- ${short(c.sha)} changed a lockfile. CI is not checked here; look for a green run on ${a.ref} at or after it: gh run list --branch ${a.ref}`);
+  return notes.length > 0 ? ['', ...notes] : [];
 }
 
 /** The weekly report as markdown. */
@@ -581,8 +661,9 @@ export function renderAuditMarkdown(a: Audit): string {
     ...table(['brief', 'kind', 'updated_at', 'closing sha'], a.no_review.map((r) => [r.brief_id, r.kind, r.updated_at, short(r.closing_sha)])),
     '',
     `## 3. Brief-less commits (${a.chores.length})`,
-    ...table(['sha', 'date', 'subject', 'lines', 'lock', 'bin', 'cap', 'refs'],
-      a.chores.map((c) => [short(c.sha), c.date, c.subject, String(c.lines), String(c.lock), String(c.bin), c.mark, c.refs.join(' ')])),
+    ...table(['sha', 'date', 'subject', 'lines', 'lock', 'bin', 'cap', 'refs', 'chore', 'paths'],
+      a.chores.map((c) => [short(c.sha), c.date, c.subject, String(c.lines), String(c.lock), String(c.bin), c.mark, c.refs.join(' '), c.chore, c.paths.join(', ')])),
+    ...lockfileNotes(a),
     '',
     `## 4. Diffstat vs registered size (${a.diffstat.length})`,
     ...table(['sha', 'ids', 'lines', 'size', 'raw effort', 'flag'],

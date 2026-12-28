@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Description: Igris commit-msg hook. Five checks, then one addition to the
+# Description: Igris commit-msg hook. Six checks, then one addition to the
 #   message, in this order:
 #
 #   1. SUMMARY LENGTH (TD-180) — hard-fails a commit whose summary (the first
@@ -25,6 +25,32 @@
 #      prelude's fail-open `exit 0`s would otherwise swallow its verdict, so a
 #      closing commit refused here shows its §2/§3 verdict on the next try.
 #      Silent on pass. Bypass: IGRIS_BYPASS_SIGNATURE_GATE=1.
+#
+#   1c. CHORE RULE (FR-280): checks only a commit that declares itself a chore,
+#      with a `Chore: <kind>` line in its last paragraph (column 0, exact case,
+#      not the subject's paragraph), in a project whose commit before the change
+#      holds `.igris-chores`. It refuses the commit unless it has no closing
+#      footer, is not a merge, changes only listed plain files, and changes at
+#      most 10 lines (added plus deleted; a modified lockfile does not count).
+#      The rule for people is in core/os/standards.md, "Chores".
+#        - An amend is measured against the parent of the commit it replaces.
+#          git does not tell this hook that it amends, so two signals are read:
+#          the arguments of the `git commit` process above the hook (` --am`),
+#          and, only when no such process can be read, an author date equal to
+#          HEAD's. `ps` can be blocked by a sandbox, and the date alone misses
+#          `--reset-author` and `--date`.
+#        - Known misses: no readable `ps` together with `--reset-author` or
+#          `--date`; an amend whose parent is cut off by a shallow clone (no
+#          base, so no list); and a normal commit read as an amend (its -m text
+#          holds ` --am`, or there is no `ps` and both commits share a second),
+#          where what undoes HEAD's own change is seen by neither the path
+#          check nor the count, so an unlisted file can go through.
+#        - It fails CLOSED: when git cannot list the change, the chore is refused.
+#        - It has no bypass variable. It judges only a commit that asked for
+#          it; deleting the line is the way out.
+#      It exits 1 at once, for the same reason as 1b. On a pass it prints one
+#      line (two when a lockfile was modified), so an author can see that the commit
+#      was taken as a chore. Every other commit gets no output from it.
 #
 #   2. ACCEPTANCE-CRITERIA GATE (TD-325) — hard-fails a CLOSING commit (one
 #      carrying a `closes #<BRIEF_ID>` footer) when that brief still has an
@@ -51,7 +77,7 @@
 #      refused and never a pass; NO_REVIEW is silent (TD-499's audit lists
 #      unreviewed closes). Bypass: IGRIS_BYPASS_REVIEW_MODEL_GATE=1.
 #
-#   The five are independent: the length check runs first and is unchanged
+#   The six are independent: the length check runs first and is unchanged
 #   (test/commit_msg_length.test.bash is its regression control); §1b has its
 #   own bypass and no bypass of §2/§3 silences it, nor it them
 #   (test/commit_signature_gate.test.bash SB1-SB5). §2 and §3
@@ -134,6 +160,12 @@
 #       symbol. The Claude Code `attribution` default that `igris init` /
 #       `igris update` write prevents the signature for that harness only;
 #       this gate is the harness-agnostic catch.
+#     - §1c only: whether the change really is a typo, wording or formatting
+#       (the author's word), and commits that never run commit-msg: a plain
+#       cherry-pick or revert, and a rebase's picks, squash, fixup and
+#       `--continue` (git 2.50.1, measured 2026-12-28). A rebase `reword` does
+#       run it, as an amend. The weekly audit of the igris-ai repository
+#       (TD-499) lists that project's declared chores.
 #     - §3 only: a brain older than the FR-267 schema (no `agent_events`
 #       table → skip), an Agent Log written as a bullet list (the v4 template
 #       parses to no roles → nothing demanded), and roles the log does NOT
@@ -314,8 +346,249 @@ brief_ids="$(printf '%s\n' "$msg_body" \
 }
 read_closing_ids
 
-# No footer -> not a closing commit -> both gates are silent. This is why
-# mid-hunt WIP commits need no phase heuristic to be exempt.
+# =============================================================================
+# 1c. Chore rule (FR-280) — see the header
+# =============================================================================
+# [[ FR-280 CHORE RULE BEGIN ]]  (test/chore_commit.test.bash deletes this block
+#                                 by its markers — keep them intact)
+# Placed after the footer parse, which it uses, and before the prelude, whose
+# fail-open exits would swallow its verdict.
+
+# The most lines a chore may change. CHORE_CAP in td499_weekly_audit.ts is the
+# same number; its test compares the two.
+chore_cap=10
+
+# chore_line [comment mark] — true when the message's last paragraph holds a
+# `Chore:` line and is not the subject's paragraph. The text is cut at the
+# scissors line and read without column-0 `#` lines, and without the lines that
+# start with the mark. parseChore in
+# brain-mcp-server/scripts/td499_weekly_audit.ts is the same rule for the stored
+# message; both are tested on test/fixtures/chore-markers.tsv.
+chore_line() {
+  LC_ALL=C CHORE_MARK="${1:-#}" awk '
+    BEGIN { mark = ENVIRON["CHORE_MARK"] }
+    /^#/ || index($0, mark) == 1 {
+      if ($0 ~ /^#/) sub(/^#/, ""); else $0 = substr($0, length(mark) + 1)
+      if ($0 ~ /^ --* >8 --*$/) exit
+      next
+    }
+    /^[ \t\r]*$/ { open = 0; next }
+    { if (!open) { n++; hit = 0; open = 1 } }
+    /^Chore:/ { hit = 1 }
+    END { exit !(n > 1 && hit) }' < "$MSG_FILE" 2>/dev/null
+}
+
+# chore_declared — true when the message declares a chore. With another comment
+# character than `#`, git's own comment lines still stand below a message from the
+# editor, and the hook cannot know whether git will drop them. The message is then
+# read both ways, and either reading makes it a chore.
+chore_declared() {
+  local mark
+  chore_line && return 0
+  LC_ALL=C grep -q '^Chore:' "$MSG_FILE" 2>/dev/null || return 1
+  mark="$(git config --get-regexp '^core\.comment(char|string)$' 2>/dev/null | sed -n '$s/^[^ ]* //p')"
+  case "$mark" in
+    [Aa][Uu][Tt][Oo]) set -- ';' '@' '!' '$' '%' '^' '&' '|' ':' ;;  # git's own candidates
+    *) set -- "$mark" ;;
+  esac
+  for mark in "$@"; do
+    chore_line "$mark" && return 0
+  done
+  return 1
+}
+
+# commit_base — the commit this one is measured against. Sets cb_amend (1 for an
+# amend) and cb_base (a commit id; empty when there is none).
+commit_base() {
+  local pid="$PPID" hop=0 line args head_date
+  cb_amend=""
+  while [ "$hop" -lt 8 ]; do
+    line="$(ps -ww -o ppid= -o args= -p "$pid" 2>/dev/null)" || break
+    line="${line#"${line%%[! ]*}"}"
+    pid="${line%% *}"
+    args="${line#* }"
+    case "$args" in
+      "git commit"|"git "*" commit"|"git commit "*|"git "*" commit "*|\
+      */"git commit"|*/"git "*" commit"|*/"git commit "*|*/"git "*" commit "*|\
+      git-commit|"git-commit "*|*/git-commit|*/"git-commit "*)
+        # git takes any unambiguous start of `--amend`; `--am` is the shortest.
+        case "$args" in *" --am"*) cb_amend=1 ;; *) cb_amend=0 ;; esac
+        break ;;
+    esac
+    case "$pid" in ''|0|1|*[!0-9]*) break ;; esac
+    hop=$((hop + 1))
+  done
+  if [ -z "$cb_amend" ]; then
+    # git sets GIT_AUTHOR_DATE for its hooks as `@<seconds> <zone>`, and an
+    # amend keeps the author date of the commit it replaces.
+    cb_amend=0
+    head_date="$(git cat-file commit HEAD 2>/dev/null | LC_ALL=C sed -n '1,/^$/s/^author .*> //p')"
+    [ -n "$head_date" ] && [ "${GIT_AUTHOR_DATE:-}" = "@$head_date" ] && cb_amend=1
+  fi
+  if [ "$cb_amend" = 1 ]; then
+    cb_base="$(git rev-parse -q --verify 'HEAD^' 2>/dev/null)"
+  else
+    cb_base="$(git rev-parse -q --verify HEAD 2>/dev/null)"
+  fi
+}
+
+# chore_match <path> <pattern> — `*` stands for any characters except `/`. A
+# glob `*` also crosses `/`; an equal number of slashes rules that out.
+chore_match() {
+  local a="${1//[!\/]/}" b="${2//[!\/]/}"
+  [ "${#a}" -eq "${#b}" ] || return 1
+  # shellcheck disable=SC2254  # the pattern is meant to be a glob
+  case "$1" in $2) return 0 ;; esac
+  return 1
+}
+
+# chore_rule — sets chore_bad (one `CHORE-RULE:` line per broken rule) and, for a
+# pass, chore_lines, chore_paths and chore_lock.
+chore_rule() {
+  # A bracket range in a glob follows the caller's locale on bash 3.2.
+  local LC_ALL=C base="$1" list_text n=0 key pattern rest i rec st path show
+  local complete=0 added deleted
+  local -a listed locked paths is_lock
+  local tab=$'\t'
+  chore_bad="" chore_lines=0 chore_paths=0 chore_lock=0
+  bad() { chore_bad="${chore_bad}CHORE-RULE: $1
+"; }
+
+  if [ -n "$brief_ids" ]; then
+    bad "footer: it closes ${brief_ids//$'\n'/ }; a chore closes no brief"
+  fi
+  if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 \
+     || { [ "$cb_amend" = 1 ] && git rev-parse -q --verify 'HEAD^2' >/dev/null 2>&1; }; then
+    # Its other parent's changes are not this commit's, so nothing is counted.
+    bad "merge: a merge commit cannot be a chore"
+    return
+  fi
+
+  # The list comes from the base commit, never from the index or the disk: a
+  # commit must not be able to widen the list it is judged by.
+  if ! list_text="$(git cat-file blob "$base:.igris-chores" 2>/dev/null)"; then
+    bad "list: .igris-chores cannot be read"
+  fi
+  while IFS=$' \t' read -r key pattern rest; do
+    n=$((n + 1))
+    case "$key" in ''|'#'*) continue ;; esac
+    case "$pattern" in
+      ''|/*|*[!A-Za-z0-9._/@+*-]*) rest=bad ;;
+    esac
+    case "/$pattern/" in */../*) rest=bad ;; esac
+    case "$key${rest:+ }$rest" in
+      path) listed[${#listed[@]}]="$pattern" ;;
+      lock) listed[${#listed[@]}]="$pattern"; locked[${#locked[@]}]="$pattern" ;;
+      *) bad "list: line $n of .igris-chores cannot be read" ;;
+    esac
+  done <<< "$list_text"
+
+  while IFS= read -r -d '' rec; do
+    IFS= read -r -d '' path || break
+    paths[chore_paths]="$path"
+    is_lock[chore_paths]=0
+    show="${path//[[:cntrl:]]/?}"
+    # rec is `:<old mode> <new mode> <old id> <new id> <status>`.
+    st="${rec##* }"
+    case "${rec:1:13}" in
+      "100644 100644"|"100644 000000"|"000000 100644") ;;
+      *) bad "file: $show is not a plain file, or its mode changes" ;;
+    esac
+    i=0
+    if [ "$path" != .igris-chores ]; then
+      while [ "$i" -lt "${#listed[@]}" ]; do
+        chore_match "$path" "${listed[i]}" && break
+        i=$((i + 1))
+      done
+    else
+      i="${#listed[@]}"
+    fi
+    [ "$i" -lt "${#listed[@]}" ] || bad "path: $show is not on the list (.igris-chores)"
+    if [ "$st" = M ]; then
+      # Only a modified lockfile: adding or deleting one is no version bump.
+      i=0
+      while [ "$i" -lt "${#locked[@]}" ]; do
+        if chore_match "$path" "${locked[i]}"; then
+          is_lock[chore_paths]=1
+          chore_lock=1
+          break
+        fi
+        i=$((i + 1))
+      done
+    fi
+    chore_paths=$((chore_paths + 1))
+  done < <(git diff-index --cached --raw -z --no-renames --ignore-submodules=none "$base" -- 2>/dev/null)
+
+  # This read ends with a record of its own, so a git that failed half-way is not
+  # mistaken for a short change. A path missing from the first read shows here.
+  i=0
+  while IFS= read -r -d '' rec; do
+    if [ "$rec" = "done" ]; then complete=1; break; fi
+    added="${rec%%"$tab"*}"; rec="${rec#*"$tab"}"
+    deleted="${rec%%"$tab"*}"; path="${rec#*"$tab"}"
+    # Both reads list the same paths in the same order; anything else means the
+    # counts belong to other files.
+    [ "$path" = "${paths[i]:-}" ] || break
+    if [ "${is_lock[i]}" = 0 ]; then
+      case "$added$deleted" in
+        *[!0-9]*) bad "binary: ${path//[[:cntrl:]]/?} has no lines to count" ;;
+        *) chore_lines=$((chore_lines + added + deleted)) ;;
+      esac
+    fi
+    i=$((i + 1))
+  done < <(git diff-index --cached --numstat -z --no-renames --ignore-submodules=none --no-ext-diff --no-textconv "$base" -- 2>/dev/null \
+             && printf 'done\0')
+
+  if [ "$complete" -eq 0 ] || [ "$i" -ne "$chore_paths" ]; then
+    bad "read: git could not list the change"
+  elif [ "$chore_paths" -eq 0 ]; then
+    bad "empty: no changed file was found to check"
+  fi
+  if [ "$chore_lines" -gt "$chore_cap" ]; then
+    bad "lines: $chore_lines changed lines, the limit is $chore_cap (added plus deleted; a modified lockfile is not counted)"
+  fi
+}
+
+if chore_declared; then
+  commit_base
+  # No list in the base commit -> this project has no chore path, and the line
+  # is plain text.
+  if [ -n "$cb_base" ] && git rev-parse -q --verify "$cb_base:.igris-chores" >/dev/null 2>&1; then
+    chore_rule "$cb_base"
+    # Both messages are printed by a subshell. The last `< <(git ...)` of
+    # chore_rule can still be ending here, and on bash 3.2 (macOS) the signal of
+    # its end breaks an echo of the shell that started it ("Interrupted system
+    # call"). A subshell is not its parent. `wait` does not help on 3.2.
+    if [ -n "$chore_bad" ]; then
+      (
+        echo ""
+        echo "[commit-msg] FR-280 chore rule: refusing a commit declared as a chore"
+        echo ""
+        printf '%s' "$chore_bad"
+        echo ""
+        if [ "$cb_amend" = 1 ]; then
+          echo "  measured as an amend: the whole new commit against $(git rev-parse --short "$cb_base" 2>/dev/null)"
+          echo ""
+        fi
+        echo "  This change needs a brief. Register one, remove the \`Chore:\` line and commit"
+        echo "  it under that brief. The rule: core/os/standards.md, \"Chores\"."
+        echo ""
+      )
+      exit 1
+    fi
+    (
+      echo "[commit-msg] chore: $chore_lines of $chore_cap lines, $chore_paths path(s); no brief and no review needed"
+      if [ "$chore_lock" = 1 ]; then
+        echo "[commit-msg] chore: a lockfile changed; finished only when CI is green on a push that holds this commit"
+      fi
+    )
+  fi
+fi
+# [[ FR-280 CHORE RULE END ]]
+
+# No footer -> not a closing commit -> the closing gates are silent (§1c
+# has already run). This is why mid-hunt WIP commits need no phase heuristic to
+# be exempt.
 [ -n "$brief_ids" ] || exit 0
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
