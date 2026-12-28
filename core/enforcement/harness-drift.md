@@ -3,7 +3,7 @@ obligation: "Harness parity — every projected harness target passes its drift 
 mechanism: gate
 status: shipped
 lives_in: "scripts/validate_harness_drift.sh"
-summary: "Pre-commit harness-drift validator, run when a projection input is staged (TD-389), fails when a harness artifact (skills/agents/MCP/hook projection) fails its check. It fails CLOSED since TD-396: DRIFTED, project-relative MISSING and PARITY are named FATAL classes, and any guard failure no verdict line explains is FATAL. For an agent it proves the link to the loadout, not that the loadout is current (TD-385). Two downgrades only, each a printed NOTICE: a home-path MISSING (FR-138; every agent target since TD-385), and an mcp/* entry whose only divergence is a build-artifact path key (args/command), in an out-of-repo config, while a live sibling git worktree exists (TD-388)."
+summary: "Pre-commit harness-drift validator, run when a projection input is staged (TD-389), fails when a harness artifact (skills/agents/MCP/hook projection) fails its check. It fails CLOSED since TD-396: DRIFTED, project-relative MISSING and PARITY are named FATAL classes, and any guard failure no verdict line explains is FATAL. For an agent it proves the link to the loadout file (for Codex: a copy with the same content, BR-135), not that the loadout is current (TD-385). Two downgrades only, each a printed NOTICE: a home-path MISSING (FR-138; every agent target since TD-385), and an mcp/* entry whose only divergence is a build-artifact path key (args/command), in an out-of-repo config, while a live sibling git worktree exists (TD-388)."
 ---
 
 # Harness drift (FR-135 / TD-021)
@@ -13,7 +13,7 @@ When a commit stages a projection input — a canonical agent prompt
 `core/scripts/cli-adapters/surfaces-manifest.json` /
 `core/scripts/cli-adapters/manifest.schema.json` (TD-389; the full disposition
 table is under "Trigger set" below) — the pre-commit harness-drift validator
-confirms that the per-harness artifacts (links and projected configs) are what
+confirms that the per-harness artifacts (links, copies and projected configs) are what
 the compiler writes — the L-519 Igris-owned-topology guarantee. What it does not
 confirm for an agent is under "Does not prove" below. The compile-time companion verifier lives at
 `core/scripts/cli-adapters/check_harness_drift.sh`.
@@ -52,14 +52,16 @@ every branch of the alternation names a tracked path
 target is fatal. That is unconditional for the agents and skills surfaces —
 including the 10 agent target rows of `harness-manifest.json`
 `agents[].targets[]` (codex 5, opencode 5). All 10 are under the home folder
-(TD-385). Their verdict is symlink identity against the SHARED
-`~/.igris/loadout/`, so it is identical in every worktree. Because they are home
+(TD-385). The verdict of an OpenCode row is symlink identity, and of a Codex row
+the content of the copy (BR-135). Both are against the SHARED
+`~/.igris/loadout/`, so they are identical in every worktree. Because they are home
 paths, a core agent that was never compiled is a NOTICE at commit, not FATAL.
 Since TD-396 the gate also fails CLOSED: PARITY is a named FATAL class, and a
 guard failure that no verdict line explains is FATAL (see "Fail-closed floor").
 
 **Does not prove (TD-385).** For an agent, this check proves that each target is
-a link to its file in the loadout. It does not compare that file with
+a link to its file in the loadout, or for Codex a copy of it. It does not compare
+the loadout file with
 `core/agents/<name>.md`. After an edit there, the check still says MATCH while
 the loadout holds the old text. To update the Codex agents, run
 `igris harness compile --surface agents --target codex` in the Igris checkout

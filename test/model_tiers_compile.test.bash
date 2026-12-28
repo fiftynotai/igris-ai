@@ -12,7 +12,7 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #
 #   MT0  (AC2/AC3) --target all: 15 targets — 15 ok; role keys = agents[].name
 #        = core/agents stems; canonical model/effort = the claude column (read
-#        by this test's own python); the 5 Codex TOMLs, linked from
+#        by this test's own python); the 5 Codex TOMLs, copied to
 #        ~/.codex/agents, and the 5 OpenCode files carry no model or effort
 #   MT0M mutation M3: the resolver ignores the role effort -> MT0 goes red
 #   MT1  (AC4, Claude) tiers.fast.claude.model=probe-c moves exactly
@@ -35,7 +35,7 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #   MT9  a role `ghost`, or a by_size step lighter than the role default,
 #        fails validation naming the field; the clean twin passes
 #   T12  (TD-385) the command for a user of Igris (project root = the brain
-#        dir, no git tree) links the Codex agents into ~/.codex/agents
+#        dir, no git tree) copies the Codex agents into ~/.codex/agents
 
 load test_helper
 
@@ -138,9 +138,9 @@ for name in names:
     if f[mi[0]] != "model: " + model or len(ei) != 1 or f[ei[0]] != "effort: " + effort or ei[0] != mi[0] + 1:
         bad.append("claude %s: %s" % (name, f))
     toml_path = os.path.join(brain, "loadout/agents", name, "harness.codex.toml")
-    link = os.path.join(home, ".codex/agents", name + ".toml")
-    if not os.path.islink(link) or os.path.realpath(link) != os.path.realpath(toml_path):
-        bad.append("codex %s: %s is not a link to the loadout" % (name, link))
+    copy = os.path.join(home, ".codex/agents", name + ".toml")
+    if os.path.islink(copy) or not os.path.isfile(copy) or open(copy, "rb").read() != open(toml_path, "rb").read():
+        bad.append("codex %s: %s is not a copy of the loadout file" % (name, copy))
     text = open(toml_path, encoding="utf-8").read()
     if tomllib is not None:
         d = tomllib.loads(text)
@@ -353,7 +353,7 @@ PY
   [[ "$output" == *"model_tiers/roles/forger/by_size/L"* ]] || { echo "$output"; return 1; }
 }
 
-@test "T12 (TD-385): the command for a user of Igris links the Codex agents into ~/.codex/agents" {
+@test "T12 (TD-385): the command for a user of Igris copies the Codex agents into ~/.codex/agents" {
   # The runtime layout after `igris refresh`: the brain dir is not a git tree.
   local brain="$HOME/.igris" name
   mkdir -p "$brain/core"
@@ -364,7 +364,8 @@ PY
     --manifest "$brain/core/harness-manifest.json" --surface agents --target codex
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   for name in $CORE_AGENTS; do
-    [ -L "$HOME/.codex/agents/$name.toml" ] || { echo "$name: no link"; return 1; }
+    [ -f "$HOME/.codex/agents/$name.toml" ] || { echo "$name: no file"; return 1; }
+    [ ! -L "$HOME/.codex/agents/$name.toml" ] || { echo "$name: a link"; return 1; }
     cmp "$HOME/.codex/agents/$name.toml" "$brain/loadout/agents/$name/harness.codex.toml" || return 1
   done
   [ ! -e "$brain/.codex" ] || return 1

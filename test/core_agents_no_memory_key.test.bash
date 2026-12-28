@@ -7,8 +7,8 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 # clears them: Codex emits only
 # description / developer_instructions / name, and OpenCode copies every source
 # key it does not map, so before part 2 the nine OpenCode targets of that day carried
-# `memory: project`. The drift gate cannot see this: it compares link paths, not
-# file contents, so this suite greps the bytes each target resolves to.
+# `memory: project`. The drift gate cannot see this: it checks where a target
+# comes from, not what the text says, so this suite greps the bytes each target resolves to.
 #
 # The compile runs on a TEMP COPY of the real harness-manifest.json and
 # core/agents, under a fenced HOME and IGRIS_BRAIN_DIR inside this test's

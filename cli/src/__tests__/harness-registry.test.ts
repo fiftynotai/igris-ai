@@ -82,6 +82,7 @@ import {
   __resetHarnessDescriptorCacheForTests,
   loadHarnessDescriptor,
 } from "../lib/harness-descriptor.js";
+import { brainDir } from "../lib/paths.js";
 import type {
   GithubSpec,
   FetchedRepo,
@@ -4252,12 +4253,10 @@ describe("loadout integration (real compile_harnesses.sh + validate_manifest)", 
     );
     // Target dir for the produced codex harness. (We use a codex target, not
     // claude: under FR-152/FR-159 claude is a loadout-anchored symlink to an
-    // assembled harness.md, while the codex target is a loadout-anchored
-    // symlink to a TS-assembled `harness.codex.toml` — proving auto-discovery
-    // produced output without a pre-seeded target. The legacy
-    // `sync_codex_agents.sh` was retired by FR-159; the test still asserts
-    // a real .toml exists at the target path because the symlink resolves to
-    // the loadout-resident assembled file.)
+    // assembled harness.md, while the codex target is a copy of the assembled
+    // `harness.codex.toml` (BR-135) — proving auto-discovery produced output
+    // without a pre-seeded target. The legacy `sync_codex_agents.sh` was
+    // retired by FR-159.)
     mkdirSync(join(fixtureRoot, ".codex", "agents"), { recursive: true });
     // Base manifest with ONE base agent of a DIFFERENT name (so no collision).
     writeFileSync(
@@ -5406,6 +5405,35 @@ describe("loadout — TD-202 REGISTRY-NOTICE.md sidecar", () => {
     expect(out).toMatch(/Reminder: edits to vendored surfaces/);
     expect(out).toMatch(/TD-202/);
     expect(out).toMatch(/§18\.5/);
+  });
+
+  it("BR-135: names the compile step when an agent with a Codex target changed, and only then", async () => {
+    const update = async (name: string): Promise<string> => {
+      const cap = captureStdout();
+      try {
+        expect(
+          await runLoadout({ action: "update", name, overlayPath, originsPath, vendorDir }),
+        ).toBe(0);
+      } finally {
+        cap.restore();
+      }
+      return cap.lines.join("");
+    };
+    // The full form: the short one needs a harness-manifest.json in the current folder.
+    const root = brainDir();
+    const hint =
+      `igris harness compile --project-root "${root}" ` +
+      `--manifest "${join(root, "core", "harness-manifest.json")}" --surface agents --target codex`;
+    for (const [name, target] of [
+      ["nocodex", "claude:.claude/agents/nocodex.md"],
+      ["withcodex", "codex:.codex/agents/withcodex.toml"],
+    ]) {
+      expect(await runLoadout(addOpts({ name, from: "canon/x.md", targets: [target] }))).toBe(0);
+    }
+    expect(await update("withcodex")).not.toContain(hint);
+    writeFileSync(join(projectRoot, "canon", "x.md"), "# x\nMUTATED\n");
+    expect(await update("withcodex")).toContain(hint);
+    expect(await update("nocodex")).not.toContain(hint);
   });
 
   it("github-origin sidecar shows `github:owner/repo@ref` URI, not the temp dir", async () => {

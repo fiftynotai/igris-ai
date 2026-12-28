@@ -3,7 +3,7 @@ obligation: "A stated rationale is a claim, and a claim ships only at the scope 
 mechanism: gate
 status: "shipped on the claude and codex harnesses (review-time gate; codex after a compile); opencode is best-effort and not checked; build-time authoring is honor-system on every harness"
 lives_in: "core/agents/warden.md (REVIEWING gate — claude, and codex after a compile) + core/os/standards.md (build-time baseline, honor-system)"
-summary: "FR-251 / TD-382. The only REVIEW-TIME gate is warden, which blocks the commit on a finding stated at a scope it was not measured at, and on a verification word applied to a set whose members do not all carry that status (REJECT, or since TD-497 APPROVE-WITH-EDITS when the finding is a `record` about the change's own record, whose edit lands before commit); Group B (the mutation rules) is discharged by whoever runs the mutation battery, usually sentinel at TESTING. HARNESS SCOPE: the gate reaches claude directly and codex after `igris harness compile --surface agents --target codex`; opencode is best-effort and is not checked. validate_harness_drift.sh does not tell whether that compile was run: it compares a target with the loadout, never the loadout with core/agents (core/enforcement/harness-drift.md has the measuring command). Nothing blocks, warns or lints on ANY harness while the sentence is being WRITTEN — no static validator exists and none is proposed, because 'this sentence was never measured' is not statically detectable, so the build-time half (the Claims and Evidence section of core/os/standards.md) is trusted, not gated."
+summary: "FR-251 / TD-382. The only REVIEW-TIME gate is warden, which blocks the commit on a finding stated at a scope it was not measured at, and on a verification word applied to a set whose members do not all carry that status (REJECT, or since TD-497 APPROVE-WITH-EDITS when the finding is a `record` about the change's own record, whose edit lands before commit); Group B (the mutation rules) is discharged by whoever runs the mutation battery, usually sentinel at TESTING. HARNESS SCOPE: the gate reaches claude directly and codex after `igris harness compile --surface agents --target codex` in the Igris checkout; opencode is best-effort and is not checked. validate_harness_drift.sh does not tell whether that compile was run: it compares a target with the loadout, never the loadout with core/agents (core/enforcement/harness-drift.md has the measuring command). Nothing blocks, warns or lints on ANY harness while the sentence is being WRITTEN — no static validator exists and none is proposed, because 'this sentence was never measured' is not statically detectable, so the build-time half (the Claims and Evidence section of core/os/standards.md) is trusted, not gated."
 ---
 
 # A stated rationale is a claim
@@ -146,7 +146,7 @@ cites the `Claims and Evidence` section by name).
 
 - **claude** reads that file through a link, so an edit reaches it at the next
   refresh.
-- **codex** reads `~/.codex/agents/warden.toml`, a link to
+- **codex** reads `~/.codex/agents/warden.toml`, a copy of
   `~/.igris/loadout/agents/warden/harness.codex.toml`. An edit reaches it only
   after a compile of the agents: `igris harness compile --surface agents
   --target codex` in the Igris checkout. `docs/multi-cli.md` has the command for

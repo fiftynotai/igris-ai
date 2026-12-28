@@ -12,8 +12,9 @@ set -euo pipefail
 #   clean manifest is sufficient.
 #
 # What it compares (TD-385): for an agent, this check proves that each target is
-#   a link to its file in the loadout. It does not compare that file with
-#   core/agents/<name>.md. After an edit there, the check still says MATCH while
+#   a link to its file in the loadout, or for Codex a copy of it (BR-135). It does
+#   not compare the loadout file with core/agents/<name>.md. After an edit there,
+#   the check still says MATCH while
 #   the loadout holds the old text. To update the Codex agents, run
 #   `igris harness compile --surface agents --target codex` in the checkout.
 #   core/enforcement/harness-drift.md has a command that measures the gap.
@@ -223,11 +224,13 @@ set -euo pipefail
 # THE PATH ANCHOR. "The path is under $HOME" was the tempting proxy for "outside
 # this repo's control", and it is WRONG for the agents. Measured from
 # `harness-manifest.json` `agents[].targets[].path` (TD-385): all 10 agent
-# target rows are home-anchored (codex x5, opencode x5). They are verdicted by
-# symlink identity against the SHARED ~/.igris/loadout/, so BOTH worktrees
-# compute the SAME expected value — a DRIFTED there means a broken link, a
-# regular file in the link's place or a link that leaves the loadout. Every one
-# of those is a real correctness failure and none of them is per-checkout. So
+# target rows are home-anchored (codex x5, opencode x5). They are verdicted
+# against the SHARED ~/.igris/loadout/ (opencode by symlink identity, codex by
+# the content of the copy, BR-135), so BOTH worktrees compute the SAME expected
+# value. A DRIFTED there means, for opencode, a broken link, a regular file in
+# the link's place or a link that leaves the loadout; for codex, a link in the
+# copy's place or a file with other content. Every one of those is a real
+# correctness failure and none of them is per-checkout. So
 # "under $HOME" does not mean "varies per checkout".
 #
 # DESIGN REASONING, NOT MEASUREMENT: the rejected option — excuse DRIFTED by
@@ -546,8 +549,8 @@ def is_out_of_repo(path):
     NOT the inverse of is_project_relative(): is_project_relative("") is False,
     so `not is_project_relative(path)` reads every PATH-LESS block as
     out-of-repo, and every AGENT DRIFTED block is path-less here (
-    verify_md_agent_symlink_drift prints `target :` / `expected :`, labels
-    pathline_re does not match).
+    verify_md_agent_symlink_drift and verify_codex_agent_copy_drift print
+    `target :` / `expected :`, labels pathline_re does not match).
 
     THIS IS NOT WHAT HOLDS THE AGENT SURFACE — and neither is any other single
     condition. See the SUFFICIENCY LATTICE in the MULTI-WORKTREE header block:

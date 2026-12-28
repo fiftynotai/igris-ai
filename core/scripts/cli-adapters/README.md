@@ -30,18 +30,19 @@ them, and the live triad's projected bytes + drift verdicts are unchanged.
 
 Regenerate per-agent harness projections from a single canonical agent prompt.
 Canonical (plus its FR-151 `frontmatter.md` sidecar) is the **sole source of
-truth**; every target file is an atomic symlink to a loadout-resident
-`harness.<harness>.*` file assembled at compile/vendor time. Codex emits a
-3-key TOML, linked from `~/.codex/agents/<name>.toml`. It carries no model: the
+truth**; every target file is a symlink to a loadout-resident
+`harness.<harness>.*` file assembled at compile/vendor time, or for Codex a copy
+of it: Codex refuses an agent file that is a symlink (BR-135). Codex emits a
+3-key TOML, copied to `~/.codex/agents/<name>.toml`. It carries no model: the
 FR-277 `model_tiers` map reaches the agents only through its claude column,
 which compile stamps into the canonical frontmatter (TD-385). Editing a target
 file directly is a process error.
 
 | Script | Contract | Output |
 |--------|----------|--------|
-| `compile_harnesses.sh` | `compile_harnesses.sh --project-root <dir> [--manifest <p>] [--filter <glob>] [--target claude\|codex\|opencode\|all]` | Orchestrates: reads the manifest. Every agent-target harness (`agentTargetTypes()` — claude/codex/opencode) α-projects from loadout-resident files (`harness.claude.md`, `harness.codex.toml`, `harness.opencode.md`), each linked with a symlink (FR-171: OpenCode's agent loader follows symlinks). Codex assembly is bash-side `assemble_codex_harness_into_loadout` for core agents and TS-side `assembleCodexHarness` for vendor (FR-159). |
+| `compile_harnesses.sh` | `compile_harnesses.sh --project-root <dir> [--manifest <p>] [--filter <glob>] [--target claude\|codex\|opencode\|all]` | Orchestrates: reads the manifest. Every agent-target harness (`agentTargetTypes()` — claude/codex/opencode) α-projects from loadout-resident files (`harness.claude.md`, `harness.codex.toml`, `harness.opencode.md`), linked with a symlink for claude and opencode (FR-171: OpenCode's agent loader follows symlinks) and copied for codex (BR-135). A regular file at a target is refused, except a codex file whose first line is the marker of Igris: that one is refreshed. Codex assembly is bash-side `assemble_codex_harness_into_loadout` for core agents and TS-side `assembleCodexHarness` for vendor (FR-159). |
 | `model_tier.sh` | `model_tier.sh resolve --agent <a> [--size] [--tier] [--effort] [--differ-from] [--harness] [--manifest]`; `model_tier.sh review --brief-id <ID> --project <slug> --db <path>` | FR-277. `resolve` prints the agent's tier, model and effort per column from `harness-manifest.json` `model_tiers` (exit 1 refuses an override lighter than the role default). `review` is the reviewer ≠ author check commit-msg §4 runs (exits 0 PASS, 1 EQUAL, 3 UNKNOWN, 4 NO_REVIEW, 5 unreadable, 6 EQUAL_UNPROJECTED). Compile stamps `[<name>/model-tier]` rows and the drift guard verifies them (MATCH/DRIFTED). |
-| `check_harness_drift.sh` | `check_harness_drift.sh --project-root <dir> [--manifest <p>] [--filter <glob>]` | CI-style guard — exit 1 if any claude/codex/opencode symlink target is non-loadout-anchored or is a real file. Every agent-target harness uses the per-harness loadout-resident file as its verdict basis (FR-159 retired the codex body-sha verdict; FR-171 added opencode). Verdict vocabulary: `[name] MATCH`, `DRIFTED`, `MISSING`, `PARITY`, plus the informational `NOTE` and `SKIP`; exit 1 also covers the no-verdict-line failures (the skills-delegate re-check, the early pre-verdict exits). The commit gate (`scripts/validate_harness_drift.sh`) fails CLOSED on all of it (TD-396): PARITY (TD-451) is a named FATAL class, DRIFTED and MISSING keep their two NOTICE downgrades (TD-388 worktree, FR-138 home-path), and a failure the guard counts but no verdict line explains is FATAL, unnamed. |
+| `check_harness_drift.sh` | `check_harness_drift.sh --project-root <dir> [--manifest <p>] [--filter <glob>]` | CI-style guard — exit 1 if a claude/opencode target is a real file or a symlink that is not loadout-anchored, or if a codex target is a symlink or differs from its loadout file (BR-135). Every agent-target harness uses the per-harness loadout-resident file as its verdict basis (FR-171 added opencode). Verdict vocabulary: `[name] MATCH`, `DRIFTED`, `MISSING`, `PARITY`, plus the informational `NOTE` and `SKIP`; exit 1 also covers the no-verdict-line failures (the skills-delegate re-check, the early pre-verdict exits). The commit gate (`scripts/validate_harness_drift.sh`) fails CLOSED on all of it (TD-396): PARITY (TD-451) is a named FATAL class, DRIFTED and MISSING keep their two NOTICE downgrades (TD-388 worktree, FR-138 home-path), and a failure the guard counts but no verdict line explains is FATAL, unnamed. |
 
 `sync_codex_agents.sh` was RETIRED by FR-159 — the codex TOML emit moved to
 TS `assembleCodexHarness` in `cli/src/verbs/loadout.ts` (vendor-side) with a
@@ -367,7 +368,7 @@ each surface `$def`):
 
 | Surface | kind | distribution | projection | verification (existing fn) |
 |---------|------|--------------|------------|----------------------------|
-| **agents** | material | portable-format | **shape-emit** — formats genuinely diverge (Claude MD / OpenCode MD / Codex TOML); `compile_md_agent_target` translates each | `verify_agents` — per-agent tree-hash + symlink-realpath verdict |
+| **agents** | material | portable-format | **shape-emit** — formats genuinely diverge (Claude MD / OpenCode MD / Codex TOML); `compile_md_agent_target` translates each | `verify_agents` — per-agent tree-hash + symlink-realpath verdict (codex: content of the copy) |
 | **skills** | material | portable-format | place-in-standard-dir | `verify_skills` — per-skill tree-hash + symlink/wrapper presence |
 | **mcp** | material | npx | merge-region | `verify_mcp` — secret-safe per-(mcp,target) compare (`verify_mcp_entry_drift`) + the BR-099 mcp-fixture arm (`scan_mcp_fixture_entries`: fixture-named / `npx -y evil` entries in a real config → DRIFTED) |
 | **hooks** | material | native-add | merge-region | `verify_hook` — `verify_hook_entry_present` (presence-based MATCH/MISSING) |
@@ -391,8 +392,9 @@ the Boot stage loads and the compile/drift engine never touches.
 > `CLAUDE_TO_OPENCODE_TOOLS` in
 > `cli/src/verbs/loadout.ts` serves the personal-agent vendor path; golden-fixture
 > parity tests pin it byte-for-byte). The drift side carries **no frontmatter
-> field-map at all** — `verify_agents` verdicts by symlink-realpath +
-> per-agent tree-hash, never by re-translating frontmatter. So the brief's
+> field-map at all** — `verify_agents` verdicts by symlink-realpath (codex: by
+> content of the copy) + per-agent tree-hash, never by re-translating
+> frontmatter. So the brief's
 > "centralize the field-map tables" target does not exist (the post-FR-158/159/171
 > code single-sourced each map the first time it was written) — KEEP the
 > translator and the §18.1 dual-impl verbatim. Do

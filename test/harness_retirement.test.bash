@@ -5,14 +5,14 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #
 # FR-152 retires the legacy `sync_claude_agents.sh` body-refresh adapter (the
 # script that powered FR-149's Case C real-file claude back-compat path). Post-
-# FR-152, agent targets are atomic symlinks that resolve to a
-# loadout-resident harness file, assembled at compile/vendor time.
+# FR-152, agent targets come from a loadout-resident harness file, assembled at
+# compile/vendor time: a symlink to it, or for Codex a copy of it (BR-135).
 #
 # FR-159 retires the legacy `sync_codex_agents.sh` codex TOML converter — the
 # emit moves to TS `assembleCodexHarness` (vendor-side) + bash
 # `assemble_codex_harness_into_loadout` (compile-side fallback). The
-# `.codex/agents/<name>.toml` target is now a symlink to the loadout-resident
-# `harness.codex.toml` (parity with claude — codex follows symlinks).
+# `.codex/agents/<name>.toml` target is a copy of the loadout-resident
+# `harness.codex.toml`: Codex refuses a linked agent file (BR-135).
 #
 # No script-shaped consumer of the deleted files should remain anywhere in
 # the repo. This test pins that retirement:
@@ -23,8 +23,8 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #      references exist under core/, cli/src/, scripts/, or test/ (narrative
 #      *.md mentions are validated separately below).
 #
-# See L-519 (the symlink IS the projection — no body-refresh / converter chain
-# remains for the agent surface).
+# See L-519 (compile projects the assembled file — no body-refresh chain remains
+# for the agent surface).
 
 load test_helper
 

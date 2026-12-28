@@ -322,8 +322,8 @@ project-scoped skill category; `/onboard-harness` is now shipped globally.)
 
 MCP servers are a **third** first-class manifest surface, alongside agents and
 skills — projected and drift-checked by `igris harness compile` /
-`igris harness check`, exactly the way skills are. Unlike skills (symlinks) and
-agents (symlinks), **MCP projection is a config MERGE**: each declared
+`igris harness check`, exactly the way skills are. Unlike skills and agents
+(a link or a copy for each), **MCP projection is a config MERGE**: each declared
 server is upserted into the native MCP config file of every harness carrying an
 `mcp` block in the descriptor (FR-179 added Antigravity; FR-192 added Cursor),
 leaving every other entry and top-level key in those (hot, user-owned) files
@@ -698,7 +698,7 @@ loadout copy was not self-sufficient.
 **Adding an agent — `igris add agent` (one-step) / `igris loadout add` (write-only,
 FR-180):** for the common case, prefer the one-step `igris add agent <name> --from
 <dir> --target <type:path>` — it α-assembles the agent into every agent-target harness shape
-at vendor time AND projects it (per-harness symlink) AND verifies
+at vendor time AND projects it (a symlink per harness, a copy for Codex) AND verifies
 drift-clean in one command, failing loudly if nothing projected (TD-235). `--core`
 writes `core/agents/<name>.md` + the repo-root `harness-manifest.json` entry, then
 re-runs `core/scripts/gen_os_index.sh` so the agent's own frontmatter is discovered
@@ -735,9 +735,9 @@ The skip-list is fixed (per-agent `.igrisignore` overrides are deferred —
 add as a fast-follow if a real case appears post-ship).
 
 **Drift detection** — `check_harness_drift.sh` runs a per-agent tree-hash
-pre-check (`[<name>/tree] MATCH/DRIFTED`) BEFORE the per-target FR-152
-symlink check. The two verdicts are orthogonal (tree-match doesn't imply
-symlink-correct, and vice versa) so both fire so the summary count is
+pre-check (`[<name>/tree] MATCH/DRIFTED`) BEFORE the per-target check (the
+symlink, or for Codex the content of the copy). The two verdicts are orthogonal
+(tree-match doesn't imply target-correct, and vice versa) so both fire so the summary count is
 honest. A DRIFTED verdict locates up to 5 differing relpaths in a sub-line
 (architect-chosen Decision 2 — strict single tree verdict + file-list diff,
 NOT per-file fan-out).
@@ -748,16 +748,18 @@ addition, removal) flips the recorded hash → status=changed. Update
 semantics widened with FR-156: pre-FR-156 a sibling unrelated file added to
 the source dir was IGNORED; post-FR-156 it's vendored on next update. This
 is BY DESIGN (closes L-516). Author-only files belong in the skip-list or
-outside the agent dir.
+outside the agent dir. Update writes only the loadout. A Codex agent file is a
+copy of the loadout file, so when an agent with a Codex target changed, update
+prints the compile command that refreshes the copy.
 
 ---
 
 ## Editing Vendored Content (TD-202)
 
 Personal-overlay skills and agents are copy-vendored from operator source dirs
-into `~/.igris/loadout/{skills,agents}/<name>/`. The loadout-vendored copy is
-what runtime harnesses load (claude, codex and opencode all read from the same
-loadout-anchored symlinks per FR-152/FR-153/FR-156). **The loadout is not the
+into `~/.igris/loadout/{skills,agents}/<name>/`. The harnesses get their files
+from there: a Claude Code or OpenCode agent is a link into the loadout, and a
+Codex agent is a copy of a file in it (BR-135). **The loadout is not the
 editing surface** — direct edits there are silently overwritten on the next
 `igris loadout update` or `add` cycle.
 
@@ -876,8 +878,8 @@ coexist:
 | `scripts/cli-adapters/harness-manifest.json` | Declarative manifest: per agent, the canonical source (dir + glob/file + `versioned` flag) and the set of harness targets. Handles both canonical conventions. |
 | `cli/src/verbs/loadout.ts::assembleCodexHarness` | Vendor-side α-assembler — writes `<brain>/loadout/agents/<name>/harness.codex.toml` (3-key TOML: `description`, `developer_instructions`, `name`) from `frontmatter.claude.md` + body. FR-159 TS port replacing the retired `sync_codex_agents.sh`. The compile-side bash assembler writes the same 3 keys. Neither writes a model ([Model tiers](#model-tiers-fr-277)). |
 | `cli/src/verbs/loadout.ts::assembleOpencodeHarness` | Vendor-side α-assembler — writes `<brain>/loadout/agents/<name>/harness.opencode.md` (OpenCode-shaped frontmatter: `mode: subagent`, boolean `tools:` map via `CLAUDE_TO_OPENCODE_TOOLS`, `permission:` MCP grant) from `frontmatter.claude.md` + body, OR honors an operator-authored `frontmatter.opencode.md` verbatim. FR-171. Byte-identical to the compile-side bash inline-python3 translator (§18.1 golden-fixture parity). |
-| `scripts/cli-adapters/compile_harnesses.sh` | Orchestrator — reads the manifest, projects per-harness loadout-resident files (`harness.claude.md`, `harness.codex.toml`, `harness.opencode.md`) to each target via symlink (FR-171: OpenCode's agent loader follows symlinks). For core agents without vendor-side α-assembly, `assemble_*_harness_into_loadout` provides byte-equivalent compile-side fallback. `--project-root`, `--filter`, `--target` flags. |
-| `scripts/cli-adapters/check_harness_drift.sh` | CI-style drift guard — exits non-zero if any claude/codex/opencode symlink target is non-loadout-anchored or is a real file. It does not compare the loadout file with the canonical prompt (`core/enforcement/harness-drift.md`). Every agent-surface harness (`agentTargetTypes()` — the ones declaring an `agents` block) uses per-harness loadout-resident files as verdict basis (FR-159 retired the codex body-sha verdict; FR-171 added opencode). |
+| `scripts/cli-adapters/compile_harnesses.sh` | Orchestrator — reads the manifest, projects per-harness loadout-resident files (`harness.claude.md`, `harness.codex.toml`, `harness.opencode.md`) to each target: a symlink for claude and opencode (FR-171: OpenCode's agent loader follows symlinks), a copy for codex (BR-135). For core agents without vendor-side α-assembly, `assemble_*_harness_into_loadout` provides byte-equivalent compile-side fallback. `--project-root`, `--filter`, `--target` flags. |
+| `scripts/cli-adapters/check_harness_drift.sh` | CI-style drift guard — exits non-zero if a claude/opencode target is a real file or a symlink that is not loadout-anchored, or if a codex target is a symlink or differs from its loadout file (BR-135). It does not compare the loadout file with the canonical prompt (`core/enforcement/harness-drift.md`). Every agent-surface harness (`agentTargetTypes()` — the ones declaring an `agents` block) uses per-harness loadout-resident files as verdict basis (FR-171 added opencode). |
 | `scripts/cli-adapters/body-exceptions/*.json` | Documented intentional body divergences (see below). |
 
 ### Manifest schema
@@ -965,9 +967,9 @@ Codex emission is TS-driven from FR-159 onwards. `assembleCodexHarness` in
 at vendor time (alongside `harness.claude.md`). For core
 agents without vendor-side α-assembly, `compile_harnesses.sh` provides a
 byte-equivalent compile-side fallback (`assemble_codex_harness_into_loadout`).
-The `~/.codex/agents/<name>.toml` target is a SYMLINK to the loadout file
-(parity with the claude primitive — codex follows symlinks for both skills
-and agent .toml loaders). The retired `sync_codex_agents.sh` is gone (FR-153
+The `~/.codex/agents/<name>.toml` target is a COPY of the loadout file: Codex
+refuses to start an agent whose file is a symlink (BR-135, measured with
+codex-cli 0.157.0). The retired `sync_codex_agents.sh` is gone (FR-153
 retirement posture; no `--d1-reimplement` no-op flag remains because the
 surface that accepted it was the bash script).
 
@@ -981,21 +983,30 @@ igris harness compile --project-root ~/.igris --manifest ~/.igris/core/harness-m
   --surface agents --target codex
 ```
 
-Compile refuses to replace a regular file. If you have an old `architect`,
-`forger`, `seeker`, `sentinel` or `warden` file from Igris in `~/.codex/agents`,
-move it away first.
+Compile replaces a symbolic link at a Codex agent path, and a file that Igris
+wrote. Igris knows its own file by the first line, which is exactly
+`# Generated by igris assembleCodexHarness (FR-159)`. It refuses any other file
+there, for example an old `forger.toml` with another first line: move that file
+away, then compile again. To keep a changed Igris copy as your own, delete its
+first line. With that line, the next compile overwrites your changes, and
+`igris remove agent` deletes the file.
+
+The copy does not follow the loadout. After `igris loadout update`, or after an
+edit of a core agent, compile again. `igris harness check` says DRIFTED when the
+copy and the loadout file differ. For a core agent it does not compare the
+loadout file with `core/agents/<name>.md`.
 
 ### Per-harness agent-target primitive (TD-208)
 
 The consumer-side agent target (`~/.claude/agents/<name>.md`,
 `~/.codex/agents/<name>.toml`, `~/.config/opencode/agent/<name>.md`) is materialized by
 `compile_harnesses.sh` from the loadout-resident assembled harness file.
-Each harness that has agent targets reads them through a symbolic link:
+Claude Code and OpenCode read it through a symbolic link, Codex from a copy:
 
 | Harness | Primitive | Path | Why |
 |---|---|---|---|
 | Claude | Symbolic link (`ln -sf` via `atomic_symlink`) | `~/.claude/agents/<name>.md` | Claude follows symlinks fine; symlink is the cheapest atomic-repoint primitive (temp+rename). |
-| Codex | Symbolic link (`ln -sf` via `atomic_symlink`) | `~/.codex/agents/<name>.toml` | FR-159: codex consumes TOML, but its subagent .toml loader follows symlinks fine (parity with claude and with codex's already-symlinked skill loader per FR-157). `assembleCodexHarness` writes the 3-key TOML to the loadout; the target is a symlink to it. |
+| Codex | Copy (`atomic_copy`: temp file + rename) | `~/.codex/agents/<name>.toml` | BR-135: Codex refuses an agent file that is a symbolic link (`Too many levels of symbolic links`). `assembleCodexHarness` writes the 3-key TOML to the loadout; compile copies it to the target. |
 | OpenCode | Symbolic link (`ln -sf` via `atomic_symlink`) | `~/.config/opencode/agent/<name>.md` | FR-171: OpenCode's agent loader follows symlinks. |
 
 ### Decision D1 — codex wrap vs reimplement (RESOLVED — REIMPLEMENT, FR-138)
@@ -1028,7 +1039,7 @@ longer conflated under one mechanism.
 bash ~/.igris/core/scripts/cli-adapters/compile_harnesses.sh \
   --project-root /path/to/project --filter 'content-*' --target all
 
-# Check the links and configs (exit non-zero on drift). It does not see an agent
+# Check the targets and configs (exit non-zero on drift). It does not see an agent
 # text that was not compiled yet (core/enforcement/harness-drift.md):
 bash ~/.igris/core/scripts/cli-adapters/check_harness_drift.sh \
   --project-root /path/to/project --filter 'content-*'
@@ -1223,7 +1234,7 @@ igris remove <skill|agent|mcp|hook> <name> [--core | --no-core] \
 ```
 
 For one invocation it **un-projects** the surface from every harness it reached (deletes the
-skill copies or the agent's link, un-merges the named native-config block —
+skill copies or the agent files that Igris placed, un-merges the named native-config block —
 preserving every other server/hook-group/top-level key byte-for-byte),
 **de-materializes** it from the loadout overlay (personal) / deletes the `core/`
 source + un-sweeps the §13 agent enumeration surfaces (core), then **verifies the
@@ -1231,7 +1242,9 @@ surface is ABSENT** via `harness check` (a drift-clean / empty match is the
 SUCCESS verdict for remove — the one place the add/remove symmetry flips).
 With `--harness`, only that harness is un-projected, and skill copies stay.
 At an agent's path a symbolic link is deleted, also one that you made yourself;
-the file it points to stays. So is the hard link that Igris made for Gemini CLI,
+the file it points to stays. So is a Codex file whose first line is
+`# Generated by igris assembleCodexHarness (FR-159)`, also when you changed the
+rest of it, and the hard link that Igris made for Gemini CLI,
 while it is still the same file as the one in the loadout. Anything else stays, and
 the command names it and goes on.
 
@@ -1482,7 +1495,7 @@ first-class, and the runbook decides the former only:
 
 | Surface | Canonical source | Projection primitive |
 |---------|------------------|----------------------|
-| **Agents** | `core/agents/<name>.md` → loadout-assembled `harness.<label>.<ext>` | per-harness symlink |
+| **Agents** | `core/agents/<name>.md` → loadout-assembled `harness.<label>.<ext>` | per-harness symlink, or a copy for Codex |
 | **Skills** | `core/skills/<name>/SKILL.md` (+ loadout-vendored personal skills) | `symlink` (whole skill dir) **or** `command` (thin `@file` wrapper) |
 | **MCP** | `surfaces.mcp_servers[]` canonical block | config-**merge** into the harness's native MCP config |
 | **Hooks** | `~/.igris/core/hooks/shared/*.sh` | per-harness **bridge** (plugin / notify-wrapper) |
@@ -1496,7 +1509,7 @@ are linked so a reader chases the single source of truth, not a copy:
 | Harness | Agent primitive | Skills method | MCP map key + entry shape | Hooks | Harness-specific file | Delegation model |
 |---------|-----------------|---------------|---------------------------|-------|----------------------|--------------------|
 | **Claude** | Symlink (`atomic_symlink`) → `~/.claude/agents/<name>.md` | `symlink` → `~/.claude/skills/` | `mcpServers.<name>` / `{type:"stdio",…}` | All 6 portable + Claude-only events | none (native-static) | `native-static` (loads agents; `subagent_type:<agent>` resolves directly) |
-| **Codex** | Symlink (`atomic_symlink`) → `~/.codex/agents/<name>.toml` (FR-159) | `symlink` → `~/.agents/skills/` (FR-157 cross-CLI) | `[mcp_servers.<name>]` / resolved-literal env | `session_end` only (notify wrapper) | none (native-static) | `native-static` |
+| **Codex** | Copy (`atomic_copy`) → `~/.codex/agents/<name>.toml` (BR-135) | `symlink` → `~/.agents/skills/` (FR-157 cross-CLI) | `[mcp_servers.<name>]` / resolved-literal env | `session_end` only (notify wrapper) | none (native-static) | `native-static` |
 | **Antigravity** | **N/A** — documented (no static-subagent path; built-in dynamic subagents only — FR-179) | install-time parent symlink `~/.gemini/antigravity-cli/skills` → `~/.agents/skills` (`linkAntigravitySkills`; items ride the `agents/symlink` target, FR-179) | `mcpServers.<name>` / no-`type` env — DISTINCT file `~/.gemini/config/mcp_config.json` (FR-179) | `PreToolUse` + `PostToolUse` — BASH bridge → `~/.gemini/config/hooks.json` → `core/hooks/bridges/antigravity/<event>.sh` (FR-181); session via `/boot`+`/rest` | `core/os/harness-specific/antigravity.md` | `dynamic-define` (reads its harness-specific file at Boot — `define_subagent`/`invoke_subagent`; live-proven `agy` v1.0.10, 2026-06-21) |
 | **OpenCode** | Symlink → `~/.config/opencode/agent/<name>.md` — loader **does** follow symlinks (FR-171, verified live 1.14.22) | `command` → `~/.config/opencode/command/<name>.md` thin `@file` wrapper (FR-171) | `mcp.<name>` / `{type:"local", command:[…fused…], environment{}}` | All 6 portable (TS plugin) | none (native-static) | `native-static` |
 | **Cursor** | **N/A** — `cursor-agent` has no static-agent file mechanism, so cursor carries no `agents` descriptor block (excluded from `agentTargetTypes()`, exactly like antigravity — FR-192) | delegated to the `skills` CLI via agent-id `cursor` (`cursor` is in `skillAgentIds()`; no per-harness skills code — FR-192) | `mcpServers.<name>` / `{type:"stdio",…}` in `~/.cursor/mcp.json` — claude-identical shape, DISTINCT file, written by the `add-mcp` delegate (FR-192) | **None** — `hooks.supported:false`, a documented N/A (excluded from `hookTargetTypes()`) | `core/os/harness-specific/cursor.md` | `inline` (single agent, no subagent spawning — reads `~/.igris/core/agents/X.md` and adopts the role in-process via `_inline-delegation-recipe.md`) |
@@ -1528,7 +1541,7 @@ are linked so a reader chases the single source of truth, not a copy:
 
 - **Agents** — `~/.config/opencode/agent/<name>.md` (singular `agent/`). The
   loader **follows symlinks**, so OpenCode uses the symlink primitive (like
-  Claude/Codex).
+  Claude).
 - **Skills/commands** — `~/.config/opencode/command/<name>.md` (singular
   `command/`). Each is a thin wrapper whose body is `@~/.igris/core/skills/<name>/SKILL.md`
   + `$ARGUMENTS` — the canonical SKILL.md stays the single source of truth.
@@ -1541,8 +1554,8 @@ are linked so a reader chases the single source of truth, not a copy:
 #### Steps (each surface in dependency order)
 
 1. **Phase 0 — PROBE the loader first** (non-destructive, throwaway HOME): which
-   agent dir? command dir? does the loader follow symlinks (the only link
-   Igris writes)? frontmatter/tools shape? MCP-permission key shape? does it load
+   agent dir? command dir? does the loader follow symlinks (if not, the new
+   compile branch must place a copy, as for Codex)? frontmatter/tools shape? MCP-permission key shape? does it load
    Igris agents statically (`native-static`) or only define subagents at runtime
    (`dynamic-define` — needs a harness-specific file)? The emit primitive, dir
    names, and delegation model are CHOSEN from these probes — see FR-171 plan §1.
@@ -1574,8 +1587,8 @@ are linked so a reader chases the single source of truth, not a copy:
    those were retired by FR-152/FR-153/FR-159.
 6. **Drift checker** — add `"<NEW>"` to the agent verdict gate, the per-harness
    agent verdict, and the skills drift branch in `check_harness_drift.sh`. The
-   drift verdict for symlinked agents is **link-realpath**, not a body-sha
-   compare (FR-159). Drift MUST mirror the compile emit line-for-line (L-519
+   drift verdict for symlinked agents is **link-realpath**; for copied agents
+   (Codex) it compares the content (BR-135). Drift MUST mirror the compile emit line-for-line (L-519
    §18.1) — a divergence makes `check` report DRIFTED right after a clean compile.
 7. **Hooks / bridge** — add the harness's event bridge under
    `core/hooks/bridges/<NEW>/` routing the portable events to

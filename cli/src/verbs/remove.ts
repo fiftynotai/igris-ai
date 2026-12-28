@@ -7,8 +7,8 @@
  *      per-surface predicate `add` projects by, never the whole roster: skills
  *      and MCP from every harness with an `agent_id`, agents from the entry's
  *      own `targets[]`, hooks from every harness with `hooks.supported` true
- *      (delete the skill copies or the agent links; un-merge the named
- *      native-config block). With `--harness` only that one, and skill copies
+ *      (delete the skill copies or the agent files that Igris placed; un-merge
+ *      the named native-config block). With `--harness` only that one, and skill copies
  *      stay (BR-126). Then
  *   2. de-materializes it from the loadout/overlay (personal) OR deletes the
  *      `core/` source + un-sweeps the §13 enumeration surfaces (core), then
@@ -70,6 +70,7 @@ import {
   removeSkillBlock,
   removeMcpBlock,
   removeHookBlock,
+  CODEX_MARKER,
   NAME_PATTERN,
   type LoadoutOptions,
 } from "./loadout.js";
@@ -270,7 +271,7 @@ function readAgentEntries(path: string): Array<{
 // ---------------------------------------------------------------------------
 
 /**
- * Resolve the agent un-project targets — the per-harness agent links
+ * Resolve the agent un-project targets — the per-harness agent files
  * (codex .toml, opencode .md, and the Gemini file of an entry written before
  * that harness was dropped). Reads the agent entry's
  * `targets[].path` from the base manifest (core) or the overlay (personal),
@@ -297,20 +298,21 @@ function agentUnprojectTargets(
       t.type === "gemini"
         ? fileId(join(loadoutAgentDirPath(name), "harness.gemini.md"))
         : undefined;
-    const stays = isOwnLink(fileAbs, linked) === false;
+    const codex = t.type === "codex";
+    const stays = isOwnFile(fileAbs, codex, linked) === false;
     targets.push({
       harness: t.type,
-      label: `${t.type}:${fileAbs}${stays ? " (stays: not a link from Igris)" : ""}`,
-      run: () => deleteLink(fileAbs, linked),
+      label: `${t.type}:${fileAbs}${stays ? " (stays: Igris did not write it)" : ""}`,
+      run: () => deleteOwnFile(fileAbs, codex, linked),
     });
   }
   return targets;
 }
 
 /**
- * Delete the link at a target path. Returns true iff it did. Any other file
- * stays and is named: a stored path is no proof that Igris wrote what is there.
- * The rule is in `isOwnLink`.
+ * Delete what Igris placed at a target path. Returns true iff it did. Any other
+ * file stays and is named: a stored path is no proof that Igris wrote what is
+ * there. The rule is in `isOwnFile`.
  *
  * Uses `lstatSync` (NOT `existsSync`, which follows symlinks and misses a
  * DANGLING link) to probe the link itself, then `unlinkSync` (NOT `rmSync`) to
@@ -320,12 +322,12 @@ function agentUnprojectTargets(
  * tree first, the symlink IS dangling by the time we get here, so
  * `unlinkSync` (which operates on the link, never its target) is required.
  */
-function deleteLink(path: string, linked: string | undefined): boolean {
-  const own = isOwnLink(path, linked);
+function deleteOwnFile(path: string, codex: boolean, linked: string | undefined): boolean {
+  const own = isOwnFile(path, codex, linked);
   if (own === undefined) return false;
   if (!own) {
     notice(
-      `Left in place: ${path} is not a link from Igris, so it can be your own file. ` +
+      `Left in place: ${path} was not written by Igris, so it can be your own file. ` +
         "Delete it yourself if you do not need it.",
     );
     return false;
@@ -335,18 +337,36 @@ function deleteLink(path: string, linked: string | undefined): boolean {
 }
 
 /**
- * True for any symbolic link, and for the hard link that Igris made for Gemini
- * CLI until TD-504: `linked` is the identity of the loadout file it shared.
- * Undefined when nothing is at the path.
+ * True for any symbolic link; at a Codex path (`codex`) for a regular file whose
+ * first line is `CODEX_MARKER` (BR-135); and for the hard link that Igris made
+ * for Gemini CLI until TD-504: `linked` is the identity of the loadout file it
+ * shared. Undefined when nothing is at the path.
  */
-function isOwnLink(path: string, linked: string | undefined): boolean | undefined {
+function isOwnFile(
+  path: string,
+  codex: boolean,
+  linked: string | undefined,
+): boolean | undefined {
   let st;
   try {
     st = lstatSync(path);
   } catch {
     return undefined;
   }
-  return st.isSymbolicLink() || (linked !== undefined && fileId(path) === linked);
+  return (
+    st.isSymbolicLink() ||
+    (codex && st.isFile() && hasCodexMarker(path)) ||
+    (linked !== undefined && fileId(path) === linked)
+  );
+}
+
+/** Twin of `is_igris_codex_file` in `_common.sh`; an unreadable file is not ours. */
+function hasCodexMarker(path: string): boolean {
+  try {
+    return readFileSync(path, "utf-8").split("\n", 1)[0] === CODEX_MARKER;
+  } catch {
+    return false;
+  }
 }
 
 /** Device and inode of a regular file; two hard links have the same. */

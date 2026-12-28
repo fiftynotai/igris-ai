@@ -266,7 +266,7 @@
         },
         "verification": {
           "type": "string",
-          "description": "The drift verdict the surface's verify_<x> plugin returns (MATCH / DRIFTED / MISSING). Names the existing verdict function/branch (e.g. agent-tree + symlink-realpath verdict; verify_hook_entry_present; verify_mcp_entry_drift secret-safe compare)."
+          "description": "The drift verdict the surface's verify_<x> plugin returns (MATCH / DRIFTED / MISSING). Names the existing verdict function/branch (e.g. agent-tree + per-target link or copy verdict; verify_hook_entry_present; verify_mcp_entry_drift secret-safe compare)."
         }
       }
     },
@@ -454,7 +454,7 @@
         "kind": "material",
         "distribution": "portable-format",
         "projection": "shape-emit",
-        "verification": "per-agent tree-hash + per-target symlink-realpath verdict (verify_agents); formats genuinely diverge (Claude MD / OpenCode MD / Codex TOML) so compile_md_agent_target translates each per-harness shape"
+        "verification": "per-agent tree-hash + per-target verdict (verify_agents): symlink-realpath, or for codex the content of the copy; formats genuinely diverge (Claude MD / OpenCode MD / Codex TOML) so compile_md_agent_target translates each per-harness shape"
       },
       "type": "object",
       "required": ["name", "canonical", "targets"],

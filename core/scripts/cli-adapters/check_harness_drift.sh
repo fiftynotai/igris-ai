@@ -2,9 +2,10 @@
 
 # Description: CI-style drift guard for agent-prompt harness files. For every
 #              agent/target in the manifest, checks that the target is a link
-#              to its file in the loadout. It does not compare that file with
-#              the canonical prompt; core/enforcement/harness-drift.md has a
-#              command that does. Exits non-zero if ANY check fails (TD-021).
+#              to its file in the loadout, or for Codex a copy of it. It does not
+#              compare the loadout file with the canonical prompt;
+#              core/enforcement/harness-drift.md has a command that does.
+#              Exits non-zero if ANY check fails (TD-021).
 # Usage: check_harness_drift.sh --project-root <dir> [--manifest <path>] [--overlay <path>] [--filter <name-glob>]
 #   --project-root <dir>  - REQUIRED. Root that manifest paths resolve against.
 #   --manifest <path>     - Manifest file. Default: <project-root>/
@@ -88,7 +89,7 @@ igris_mcp_engine() {
 usage() {
   echo "Usage: $0 --project-root <dir> [--manifest <path>] [--overlay <path>] [--filter <name-glob>] [--surface agents|skills|mcp|hook|all] [--expect-core]" >&2
   echo "" >&2
-  echo "Fails (exit 1) if a checked target fails its check. For an agent the check is the link to the loadout, not the text of the canonical prompt." >&2
+  echo "Fails (exit 1) if a checked target fails its check. For an agent the check is the link to the loadout file (for Codex: the copy of it), not the text of the canonical prompt." >&2
   echo "--surface: restrict the drift check to ONE projection surface (default: all)." >&2
   echo "           Mirrors compile_harnesses.sh --surface; lets 'igris add's scoped" >&2
   echo "           verify re-check ONLY the surface it just projected (FR-180)." >&2
@@ -252,47 +253,37 @@ fi
 # ---------------------------------------------------------------------------
 # verify_md_agent_symlink_drift <name> <harness_label> <target_abs>
 #
-# FR-152 / FR-158 / FR-159 / FR-171 per-harness drift verdict for
-# claude + codex + opencode AGENT targets. Each harness has its own
-# loadout-resident expected file
-# (`<BRAIN_DIR>/loadout/agents/<name>/harness.<label>.<ext>`, where ext = `md`
-# for claude/opencode and `toml` for codex) — the assembly happens at
-# compile time. Every harness gets a symbolic-link verdict:
+# FR-152 / FR-158 / FR-171 per-harness drift verdict for claude + opencode
+# AGENT targets (codex: verify_codex_agent_copy_drift below). Each harness has
+# its own loadout-resident expected file
+# (`<BRAIN_DIR>/loadout/agents/<name>/harness.<label>.md`) — the assembly happens
+# at compile time. Both harnesses get a symbolic-link verdict:
 #
 #   claude   → symbolic-link verdict (readlink/realpath flow); see below.
-#   codex    → symbolic-link verdict (FR-159: codex shares claude's primitive;
-#              expected file is harness.codex.toml).
 #   opencode → symbolic-link verdict (FR-171: OpenCode's agent loader follows
 #              symlinks, verified live; shares claude's primitive; expected
 #              file is harness.opencode.md).
 #
 # Common precondition: MISSING when target absent (no -L, no -e).
 #
-# Verdicts (FR-152 / FR-159):
+# Verdicts (FR-152):
 #   DRIFTED — target is a regular file (refuse-to-clobber posture).
 #   DRIFTED — symlink resolves outside the loadout (legacy reference-mode).
 #   DRIFTED — symlink resolves inside the loadout but to the wrong file.
 #   DRIFTED — symlink is broken.
-#   MATCH   — symlink resolves to the expected harness.<label>.<ext>.
+#   MATCH   — symlink resolves to the expected harness.<label>.md.
 #
-# Pairs line-for-line with `compile_md_agent_target` in compile_harnesses.sh.
+# Pairs with the symlink dispatch of `compile_md_agent_target` in
+# compile_harnesses.sh.
 # Updates MATCH/DRIFT counters (caller-scoped). Both sides realpath'd for the
-# macOS `/var` → `/private/var` prefix. See L-515, L-519 §18.1, FR-158, FR-159.
+# macOS `/var` → `/private/var` prefix. See L-515, L-519 §18.1, FR-158.
 # ---------------------------------------------------------------------------
 verify_md_agent_symlink_drift() {
   local name="$1"
   local harness_label="$2"
   local target_abs="$3"
 
-  # FR-159: codex's expected loadout file is harness.codex.toml (TOML, not
-  # Markdown). Claude/opencode stay on .md. The rest of the function is
-  # extension-agnostic — the symlink/realpath compare cares only about
-  # paths, not file contents.
-  local harness_ext="md"
-  if [ "$harness_label" = "codex" ]; then
-    harness_ext="toml"
-  fi
-  local expected_target="$BRAIN_DIR/loadout/agents/$name/harness.${harness_label}.${harness_ext}"
+  local expected_target="$BRAIN_DIR/loadout/agents/$name/harness.${harness_label}.md"
 
   # Common precondition: MISSING when target absent (no -L, no -e).
   if [ ! -e "$target_abs" ] && [ ! -L "$target_abs" ]; then
@@ -348,6 +339,56 @@ verify_md_agent_symlink_drift() {
       DRIFT=$((DRIFT + 1))
       ;;
   esac
+}
+
+# ---------------------------------------------------------------------------
+# verify_codex_agent_copy_drift <name> <target_abs>
+#
+# BR-135: Codex refuses an agent file that is a symbolic link, so its target is a
+# copy, and the verdict compares content with
+# `<BRAIN_DIR>/loadout/agents/<name>/harness.codex.toml`:
+#   MISSING — nothing at the target.
+#   DRIFTED — a symbolic link; not a regular file; a file from Igris with other
+#             bytes or with no loadout file; a file that Igris did not write.
+#   MATCH   — a regular file with the bytes of the loadout file.
+# Pairs with `place_codex_agent_copy` in compile_harnesses.sh. Updates the
+# MATCH/DRIFT counters (caller-scoped).
+# ---------------------------------------------------------------------------
+verify_codex_agent_copy_drift() {
+  local name="$1"
+  local target_abs="$2"
+  local expected="$BRAIN_DIR/loadout/agents/$name/harness.codex.toml"
+  local compile_hint="run \`igris harness compile --surface agents --target codex --project-root \"$PROJECT_ROOT\" --manifest \"$MANIFEST\"\`"
+  local reason
+
+  if [ ! -e "$target_abs" ] && [ ! -L "$target_abs" ]; then
+    echo "  [$name/codex] MISSING — harness target absent: $target_abs"
+    DRIFT=$((DRIFT + 1))
+    return 0
+  fi
+
+  if [ -L "$target_abs" ]; then
+    reason="Codex does not load an agent file that is a symbolic link — $compile_hint"
+  elif [ ! -f "$target_abs" ]; then
+    reason="not a regular file — move it away, then $compile_hint"
+  elif cmp -s "$expected" "$target_abs"; then
+    echo "  [$name/codex] MATCH"
+    echo "      expected  : $expected"
+    echo "      target    : $target_abs [same content]"
+    MATCH=$((MATCH + 1))
+    return 0
+  elif ! is_igris_codex_file "$target_abs"; then
+    reason="not written by Igris — if you want the Igris agent there, move it away, then $compile_hint"
+  elif [ ! -f "$expected" ]; then
+    reason="there is no loadout file to compare with — $compile_hint"
+  else
+    reason="differs from the loadout file — $compile_hint"
+  fi
+  echo "  [$name/codex] DRIFTED"
+  echo "      expected  : $expected"
+  echo "      target    : $target_abs"
+  echo "      reason    : $reason"
+  DRIFT=$((DRIFT + 1))
 }
 
 # ---------------------------------------------------------------------------
@@ -627,8 +668,8 @@ echo ""
 # canonical frontmatter's `model:`/`effort:` must equal the map's claude
 # column: `[<name>/model-tier] MATCH` or DRIFTED (expected vs found, and the
 # fix), each counted in TOTAL and MATCH or DRIFT, so compile and drift report
-# the same total. A base agent with no role gets an uncounted NOTE. Codex
-# and OpenCode targets get a link verdict only; see
+# the same total. A base agent with no role gets an uncounted NOTE. The verdicts
+# of the Codex and OpenCode targets do not compare the canonical; see
 # core/enforcement/harness-drift.md.
 # ---------------------------------------------------------------------------
 verify_model_tiers() {
@@ -666,10 +707,10 @@ verify_model_tiers() {
 
 # ---------------------------------------------------------------------------
 # verify_agents — the agents drift-verification surface plugin (FR-202 M0).
-# The per-agent tree-hash + per-target symlink-realpath MATCH/DRIFTED/
-# MISSING verdict logic is moved VERBATIM from the former inline agents drift
-# pass; the outer `if SURFACE_KIND = agents|all` gate is now the registry
-# dispatch loop (this fn runs only for the agents/all selection). The
+# The per-agent tree-hash + per-target MATCH/DRIFTED/MISSING verdicts (codex:
+# content of the copy; claude/opencode: symlink-realpath). The outer
+# `if SURFACE_KIND = agents|all` gate is now the registry dispatch loop (this
+# fn runs only for the agents/all selection). The
 # `[ -n "$WORK_ROWS" ]` guard stays here. Reads the top-level-computed WORK_ROWS
 # and the shared global accumulators (TOTAL/MATCH/DRIFT/TREE_CHECKED).
 # ---------------------------------------------------------------------------
@@ -916,17 +957,19 @@ PY
     *)     target_abs="$PROJECT_ROOT/$target_path" ;;
   esac
 
-  # FR-152 / FR-158 / FR-159 / FR-171: claude + codex + opencode AGENT
-  # verdicts are by target-path realpath against the per-harness
-  # loadout-resident assembled file (`harness.claude.md`, `harness.codex.toml`,
-  # `harness.opencode.md` respectively — NOT body sha).
-  # Pair line-for-line with `compile_md_agent_target` (L-519 §18.1
-  # compile/drift-verify pairing). opencode follows symlinks (verified live) so
-  # it shares the claude symlink-verdict branch (harness_ext=md). Both sides of
-  # the containment check are realpath'd so macOS `/var` → `/private/var` (and
-  # similar symlink-resolved TMPDIR prefixes) do not produce false
-  # "not loadout-anchored" verdicts.
-  if [ "$ttype" = "claude" ] || [ "$ttype" = "codex" ] || [ "$ttype" = "opencode" ]; then
+  # BR-135: a codex target is a copy of harness.codex.toml, so its verdict is by
+  # content. FR-152 / FR-158 / FR-171: claude + opencode verdicts are by
+  # target-path realpath against the per-harness loadout-resident assembled file
+  # (`harness.claude.md`, `harness.opencode.md`). Pair with
+  # `compile_md_agent_target` (L-519 §18.1 compile/drift-verify pairing). Both
+  # sides of the containment check are realpath'd so macOS `/var` →
+  # `/private/var` (and similar symlink-resolved TMPDIR prefixes) do not produce
+  # false "not loadout-anchored" verdicts.
+  if [ "$ttype" = "codex" ]; then
+    verify_codex_agent_copy_drift "$name" "$target_abs"
+    continue
+  fi
+  if [ "$ttype" = "claude" ] || [ "$ttype" = "opencode" ]; then
     verify_md_agent_symlink_drift "$name" "$ttype" "$target_abs"
     continue
   fi

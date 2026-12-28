@@ -182,7 +182,10 @@ npx-owned — Phase 2 already settled them.) Per surface, per scope:
 - **Agents:** does the loader **follow symlinks**? → set `agents.projection` to
   `symlink`; if not (it needs a real per-agent file) → `target-row` (and the agent
   appears as a `targets[]` row in `harness-manifest.json`). This is exactly what the
-  Phase-7 agents parity-guard keys on.
+  Phase-7 agents parity-guard keys on. A loader that refuses links gets a copy:
+  its compile branch copies the loadout file, and its drift verdict compares the
+  content (the `codex` branches are the example). Test the loader by starting an
+  agent from the linked file, not only by listing it.
 - **Hooks:** is there an event/hook API? Route it to the shared hooks via a bridge
   under `core/hooks/bridges/<NEW>/`. If there is **no** hook API, set
   `hooks.supported:false` — a deliberate **documented N/A**, not a silent gap.
