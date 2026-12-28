@@ -474,10 +474,15 @@ export interface AssessDigest {
  * | `disabled` | one of the declared `gate_keys` is false/absent in `config.json` |
  * | `wedged` | its schedule is enabled and an OPEN `running` run exists |
  * | `blocked_upstream` | it is `co_driven` and its driver is `wedged`/`disabled`/`failing` |
- * | `failing` | the latest terminal event on THIS host is `run_failed`, no later success |
- * | `blocked_harness` | the latest terminal event is `run_skipped` with reason `harness_refused` or `cli_missing` (TD-475) |
+ * | `failing` | the newest real outcome on THIS host is `run_failed` |
+ * | `blocked_harness` | the newest real outcome is `run_skipped` with reason `harness_refused` or `cli_missing` (TD-475) |
  * | `no_signal` | enabled, but no terminal event inside the retained `event_log` window |
- * | `ok` | the latest terminal on THIS host is `run_succeeded` or a benign `run_skipped` |
+ * | `ok` | the newest real outcome on THIS host is `run_succeeded`, or the window holds only benign skips |
+ *
+ * A "real outcome" is a success of a run that called a model, a failure, or a
+ * harness refusal. A benign skip says nothing about whether the extractor works,
+ * so it never replaces one (TD-479). When the window holds only benign skips,
+ * the status is `ok` and the reason says that no attempt ran.
  *
  * `no_signal` IS NOT "never ran". `monitoring/index.ts` purges `event_log`
  * older than 30 days on every engine init, so "stopped a while ago" and "never
@@ -562,7 +567,11 @@ export interface CognitionInstanceHealth {
   status: CognitionHealthStatus;
   /** One operator-readable sentence explaining the verdict. */
   reason: string;
-  /** Latest terminal event on THIS host. */
+  /**
+   * The event on THIS host that decided `status`: the newest real outcome, or
+   * the newest benign skip when there is none. A later benign skip does not move
+   * it, so it can be older than `last_run_any_host`.
+   */
   last_run_at: string | null;
   /** That event's name (`…run_succeeded` / `…run_failed` / `…run_skipped`). */
   last_outcome: string | null;

@@ -69,6 +69,16 @@ Leave them off to keep every change gated behind your review.
 - `llm_daily_budget` (8) — max runs per day.
 - `min_input_bytes` / `min_digest_bytes` — skip a run below this input size.
 - `harness` (null) — pin extraction to a harness; null = configured default.
+- `llm_extractor` is shared by every instance, perception included:
+  - `harness` (`claude`) — the default harness.
+  - `models` (unset) — one model per harness, for example
+    `{"codex": "gpt-6-luna"}`. A harness without an entry keeps its own default.
+    See [when a login fails](#when-a-login-fails-the-next-harness-td-471).
+  - `fallback_order` — which harness to try when the chosen CLI cannot run. When
+    it is not empty, it is also the closed list of harnesses that a run may move
+    to when a login fails. A value that is not a list, or a name that is not
+    known, does not remove that limit; `null` counts as unset. A `config.json` that
+    cannot be used stops the move completely.
 - similarity / cadence: `dupe_cosine_floor` (0.90), `cosine_floor` (0.80),
   `top_k` (5), `max_pairs` (200), `stale_days` (14); the `cluster` / `emergence`
   sub-passes default off (clustering is expensive).
@@ -98,12 +108,32 @@ healthy brain). `/scan` renders the full roster table.
 
 | status | means |
 |---|---|
-| `ok` | the latest terminal event on THIS machine is a success or a skip |
+| `ok` | the newest real outcome on THIS machine is a success. Also `ok`: the window holds only benign skips, and then the reason says that no attempt ran |
 | `disabled` | one of its declared gate keys is not `true` — `disabled_by` names WHICH |
 | `wedged` | its schedule cannot fire: an earlier run is still open, and the daemon skips every slot while it is. Since TD-361 a run whose owner process is dead is reaped at the next sweep, so an open run belongs to a live owner, or to one the daemon cannot prove dead — see [how a wedge is released](#how-a-wedge-is-released-td-361) |
 | `blocked_upstream` | it runs only inside another instance's run, and that driver is wedged/disabled/failing. **Fix the driver, not this instance** |
-| `failing` | the latest terminal event on this machine is a failure with no later success |
+| `blocked_harness` | the newest real outcome is a skip because no harness could be used (`harness_refused` or `cli_missing`). It stays until you act; the reason names each harness |
+| `failing` | the newest real outcome on this machine is a failure |
 | `no_signal` | enabled, but no terminal event inside the retained `event_log` window |
+
+**A skip does not hide a failure (TD-479).** A real outcome is a success of a run
+that called a model, a failure, or a skip because no harness could be used. Every
+other skip (`min_window_guard`, `cold_start`, `budget`, `gate_bytes` and so on)
+says nothing about whether the extractor works, so it never replaces a real
+outcome. `last_run_at`, `last_outcome` and the reason describe the event that
+decided the status; "latest terminal event" in a reason means that event, and a
+newer skip can exist. Three things to know:
+
+- Perception writes a run that a gate stopped (disabled, or a transcript that is too
+  small) as `run_succeeded` with an `llm_status` of `skipped:*`. It counts as a skip.
+  When its harness is retired or its CLI is missing it writes `run_skipped`, which
+  reads `blocked_harness`.
+- When the window holds only benign skips, the status is `ok`, because an idle instance
+  is normal. This is not proof that the extractor works. An instance that is
+  skipped at each run, for example with `cold_start`, reads `ok` too. Read the
+  reason.
+- Perception is judged for the whole machine, not per project. All projects share
+  one login and one config, so a success in any project shows that the login works.
 
 **`no_signal` is not "never ran".** The brain purges `event_log` rows older than
 30 days on every engine start, so "stopped a while ago" and "never existed" are
@@ -546,8 +576,8 @@ of these are still readable:
 
 Since TD-447 the backend inspects a claude stdout for a `{type:"result",
 is_error:true}` line BEFORE extracting text. When it finds one the run fails as
-`api_error` — or `auth_error` when the status is 401/403 or the
-`terminal_reason`/message names authentication — with `detail` set to the
+`api_error` — or `auth_error` when the status, `terminal_reason` or message shows a
+failed login (the rules are in the next section) — with `detail` set to the
 CLI's message (first 200 chars) plus ` (http N)` when a status was reported.
 The instance parser is never called, so `response_bytes` is never written for
 this class. Perception's legacy path carries both classes at two scopes, and
@@ -657,10 +687,23 @@ in `parse-output.ts`):
    → `cli_incompatible`, detail = that line.
 4. `non_zero_exit` and `empty_response`, as before.
 
-One classifier names every detected error: **`auth_error`** on status 401/403, an
-authentication phrase (TD-447's, plus `token refresh`, `refresh token`,
-`expired token`), or a bare `401`/`403` in a one-line message with no status;
-otherwise **`model_unsupported`** when the error code names a model or the
+One classifier names every detected error. Only **`auth_error`** sends the prompt to
+another vendor (TD-471), so a status or a usage limit that names another fault wins
+over auth words. The rules, in order:
+
+1. Status 401 is `auth_error`.
+2. An error with the words of a usage limit (rate or usage limit, too many requests,
+   quota, overloaded, 429, 529) is never `auth_error`.
+3. Status 403 is `auth_error`, unless the error code names a model or the message says
+   that a model is not served (the phrases are below).
+4. With no status, or with 400, an authentication phrase (TD-447's, plus `token
+   refresh`, `refresh token`, `expired token`) is `auth_error`. With no status, so is
+   a bare `401`/`403` in a one-line message. With any other status, for example 500,
+   the words do not count. A CLI that reports no status field, as opencode does, may
+   still name one in its text: `Token refresh failed: 500`, `HTTP 503` and
+   `502 Bad Gateway` count as that status (`OTHER_STATUS` in `parse-output.ts`).
+
+Otherwise **`model_unsupported`** when the error code names a model or the
 message says a model "requires a newer version", is "not supported",
 "unsupported", "does not exist", "not found", "not available" or "is unknown"
 (within one sentence); otherwise **`api_error`**. The false-positive rows it must
@@ -717,14 +760,62 @@ usable the skip is `run_skipped reason=cli_missing` if every refusal is a missin
 CLI, else `run_skipped reason=harness_refused` with the `refused` array. Neither
 skip consumes budget. The verdict is cached per brain process, like the
 `--version` probe: **restart the brain after upgrading an extractor CLI.**
-Limits, stated: a `run_skipped` renders `ok` in `igris cognition health` (true of
-`cli_missing` before BR-109), and so does a run that succeeded on a fallback after a
-refusal: the health reader reads terminal events only, never `run_started.refused`. An
-operator whose config still names gemini therefore sees `ok` while every run is
-overridden to a fallback harness (TD-474's `harness_retired`). TD-475 owns rendering both.
-Perception's session-end `selectLlmExtractor` is not preflighted (no
-fallback, and a `--help` spawn at init would add boot latency) — its runtime
-failures are named by the detectors above.
+The preflight checks the harness with its pinned model, if it has one.
+
+In `igris cognition health`, a skip with one of these two reasons reads
+`blocked_harness`, and a run that succeeded on a fallback after a refusal reads `ok`
+with `(fallback: …)` in its reason (TD-475).
+
+Limits, stated: perception does not preflight its chosen harness, because a
+`--help` spawn at init would add boot latency. When that harness is retired or its
+CLI is missing, perception does not walk to another one. The run calls no model and
+writes `run_skipped` with reason `harness_refused` or `cli_missing` and the `refused`
+array. It moves on only after a login failure, which is the next section.
+
+### when a login fails: the next harness (TD-471)
+
+A run that ends in `auth_error` is tried again on the next usable harness. This
+holds for every instance, perception included (`cognition/backend/auth-fallback.ts`).
+No other failure moves on. The most important one is `model_unsupported`: it is a
+config fault that stays until you repair it, and moving on would hide it and send
+your content to a second vendor on each run.
+
+- **Where it goes.** The harnesses after the failed one in the walk order. Each is
+  preflighted first. A harness that cannot be used is passed over.
+- **Which vendors see your content.** The prompt holds transcripts and brain
+  digests, and the next harness belongs to another vendor. When `fallback_order` is
+  not empty, only the harnesses in it are tried: `["codex", "claude"]` allows these
+  two, and `["codex"]` turns the move off when codex is the chosen harness. When it is
+  unset, `null` or empty, all harnesses are allowed, which can reach OpenAI, Anthropic,
+  opencode's provider and Google. A malformed value does not remove the limit: only the
+  known names in it are allowed, and any other value that is not a list allows none. A
+  `config.json` that exists but cannot be read, is not valid JSON or has an
+  `llm_extractor` that is not an object allows none either, because it may hold a limit
+  that nobody can see. In these cases the brain writes one line to stderr. A new install has `["claude", "codex"]`. The walk
+  for a missing CLI is not limited this way: it still ends with every harness.
+- **Time and budget.** The run's timeout is one deadline for all harnesses,
+  preflights included. The next harness runs only when at least 10 percent of the
+  timeout is left (30 s of the default 300 s). With less, the run ends with the login
+  failure, and `refused` lists the harnesses that were left with `no_time_left`. The
+  run counts once against the daily budget.
+- **What is recorded.** One `run_started` with the first harness, and one terminal
+  event. The terminal carries `harness` (the one that produced the result),
+  `fell_through` (each harness that failed its login, with the CLI's message) and
+  `refused` (each harness that was passed over, with the reason). The two lists
+  are absent when empty.
+- **What you see.** `igris cognition health` adds
+  `(fell through: codex auth_error — …; ran on claude)` to the reason. The status
+  stays `ok` when the run succeeded, and `/boot` prints nothing for `ok`, so a dead
+  login shows only there.
+- **Limit.** antigravity has no measured login failure. A logged-out agy that
+  answers with prose can look like a run without candidates.
+
+`llm_extractor.models` pins the model per harness. The pin belongs to one harness
+and never goes to the next one. codex gets `-m <model>`, the others `--model
+<model>`. An opencode pin needs a provider with an oauth login. A pin adds nothing to
+the isolated home. Example, measured on 2026-12-28 with codex 0.157.0 and a ChatGPT
+login: `gpt-6.3-astra` was refused with `model_unsupported` (http 400), and
+`gpt-6-luna` answered.
 
 **What the operator does, per reason:**
 
@@ -733,7 +824,7 @@ failures are named by the detectors above.
 | opencode | `auth_error` (`Token refresh failed: 401`) or `not_logged_in` | `opencode auth login` in your own shell, then restart the brain |
 | opencode | `no_model_catalog` (BR-110) | run the opencode CLI once in your own shell (any command that talks to a provider populates `~/.cache/opencode/{models.json,version}`), then restart the brain |
 | opencode | `no_subscription_model` (BR-110) | log into an OAuth-backed provider (`opencode auth login`) — an api-key-only provider is never enough, since the extractor will never load it |
-| codex | `model_unsupported` (`… requires a newer version of Codex`) | upgrade codex, OR set `model` in `~/.codex/config.toml` to one the installed CLI serves (the isolated home carries that key verbatim) |
+| codex | `model_unsupported` (`… requires a newer version of Codex`, `… is not supported when using Codex with a ChatGPT account`) | upgrade codex, OR pin a model that codex serves for your login: `"llm_extractor": {"models": {"codex": "<model>"}}` in `~/.igris/config.json`. Without a pin, the isolated home uses `model` from `~/.codex/config.toml` |
 | any | `harness_retired` (gemini only — `GEMINI_RETIRED_DETAIL`) | nothing Igris can fix: the vendor retired the gemini-cli personal tier and this is now a permanent operator policy, not a per-account condition. Use the `antigravity` harness (`llm_extractor.harness`, or put it first in `fallback_order`) — unreachable for any other harness, since only `gemini` is ever refused this way |
 | any | `cli_incompatible` | the installed CLI rejects the extractor's argv: check its version against the builder (`cognition/backend/spawn-map.ts`) |
 

@@ -6,8 +6,8 @@
  *   - Registers 5 MCP tools (+1 helper) for the perception lifecycle.
  *   - Resolves the LLM extractor from a 3-layer config chain (defaults →
  *     `~/.igris/config.json` → env vars).
- *   - Probes the `claude` CLI once at init via FR-108's cached probe so
- *     VPS deployments (CLI absent) cleanly fall back to the noop extractor.
+ *   - Probes the chosen harness CLI once at init via FR-108's cached probe. When
+ *     it is absent (VPS deployments), each run is recorded as skipped (TD-479).
  *
  * The component is otherwise stateless — handlers reach into `getDb()` for
  * persistence and the runner for orchestration.
@@ -43,7 +43,7 @@ import {
   setHandlerContext,
 } from './handlers.js';
 import { selectLlmExtractor } from './extractors/llm_via_claude_code.js';
-import type { LlmExtractorGlobalConfig } from '../cognition/backend/env.js';
+import { readLlmExtractorConfig, type LlmExtractorGlobalConfig } from '../cognition/backend/env.js';
 
 // ---------------------------------------------------------------------------
 // Config resolution
@@ -122,25 +122,13 @@ export function resolvePerceptionConfig(log?: { info: (m: string) => void; warn:
 
 /**
  * Resolve the global `llm_extractor` config section (FR-118) — the shared
- * cognition-backend harness default + fallback order. Read from
- * `~/.igris/config.json`'s `llm_extractor` block; absent/malformed yields `{}`
- * (the backend defaults the harness to `'claude'`, preserving perception's
- * back-compat behavior). This is the section `resolveHarness` reads so a
- * non-claude install can re-point the extraction harness globally.
+ * cognition-backend harness default + fallback order. Without one the backend
+ * defaults the harness to `'claude'`, preserving perception's back-compat
+ * behavior. This is the section `resolveHarness` reads so a non-claude install
+ * can re-point the extraction harness globally.
  */
 export function resolveLlmExtractorGlobalConfig(): LlmExtractorGlobalConfig {
-  try {
-    const configPath = path.join(os.homedir(), '.igris', 'config.json');
-    const raw = fs.readFileSync(configPath, 'utf-8');
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const section = parsed.llm_extractor;
-    if (section && typeof section === 'object' && !Array.isArray(section)) {
-      return section as LlmExtractorGlobalConfig;
-    }
-  } catch {
-    // file absent or malformed — default harness ('claude') applies downstream
-  }
-  return {};
+  return readLlmExtractorConfig();
 }
 
 // ---------------------------------------------------------------------------
@@ -394,7 +382,7 @@ export function createPerceptionComponent(): BrainComponent {
           {
             name: 'perception.run_skipped',
             description:
-              'A perception extraction run was skipped without invoking the LLM (gate fired, min-window, no transcript).',
+              'A perception extraction run was skipped without invoking the LLM (gate fired, min-window, no transcript, or a harness that cannot run).',
           },
           // TD-086 cheap-dedup events. `perception.rediscovery` fires when a
           // candidate matches an existing learning (any review_status) above

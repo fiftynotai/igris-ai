@@ -38,6 +38,7 @@ import {
   readChannelTotals,
   readCognitionRoster,
   readEventLogFloor,
+  HARNESS_REFUSAL_SKIP_REASONS,
   readInstanceRunSignals,
   judgmentModelBound,
   readJudgmentEventCounts,
@@ -205,12 +206,17 @@ interface ClassifierInput {
   schedule: CognitionScheduleSignal | null;
   last_terminal_name: string | null;
   last_terminal_at: string | null;
-  /** TD-447 — the latest terminal row's `payload.reason` / `payload.detail`, when it carries them. */
+  /** TD-479 — no run said whether the extractor works; the row is a benign skip. */
+  last_terminal_is_skip: boolean;
+  /** TD-447 — the deciding row's `payload.reason` / `payload.detail`, when it carries them. */
   last_terminal_reason: string | null;
   last_terminal_detail: string | null;
-  /** TD-475 — the latest `run_skipped` terminal's named refusals / fallback order. */
+  /** TD-475 — a refusal skip's named refusals / fallback order. */
   last_terminal_refused: CognitionHarnessRefusal[] | null;
   last_terminal_fallback_order: string[] | null;
+  /** TD-471 — the harness that produced the result, and the ones that failed authentication before it. */
+  last_terminal_harness: string | null;
+  last_terminal_fell_through: CognitionHarnessRefusal[] | null;
   /** TD-475 — the PAIRED `run_started.refused[]` for a `run_succeeded`/`run_failed` terminal. */
   last_run_started_refused: CognitionHarnessRefusal[] | null;
   /** The verdict already computed for this instance's `driver_ref`, if any. */
@@ -232,6 +238,14 @@ function firstSentence(s: string): string {
 /** TD-475 — one refusal rendered as `<harness> <reason> — <first sentence of detail>`, joined `'; '`. */
 function renderRefusals(entries: CognitionHarnessRefusal[]): string {
   return entries.map((r) => `${r.harness} ${r.reason} — ${firstSentence(r.detail)}`).join("; ");
+}
+
+/** TD-471 — names the harnesses that failed authentication before the run moved on; "" when none did. */
+function fellThroughSuffix(input: ClassifierInput): string {
+  const fell = input.last_terminal_fell_through;
+  if (fell === null || fell.length === 0) return "";
+  const ran = input.last_terminal_harness === null ? "" : `; ran on ${input.last_terminal_harness}`;
+  return ` (fell through: ${renderRefusals(fell)}${ran})`;
 }
 
 /**
@@ -287,7 +301,28 @@ function classify(input: ClassifierInput): {
     }
   }
 
+  // NOT "never ran". `event_log` is purged at 30 days, so absence of a row is
+  // absence of EVIDENCE. The reasons name the window and the floor so nobody
+  // retires a working instance on them.
+  const floor =
+    input.retentionFloor === null
+      ? "the retained window"
+      : `${input.retentionFloor} (the oldest retained row)`;
+
   if (input.last_terminal_name !== null && input.last_terminal_at !== null) {
+    // TD-479: `ok`, because an idle instance is normal and a warning on each
+    // boot would be noise. The reason claims no more than the skip shows.
+    if (input.last_terminal_is_skip) {
+      const why = input.last_terminal_reason === null ? "" : ` (${input.last_terminal_reason})`;
+      return {
+        status: "ok",
+        reason:
+          `no attempt ran on this host since ${floor}; ` +
+          `latest event is ${input.last_terminal_name}${why} at ${input.last_terminal_at}, ` +
+          "a skip, which is no evidence that the extractor works",
+      };
+    }
+
     if (input.last_terminal_name.endsWith(".run_failed")) {
       // TD-447: lead with the failure's own class and the first sentence of its
       // detail (`api_error: API Error: 529 Overloaded. `), so the render rule
@@ -302,18 +337,17 @@ function classify(input: ClassifierInput): {
             }. `;
       return {
         status: "failing",
-        reason: `${head}latest terminal event on this host is ${input.last_terminal_name} at ${input.last_terminal_at}, with no later success`,
+        reason: `${head}latest terminal event on this host is ${input.last_terminal_name} at ${input.last_terminal_at}, with no later success${fellThroughSuffix(input)}`,
       };
     }
 
     // TD-475: a run_skipped whose reason is a HARNESS refusal (BR-109's cheap preflight,
     // TD-474's static gemini retirement) is not a benign skip — the instance can never run
-    // until an operator acts. Every OTHER skip reason (`disabled`, `cold_start`, `budget`,
-    // `no_candidates`, `gate_bytes`) falls through to the generic `ok` sentence below,
-    // unchanged.
+    // until an operator acts. Every OTHER skip reason is benign and was handled above.
     if (
       input.last_terminal_name.endsWith(".run_skipped") &&
-      (input.last_terminal_reason === "harness_refused" || input.last_terminal_reason === "cli_missing")
+      input.last_terminal_reason !== null &&
+      HARNESS_REFUSAL_SKIP_REASONS.has(input.last_terminal_reason)
     ) {
       const harnessLabel =
         input.last_terminal_refused !== null && input.last_terminal_refused.length > 0
@@ -339,17 +373,10 @@ function classify(input: ClassifierInput): {
         : "";
     return {
       status: "ok",
-      reason: `latest terminal event on this host is ${input.last_terminal_name} at ${input.last_terminal_at}${fallbackSuffix}`,
+      reason: `latest terminal event on this host is ${input.last_terminal_name} at ${input.last_terminal_at}${fallbackSuffix}${fellThroughSuffix(input)}`,
     };
   }
 
-  // NOT "never ran". `event_log` is purged at 30 days, so absence of a row is
-  // absence of EVIDENCE. The reason names the window and the floor so nobody
-  // retires a working instance on this verdict.
-  const floor =
-    input.retentionFloor === null
-      ? "the retained window"
-      : `${input.retentionFloor} (the oldest retained row)`;
   return {
     status: "no_signal",
     reason:
@@ -453,10 +480,13 @@ export function buildCognitionHealthDigest(
         schedule: p.schedule,
         last_terminal_name: p.signals.last_terminal_name,
         last_terminal_at: p.signals.last_terminal_at,
+        last_terminal_is_skip: p.signals.last_terminal_is_skip,
         last_terminal_reason: p.signals.last_terminal_reason,
         last_terminal_detail: p.signals.last_terminal_detail,
         last_terminal_refused: p.signals.last_terminal_refused,
         last_terminal_fallback_order: p.signals.last_terminal_fallback_order,
+        last_terminal_harness: p.signals.last_terminal_harness,
+        last_terminal_fell_through: p.signals.last_terminal_fell_through,
         last_run_started_refused: p.signals.last_run_started_refused,
         upstream: null,
         retentionFloor,
@@ -486,10 +516,13 @@ export function buildCognitionHealthDigest(
       schedule: p.schedule,
       last_terminal_name: p.signals.last_terminal_name,
       last_terminal_at: p.signals.last_terminal_at,
+      last_terminal_is_skip: p.signals.last_terminal_is_skip,
       last_terminal_reason: p.signals.last_terminal_reason,
       last_terminal_detail: p.signals.last_terminal_detail,
       last_terminal_refused: p.signals.last_terminal_refused,
       last_terminal_fallback_order: p.signals.last_terminal_fallback_order,
+      last_terminal_harness: p.signals.last_terminal_harness,
+      last_terminal_fell_through: p.signals.last_terminal_fell_through,
       last_run_started_refused: p.signals.last_run_started_refused,
       upstream:
         upstreamId !== null && upstreamStatus !== undefined

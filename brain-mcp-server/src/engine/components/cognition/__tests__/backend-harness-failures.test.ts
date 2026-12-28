@@ -161,6 +161,13 @@ describe('BR-109 — opencode reports failure on stderr with exit 0 (H1-H3)', ()
     expect(res.detail).toBe('Token refresh failed: 401');
   });
 
+  it('H1b (TD-471): the same message with a server status is api_error, so the prompt stays with this vendor', async () => {
+    const stderr = OPENCODE_TOKEN_REFRESH_401.stderr.replace('401', '500'); // constructed: only the 401 is measured
+    const res = await run('opencode', { ...OPENCODE_TOKEN_REFRESH_401, stderr });
+    expect(res.fail_reason).toBe('api_error');
+    expect(res.detail).toBe('Token refresh failed: 500');
+  });
+
   it('H2 (control): the same header with an answer on stdout and no Error line → ok, text OK', async () => {
     const res = await run('opencode', OPENCODE_OK);
     expect(res.ok).toBe(true);
@@ -336,6 +343,23 @@ describe('BR-109 — classifyCliError: false-positive matrix and positive rows (
     ['a 401 that is a line number, with an explicit status 500', { status: 500, message: 'line 401 of file' }],
     ['plural models without an unsupported verb', { message: 'models are busy; retry' }],
     ['an unsupported verb in the NEXT sentence', { message: 'The model timed out. Streaming is not supported here.' }],
+    // TD-471: an auth_error sends the prompt to another vendor, so these must not be one.
+    ['a 429 that names OAuth', { status: 429, message: 'OAuth token rate limit exceeded' }],
+    ['a rate limit that names OAuth, with no status', { message: 'OAuth token rate limit exceeded' }],
+    ['a 429 in the text only', { message: 'unexpected 429 from the authentication endpoint' }],
+    ['a 400 with a rate limit code', { status: 400, code: 'rate_limit_error', message: 'This OAuth token is busy' }],
+    ['a 407 of a proxy', { status: 407, message: 'Proxy authentication required' }],
+    ['a 503 of the authentication service', { status: 503, message: 'Authentication service is unavailable' }],
+    ['a 529 that names /login', { status: 529, message: 'Overloaded. Run /login if this continues' }],
+    ['a 403 for a used-up quota', { status: 403, message: 'Quota exceeded for this account' }],
+    // A status that only the text holds counts too: opencode reports no status field.
+    ['a token refresh that failed with 500', { message: 'Token refresh failed: 500' }],
+    ['a token refresh that failed with 503, in brackets', { message: 'Token refresh failed (503)' }],
+    ['a 500 before its name', { message: '500 Internal Server Error: OAuth token endpoint failed' }],
+    ['a 502 in a longer message', { message: 'OAuth request failed with status 502\nBad Gateway' }],
+    ['a JSON status in the text', { message: 'authentication failed {"statusCode":504}' }],
+    ['a 404 of the login endpoint', { message: 'OAuth endpoint error: 404' }],
+    ['a 500 beside a bare 401', { message: 'HTTP 500: upstream said 401' }],
   ];
   it.each(FALSE_POSITIVES)('H14 FP: %s → api_error', (_label, input) => {
     expect(classifyCliError(input).kind).toBe('api_error');
@@ -344,7 +368,15 @@ describe('BR-109 — classifyCliError: false-positive matrix and positive rows (
   const POSITIVES: Array<[string, { status?: number; code?: string; message: string }, string]> = [
     ['opencode token refresh (H1 text)', { message: 'Token refresh failed: 401' }, 'auth_error'],
     ['a bare 403 in a one-line message', { message: 'request rejected: 403' }, 'auth_error'],
+    // Controls for the status in the text: these numbers name no other fault.
+    ['a token refresh that failed with 400', { message: 'Token refresh failed: 400' }, 'auth_error'],
+    ['a number of ms beside auth words', { message: 'Not logged in. Checked for 500 ms' }, 'auth_error'],
+    ['a longer number after the word error', { message: 'OAuth error 50012: expired token' }, 'auth_error'],
     ['a 401 status beats a model message', { status: 401, message: CODEX_400_MESSAGE }, 'auth_error'],
+    ['a 401 status beats limit words', { status: 401, message: 'Session expired. Usage limit page: /login' }, 'auth_error'],
+    ['a 403 with a general message', { status: 403, message: 'Request not allowed' }, 'auth_error'],
+    ['a 400 that names OAuth', { status: 400, message: 'OAuth token has expired' }, 'auth_error'],
+    ['a 403 for a model that is not available', { status: 403, message: 'The model fx is not available for your plan' }, 'model_unsupported'],
     ['the codex model-version 400 (H4 text)', { status: 400, message: CODEX_400_MESSAGE }, 'model_unsupported'],
     ['a model code', { status: 404, code: 'model_not_found', message: 'not here' }, 'model_unsupported'],
     ['plural models + not found (recalled gemini 404 shape, unmeasured)', { message: 'models/fx is not found for API version v1beta' }, 'model_unsupported'],

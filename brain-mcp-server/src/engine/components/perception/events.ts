@@ -64,7 +64,7 @@ export type RunFailedReason =
   | 'timeout'            // soft 60s SIGTERM fired
   | 'parse_error'        // extractJsonArrayReply returned [] from non-empty stdout
   | 'api_error'          // TD-447 — claude reported an API failure in its result envelope
-  | 'auth_error'         // TD-447 — same envelope, 401/403 or an authentication message
+  | 'auth_error'         // TD-447 — a failed login (`classifyCliError`)
   | 'model_unsupported'  // BR-109 — the CLI or its server does not serve the model
   | 'cli_incompatible'   // BR-109 — the CLI rejected the invocation (unknown flag)
   | 'account_unsupported' // BR-109 — the vendor refuses this account's tier for this CLI
@@ -79,7 +79,9 @@ export type RunSkippedReason =
   | 'min_window_guard' // bash 60s elapsed-since-last-run guard
   | 'no_transcript'    // transcript path absent / empty
   | 'gate_disabled'    // extractor_llm_enabled=false
-  | 'gate_bytes';      // transcript below llm_min_transcript_bytes floor
+  | 'gate_bytes'       // transcript below llm_min_transcript_bytes floor
+  | 'cli_missing'      // TD-479 — the chosen harness CLI is not on PATH
+  | 'harness_refused'; // TD-479 — the chosen harness is retired
 
 // ---------------------------------------------------------------------------
 // Writer

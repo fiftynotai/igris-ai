@@ -34,6 +34,7 @@ import type {
 } from './extractors/llm_via_claude_code.js';
 import { noopLlmExtractor } from './extractors/llm_via_claude_code.js';
 import type { PerceptionEventName } from './events.js';
+import type { FellThrough, HarnessRefusal, HarnessRunFacts, ExtractorHarness } from '../cognition/types.js';
 import { writePerceptionEvent } from './events.js';
 import { dedupeByTitle } from './dedup.js';
 import {
@@ -66,20 +67,23 @@ export { dedupeByTitle } from './dedup.js';
  * extractor's terminal `perception.run_failed` event via `wrappedLog.onEvent`
  * and overwrites `result.llm_status` so callers (the CLI summary line, MCP
  * tool surface, dashboards) see the actual failure reason instead of the
- * misleading `'ran'` that the gate set when the LLM was invoked.
+ * misleading `'ran'` that the gate set when the LLM was invoked. TD-479: the
+ * same holds for `skipped:cli_missing` and `skipped:harness_refused`, which the
+ * extractor reports with `perception.run_skipped`.
  */
 export type LlmStatus =
   | 'ran'
   | 'skipped:disabled'
   | 'skipped:cost'
   | 'skipped:cli_missing'
+  | 'skipped:harness_refused'
   | 'skipped:bytes'
   | 'failed:timeout'
   | 'failed:epipe'
   | 'failed:spawn_error'
   | 'failed:non_zero_exit'
   | 'failed:api_error' // TD-447 — backend-classified claude API failure envelope
-  | 'failed:auth_error' // TD-447 — same envelope, 401/403 or an authentication message
+  | 'failed:auth_error' // TD-447 — a failed login (`classifyCliError`)
   | 'failed:model_unsupported' // BR-109 — the CLI or its server does not serve the model
   | 'failed:cli_incompatible' // BR-109 — the CLI rejected the invocation
   | 'failed:account_unsupported' // BR-109 — the vendor refuses this account's tier for this CLI
@@ -161,6 +165,12 @@ export interface RunPerceptionResult {
   deduped: number;
   /** `learnings.id` of every existing row whose seen_again_count was bumped. */
   deduped_ids: number[];
+  /** The harness that produced the LLM result; absent when no harness ran (TD-471). */
+  harness?: ExtractorHarness;
+  /** Harnesses that failed authentication before `harness` ran; absent when none. */
+  fell_through?: FellThrough[];
+  /** Harnesses passed over after an auth failure, or the chosen one when it could not run; absent when none. */
+  refused?: HarnessRefusal[];
 }
 
 // ---------------------------------------------------------------------------
@@ -215,9 +225,9 @@ export function evaluateLlmGate(
  * not block the next.
  *
  * Lifecycle events (TD-074): the runner emits exactly one terminal event
- * (`perception.run_succeeded` | `perception.run_failed`) per `run_started`.
- * The extractor may pre-emit `run_failed` via the `onEvent` callback (e.g.
- * EPIPE) — when that happens the runner's `terminalEmitted` flag suppresses
+ * (`perception.run_succeeded` | `perception.run_failed` | `perception.run_skipped`)
+ * per `run_started`. The extractor may pre-emit `run_failed` (e.g. EPIPE) or
+ * `run_skipped` (its harness cannot run) via the `onEvent` callback — when that happens the runner's `terminalEmitted` flag suppresses
  * the trailing `run_succeeded` so the invariant holds. Emission failures
  * are absorbed inside `writePerceptionEvent` — they never abort the run.
  */
@@ -270,13 +280,13 @@ export async function runPerception(
   });
 
   // `terminalEmitted` enforces the lifecycle invariant: exactly one of
-  // `run_succeeded` / `run_failed` per `run_started`. The extractor may
-  // pre-emit a failure (EPIPE / timeout / non-zero-exit) via `onEvent`;
-  // we observe that here and skip the trailing success.
+  // `run_succeeded` / `run_failed` / `run_skipped` per `run_started`. The
+  // extractor may pre-emit a failure (EPIPE / timeout / non-zero-exit) or a
+  // skip via `onEvent`; we observe that here and skip the trailing success.
   let terminalEmitted = false;
   const emit = (name: PerceptionEventName, payload: Record<string, unknown>): void => {
     if (terminalEmitted && name !== 'perception.run_started') return;
-    if (name === 'perception.run_succeeded' || name === 'perception.run_failed') {
+    if (name === 'perception.run_succeeded' || name === 'perception.run_failed' || name === 'perception.run_skipped') {
       terminalEmitted = true;
     }
     writePerceptionEvent(db, name, {
@@ -296,9 +306,16 @@ export async function runPerception(
   // variant before the runner returns. The mutation is bounded to terminal
   // failure events; `terminalEmitted` (set by `emit`) enforces one-shot
   // semantics so repeat emissions cannot ratchet the status further.
+  // TD-479: a pre-emitted `perception.run_skipped` sets `skipped:*` the same way.
+  let harnessRun: HarnessRunFacts | undefined;
   const wrappedLog: ExtractorLogger = {
     info: (msg) => extractorLog?.info(msg),
     warn: (msg) => extractorLog?.warn(msg),
+    onHarnessRun: (facts) => {
+      extractorLog?.onHarnessRun?.(facts);
+      harnessRun = facts;
+      Object.assign(result, facts);
+    },
     onEvent: (name, payload) => {
       // Forward to the caller's onEvent if any (so tests can spy on raw
       // calls), then re-emit through the runner's `emit` so the row lands
@@ -306,6 +323,10 @@ export async function runPerception(
       extractorLog?.onEvent?.(name, payload);
       if (name === 'perception.run_failed' && typeof payload.reason === 'string') {
         result.llm_status = mapFailureReasonToLlmStatus(payload.reason);
+      }
+      if (name === 'perception.run_skipped') {
+        result.llm_status = payload.reason === 'cli_missing' ? 'skipped:cli_missing' : 'skipped:harness_refused';
+        result.refused = payload.refused as HarnessRefusal[] | undefined;
       }
       emit(name, payload);
     },
@@ -339,6 +360,7 @@ export async function runPerception(
           reason: 'unknown',
           error_message: msg.slice(0, 500),
           transcript_bytes: transcriptBytes,
+          ...harnessRun,
         });
         llmCandidates = [];
       }
@@ -400,7 +422,7 @@ export async function runPerception(
       }
     }
 
-    // Successful return path. If the extractor pre-emitted a `run_failed`,
+    // Successful return path. If the extractor pre-emitted a `run_failed` or `run_skipped`,
     // `terminalEmitted` is already true and the success event is skipped.
     // TD-086: include `deduped` so /scan and downstream dashboards can
     // surface the cheap-dedup hit rate without a separate query.
@@ -411,6 +433,7 @@ export async function runPerception(
       deduped: result.deduped,
       llm_status: result.llm_status,
       transcript_bytes: transcriptBytes,
+      ...harnessRun,
     });
 
     return result;
@@ -428,6 +451,7 @@ export async function runPerception(
         reason: 'unknown',
         error_message: msg.slice(0, 500),
         transcript_bytes: transcriptBytes,
+        ...harnessRun,
       });
     }
     throw err;

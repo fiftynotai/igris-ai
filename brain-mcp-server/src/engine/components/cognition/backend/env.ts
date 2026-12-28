@@ -18,6 +18,9 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import {
   ALL_EXTRACTOR_HARNESSES,
   RETIRED_GEMINI_HARNESS,
@@ -161,8 +164,56 @@ export interface LlmExtractorGlobalConfig {
    * noise.
    */
   harness?: ExtractorHarnessSelection | null;
-  /** Order to try when the chosen harness CLI is absent. Same TD-474 widening. */
+  /**
+   * Order to try when the chosen harness CLI is absent. Same TD-474 widening.
+   * When non-empty it is also the closed list of harnesses that a run may move
+   * to after an `auth_error` (TD-471), because that move sends the prompt to
+   * another vendor.
+   */
   fallback_order?: ExtractorHarnessSelection[];
+  /**
+   * Model pin per harness, for example `{"codex": "gpt-6-luna"}` (TD-471). A
+   * harness without a pin keeps its own default.
+   */
+  models?: Partial<Record<ExtractorHarness, string>>;
+  /**
+   * Why the section could not be read (`readLlmExtractorConfig`). It may hold a
+   * `fallback_order` that nobody can see, so a run then moves to no other harness.
+   */
+  unreadable?: string;
+}
+
+/**
+ * The `llm_extractor` section of `~/.igris/config.json`. No file, or no section
+ * (`null` counts as none), gives `{}`: every default applies. A file or section
+ * that exists but cannot be used gives `{ unreadable }`: the same defaults, but no
+ * move to another vendor after a failed login (TD-471).
+ *
+ * The reason never quotes the file or the parser's message, because the file
+ * holds an API key.
+ */
+export function readLlmExtractorConfig(): LlmExtractorGlobalConfig {
+  let raw: string;
+  try {
+    raw = readFileSync(join(homedir(), '.igris', 'config.json'), 'utf-8');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? {} : { unreadable: `cannot be read (${code})` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { unreadable: 'is not valid JSON' };
+  }
+  if (!isRecord(parsed)) return { unreadable: 'holds no JSON object' };
+  const section = parsed.llm_extractor;
+  if (section === undefined || section === null) return {};
+  return isRecord(section) ? section : { unreadable: 'has an llm_extractor that is not an object' };
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 /**
@@ -250,39 +301,93 @@ export function resolveBackend(
   env: NodeJS.ProcessEnv = process.env,
   isAvailable: (h: ExtractorHarness) => boolean | HarnessPreflight = isHarnessCliAvailable,
 ): ResolvedBackend {
-  const chosen = resolveHarness(global, instanceId, instanceHarness, env);
-
-  // Build the probe order: the chosen harness first, then the configured
-  // fallback order (de-duplicated), then any remaining harnesses.
-  const configuredFallback =
-    Array.isArray(global.fallback_order) && global.fallback_order.length > 0
-      ? global.fallback_order.filter(isExtractorHarnessSelection)
-      : [...ALL_EXTRACTOR_HARNESSES];
-  const tried: ExtractorHarnessSelection[] = [];
-  const seen = new Set<ExtractorHarnessSelection>();
-  for (const h of [chosen, ...configuredFallback, ...ALL_EXTRACTOR_HARNESSES]) {
-    if (!seen.has(h)) {
-      seen.add(h);
-      tried.push(h);
-    }
-  }
-
+  const tried = probeOrder(global, resolveHarness(global, instanceId, instanceHarness, env));
   const refused: HarnessRefusal[] = [];
-  const result = (harness: ExtractorHarness | null): ResolvedBackend =>
-    refused.length > 0 ? { harness, fallback_order: tried, refused } : { harness, fallback_order: tried };
-  for (const h of tried) {
+  const harness = firstUsableHarness(tried, isAvailable, refused);
+  return refused.length > 0 ? { harness, fallback_order: tried, refused } : { harness, fallback_order: tried };
+}
+
+/**
+ * The known harnesses in the configured `fallback_order`, or null when it is unset,
+ * `null` or `[]`. Any other value that is not a list gives `[]`: this is also a limit
+ * on vendors, so a mistake in it must not remove the limit.
+ */
+function configuredOrder(global: LlmExtractorGlobalConfig): ExtractorHarnessSelection[] | null {
+  const raw: unknown = global.fallback_order;
+  if (raw === undefined || raw === null) return null;
+  if (!Array.isArray(raw)) return [];
+  return raw.length > 0 ? raw.filter(isExtractorHarnessSelection) : null;
+}
+
+/**
+ * The order in which harnesses are tried: the chosen one, then the configured
+ * `fallback_order`, then the remaining harnesses. Each appears once.
+ */
+export function probeOrder(
+  global: LlmExtractorGlobalConfig,
+  chosen: ExtractorHarnessSelection,
+): ExtractorHarnessSelection[] {
+  return [...new Set([chosen, ...(configuredOrder(global) ?? []), ...ALL_EXTRACTOR_HARNESSES])];
+}
+
+/**
+ * The first usable harness in `order`, or null. Each harness that a preflight
+ * refuses is added to `refused`. The retired `gemini` token is refused without
+ * a probe (TD-474).
+ */
+export function firstUsableHarness(
+  order: readonly ExtractorHarnessSelection[],
+  isAvailable: (h: ExtractorHarness) => boolean | HarnessPreflight,
+  refused: HarnessRefusal[],
+): ExtractorHarness | null {
+  for (const h of order) {
     if (h === RETIRED_GEMINI_HARNESS) {
-      // TD-474: static, permanent refusal — never probed, walk continues.
       refused.push({ harness: h, reason: 'harness_retired', detail: GEMINI_RETIRED_DETAIL });
       continue;
     }
     const verdict = isAvailable(h);
-    if (verdict === true) return result(h);
+    if (verdict === true) return h;
     if (verdict === false) continue;
-    if (verdict.usable) return result(h);
+    if (verdict.usable) return h;
     refused.push({ harness: h, reason: verdict.reason, detail: verdict.detail });
   }
-  return result(null);
+  return null;
+}
+
+/**
+ * The harnesses that a run may move to after `ran` reports an `auth_error`
+ * (TD-471): the entries after `ran` in `order`. A non-empty `fallback_order`
+ * limits them to the harnesses it names, so a failed login never sends a prompt
+ * to a vendor that the operator did not list. A malformed one allows only the known
+ * names in it, and is logged. So is a config that could not be read: it allows none.
+ */
+export function authFallbackCandidates(
+  global: LlmExtractorGlobalConfig,
+  order: readonly ExtractorHarnessSelection[],
+  ran: ExtractorHarness,
+): ExtractorHarnessSelection[] {
+  if (global.unreadable) {
+    console.error(
+      `[llm_extractor] ~/.igris/config.json ${global.unreadable}. After a failed login a run moves to no other harness.`,
+    );
+    return [];
+  }
+  const allowed = configuredOrder(global);
+  const raw: unknown = global.fallback_order;
+  if (allowed !== null && !(Array.isArray(raw) && raw.length === allowed.length)) {
+    console.error(
+      `[llm_extractor] fallback_order must be a list of known harnesses, got ${JSON.stringify(raw)}. ` +
+        `After a failed login a run may move only to: ${allowed.join(', ') || 'none'}`,
+    );
+  }
+  const later = order.slice(order.indexOf(ran) + 1);
+  return allowed === null ? later : later.filter((h) => allowed.includes(h));
+}
+
+/** The model pinned for `harness` in `llm_extractor.models`, or undefined (TD-471). */
+export function extractorModel(global: LlmExtractorGlobalConfig, harness: ExtractorHarness): string | undefined {
+  const model: unknown = global.models?.[harness];
+  return typeof model === 'string' && model.trim() ? model.trim() : undefined;
 }
 
 /** Narrow an unknown value to a valid `ExtractorHarness` (runnable — excludes the retired token). */

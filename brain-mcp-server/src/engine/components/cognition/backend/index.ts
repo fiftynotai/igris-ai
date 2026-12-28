@@ -27,6 +27,11 @@ export {
   resetHarnessCliProbeCache,
   resolveHarness,
   resolveBackend,
+  probeOrder,
+  firstUsableHarness,
+  authFallbackCandidates,
+  extractorModel,
+  readLlmExtractorConfig,
   HARNESS_BIN,
   type LlmExtractorGlobalConfig,
 } from './env.js';
@@ -65,6 +70,7 @@ export {
   type CliFailure,
 } from './parse-output.js';
 export { preflightHarness, resetPreflightCache, HELP_ARGV, flagsInHelp } from './preflight.js';
+export { runWithAuthFallback, harnessRunFacts, type FallbackRun } from './auth-fallback.js';
 
 /** Why a backend run did not yield usable text. */
 export type BackendFailReason =
@@ -73,7 +79,7 @@ export type BackendFailReason =
   | 'spawn_error'
   | 'empty_response'
   | 'api_error' // TD-447 claude envelope; BR-109 any detected CLI error envelope
-  | 'auth_error' // 401/403 or an authentication message
+  | 'auth_error' // a failed login; the rules are at `classifyCliError`
   | 'model_unsupported' // BR-109: the CLI or its server does not serve the model
   | 'cli_incompatible' // BR-109: the CLI rejected the invocation (unknown flag)
   | 'account_unsupported'; // BR-109: the vendor refuses this account's tier for this CLI.

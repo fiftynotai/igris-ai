@@ -30,6 +30,7 @@ import {
   extractJsonArrayReply,
   isPerceptionReplyWellFormed,
   type ExtractorLogger,
+  type LlmExtractor,
   LLM_CONFIDENCE_CAP,
   makeBackendLlmExtractor,
   noopLlmExtractor,
@@ -38,7 +39,7 @@ import {
   selectLlmExtractor,
   validateAndCoerce,
 } from '../extractors/llm_via_claude_code.js';
-import { resetHarnessCliProbeCache } from '../../cognition/backend/env.js';
+import { GEMINI_RETIRED_DETAIL, resetHarnessCliProbeCache } from '../../cognition/backend/env.js';
 import {
   DEFAULT_PERCEPTION_CONFIG,
   type PerceptionExtractorConfig,
@@ -61,6 +62,12 @@ vi.mock('../../cognition/backend/index.js', () => ({
 }));
 import { runBackend } from '../../cognition/backend/index.js';
 const mockedRunBackend = vi.mocked(runBackend);
+
+// The preflight starts the CLI with `--help`; the walk after an auth failure calls it.
+vi.mock('../../cognition/backend/preflight.js', () => ({
+  preflightHarness: vi.fn(() => ({ usable: true })),
+}));
+import { preflightHarness } from '../../cognition/backend/preflight.js';
 
 // ---------------------------------------------------------------------------
 // validateAndCoerce
@@ -547,6 +554,30 @@ describe('makeBackendLlmExtractor (mocked backend)', () => {
     expect(onEvent).toHaveBeenCalledWith('perception.run_failed', expect.objectContaining({ reason, error_message: detail }));
   });
 
+  it('after an auth failure the next harness gets the time that is left and its own model pin (TD-471)', async () => {
+    mockedRunBackend.mockImplementation(async (harness) => {
+      if (harness !== 'codex') return { ok: true, text: '[]' };
+      await new Promise((r) => setTimeout(r, 60));
+      return { ok: false, text: '', fail_reason: 'auth_error', detail: 'expired' };
+    });
+    const pins = { codex: 'm-codex', claude: 'm-claude' } as Record<string, string>;
+    const extractor = makeBackendLlmExtractor({
+      timeoutMs: 1_000,
+      harness: 'codex',
+      candidates: ['claude'],
+      modelFor: (h) => pins[h],
+    });
+    await extractor(transcriptWithSubtlePattern, { project: 'p' });
+
+    const calls = mockedRunBackend.mock.calls.map(([harness, , timeoutMs, opts]) => ({ harness, timeoutMs, opts }));
+    expect(calls).toEqual([
+      { harness: 'codex', timeoutMs: 1_000, opts: { model: 'm-codex' } },
+      { harness: 'claude', timeoutMs: expect.any(Number), opts: { model: 'm-claude' } },
+    ]);
+    expect(calls[1].timeoutMs).toBeLessThanOrEqual(945);
+    expect(vi.mocked(preflightHarness).mock.calls).toEqual([['claude', { model: 'm-claude' }]]);
+  });
+
   it('drops invalid candidates and keeps valid ones', async () => {
     mockedRunBackend.mockResolvedValue({
       ok: true,
@@ -571,6 +602,16 @@ describe('makeBackendLlmExtractor (mocked backend)', () => {
 // ---------------------------------------------------------------------------
 
 describe('selectLlmExtractor', () => {
+  /** Run an extractor that calls no model, and return the payload of its one event, a run_skipped (TD-479). */
+  async function skipOf(extractor: LlmExtractor): Promise<unknown> {
+    const onEvent = vi.fn();
+    mockedRunBackend.mockClear();
+    expect(await extractor(transcriptWithSubtlePattern, { project: 'p' }, { info: () => {}, warn: () => {}, onEvent })).toEqual([]);
+    expect(mockedRunBackend).not.toHaveBeenCalled();
+    expect(onEvent.mock.calls.map(([name]) => name)).toEqual(['perception.run_skipped']);
+    return onEvent.mock.calls[0][1];
+  }
+
   beforeEach(() => {
     resetHarnessCliProbeCache();
   });
@@ -589,7 +630,7 @@ describe('selectLlmExtractor', () => {
     expect(messages.some((m) => m.includes('disabled by config'))).toBe(true);
   });
 
-  it('returns noop when the resolved harness CLI is absent (probe returns false)', () => {
+  it('skips with cli_missing when the resolved harness CLI is absent (probe returns false)', async () => {
     // Override PATH to break the probe for every harness binary.
     const origPath = process.env.PATH;
     process.env.PATH = '/nonexistent/dir/that/does/not/exist';
@@ -600,7 +641,10 @@ describe('selectLlmExtractor', () => {
         { ...DEFAULT_PERCEPTION_CONFIG, extractor_llm_enabled: true },
         { info: (m) => messages.push(`info:${m}`), warn: (m) => messages.push(`warn:${m}`) },
       );
-      expect(extractor).toBe(noopLlmExtractor);
+      expect(await skipOf(extractor)).toEqual({
+        reason: 'cli_missing',
+        refused: [{ harness: 'claude', reason: 'cli_missing', detail: 'the claude CLI is not on PATH' }],
+      });
       // Default harness is claude — the probe miss is reported.
       expect(messages.some((m) => m.includes('CLI not on PATH'))).toBe(true);
     } finally {
@@ -609,14 +653,17 @@ describe('selectLlmExtractor', () => {
     }
   });
 
-  it('a pinned gemini is refused LOUDLY (warn, harness_retired, names antigravity) and never probed (TD-474)', () => {
+  it('a pinned gemini is refused LOUDLY (warn, harness_retired, names antigravity) and never probed (TD-474)', async () => {
     const messages: string[] = [];
     const extractor = selectLlmExtractor(
       { ...DEFAULT_PERCEPTION_CONFIG, extractor_llm_enabled: true },
       { info: (m) => messages.push(`info:${m}`), warn: (m) => messages.push(`warn:${m}`) },
       { harness: 'gemini' },
     );
-    expect(extractor).toBe(noopLlmExtractor);
+    expect(await skipOf(extractor)).toEqual({
+      reason: 'harness_refused',
+      refused: [{ harness: 'gemini', reason: 'harness_retired', detail: GEMINI_RETIRED_DETAIL }],
+    });
     const refusal = messages.filter((m) => m.startsWith('warn:') && m.includes('harness_retired'));
     expect(refusal).toHaveLength(1);
     expect(refusal[0]).toContain('antigravity');

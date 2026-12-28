@@ -531,6 +531,44 @@ describe('BR-109 / TD-476 — the antigravity argv carries --sandbox plus the un
   });
 });
 
+describe('TD-471 — a model pin changes the argv and no file (A8, A9)', () => {
+  const pinned = (h: ExtractorHarness, model: string): ExtractorSpawn =>
+    buildExtractorSpawn(h, PROMPT, { model, env: { IGRIS_LLM_EXTRACTOR_SCRATCH_ROOT: scratch } });
+
+  /** Every regular file under `dir` with its text, and every link with its target. */
+  const contents = (dir: string): Record<string, string> =>
+    Object.fromEntries(
+      manifest(dir)
+        .filter((e) => !e.endsWith(':dir'))
+        .map((e) => {
+          const p = path.join(dir, e.slice(0, e.lastIndexOf(':')));
+          return [e, e.endsWith(':link') ? readlinkSync(p) : readFileSync(p, 'utf-8')];
+        }),
+    );
+
+  it('A8: the codex home is identical with and without a pin; only -m <model> is added', () => {
+    withHome('codex', (home, plain) => {
+      const spawn = pinned('codex', 'gpt-6-luna');
+      try {
+        expect(contents(home)).toHaveProperty(['.codex/config.toml:file']);
+        expect(contents(spawn.env.HOME as string)).toEqual(contents(home));
+        expect(spawn.args).toEqual([...plain.args, '-m', 'gpt-6-luna']);
+      } finally {
+        spawn.cleanup();
+      }
+    });
+  });
+
+  it('A9: a pinned antigravity run keeps --print last, because --print takes the prompt', () => {
+    const spawn = pinned('antigravity', 'fx-model');
+    try {
+      expect(spawn.args).toEqual(['--sandbox', '--print-timeout', '120s', '--model', 'fx-model', '--print']);
+    } finally {
+      spawn.cleanup();
+    }
+  });
+});
+
 describe('TD-476 — antigravity runs in an EMPTY workspace; its credential links sit outside the cwd (W1)', () => {
   it('W1: agy cwd is <HOME>/workspace, holding only an empty regular .env and no link', () => {
     withHome('antigravity', (home, spawn) => {

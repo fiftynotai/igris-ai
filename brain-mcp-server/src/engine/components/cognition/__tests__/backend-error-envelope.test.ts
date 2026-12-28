@@ -173,9 +173,11 @@ describe('runBackend classifies a claude is_error result envelope as a backend f
       expect(res.fail_reason).toBe('auth_error');
     });
 
-    it('T8c — status 500 with a message mentioning OAuth → auth_error (message arm)', async () => {
+    it('T8c — status 500 with a message mentioning OAuth → api_error: the status names another fault', async () => {
+      // Changed by TD-471. An auth_error now sends the prompt to another vendor, so
+      // a status that names another fault decides. A 500 is a fault of the server.
       const { res } = await run('claude', JSON.stringify({ type: 'result', is_error: true, api_error_status: 500, result: 'OAuth token refresh failed upstream' }), 1);
-      expect(res.fail_reason).toBe('auth_error');
+      expect(res.fail_reason).toBe('api_error');
     });
 
     it('T8d — a generic message with terminal_reason naming authentication → auth_error (terminal_reason arm)', async () => {

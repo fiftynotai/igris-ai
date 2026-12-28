@@ -2834,34 +2834,58 @@ export interface CognitionHarnessRefusal {
   detail: string;
 }
 
+/**
+ * The `run_skipped` reasons that mean the instance cannot run until an operator
+ * acts (TD-475). Every other skip is benign: it says nothing about whether the
+ * extractor works.
+ */
+export const HARNESS_REFUSAL_SKIP_REASONS: ReadonlySet<string> = new Set(["harness_refused", "cli_missing"]);
+
+/**
+ * "The deciding event" below is the newest event on this host that says whether
+ * the extractor works: a `run_succeeded` of a run that called a model, a
+ * `run_failed`, or a harness-refusal skip. A benign skip takes its place only
+ * when the retained window holds none, so a skip never hides a failure (TD-479).
+ */
 export interface CognitionRunSignals {
-  /** Latest terminal event on this host: its ISO timestamp. */
+  /** The deciding event: its timestamp. */
   last_terminal_at: string | null;
-  /** Latest terminal event on this host: its `event_name`. */
+  /** The deciding event: its `event_name`. */
   last_terminal_name: string | null;
-  /** Latest terminal event on this host: its `payload.reason`, when the payload carries a string one (TD-447). */
+  /** True when no deciding event exists and the fields describe the newest benign skip. */
+  last_terminal_is_skip: boolean;
+  /**
+   * The deciding event: its `payload.reason`, when the payload carries a string
+   * one (TD-447). For a benign skip that perception wrote as `run_succeeded`,
+   * its `llm_status`.
+   */
   last_terminal_reason: string | null;
   /**
-   * Latest terminal event on this host: its `payload.detail` — or perception's
+   * The deciding event: its `payload.detail` — or perception's
    * `error_message`, the same slot under the older key — when present (TD-447).
    */
   last_terminal_detail: string | null;
   /**
-   * Latest terminal event on this host: its `payload.refused` (TD-475) — the harnesses a
+   * The deciding event: its `payload.refused` (TD-475) — the harnesses a
    * `run_skipped{reason:'harness_refused'}` named, each with its OWN `reason`/`detail`. `null`
-   * when the payload carries no array (absent key, or a non-`run_skipped` terminal).
+   * when the payload carries no array. On another terminal it holds the harnesses that the walk
+   * after an auth failure passed over (TD-471), which the health verdict does not render.
    */
   last_terminal_refused: CognitionHarnessRefusal[] | null;
   /**
-   * Latest terminal event on this host: its `payload.fallback_order` (TD-475) — present on a
+   * The deciding event: its `payload.fallback_order` (TD-475) — present on a
    * `run_skipped{reason:'cli_missing'}` row that names harnesses without per-harness detail.
    * `null` when the payload carries no array.
    */
   last_terminal_fallback_order: string[] | null;
+  /** The deciding event: the harness that produced the result, when it names one (TD-471). */
+  last_terminal_harness: string | null;
+  /** The deciding event: the harnesses that failed authentication before that one (TD-471). */
+  last_terminal_fell_through: CognitionHarnessRefusal[] | null;
   /**
-   * The PAIRED `run_started.refused[]` for the latest terminal, when that terminal is a
+   * The PAIRED `run_started.refused[]` for the deciding event, when that terminal is a
    * `run_succeeded` or `run_failed` (TD-475) — a fallback harness ran and won. Paired by
-   * ADJACENCY (`created_at <= thisHost.created_at`, latest first): `event_log` carries no
+   * ADJACENCY (`created_at <= decider.created_at`, latest first): `event_log` carries no
    * `run_id`, and `run_started`/its terminal are written synchronously in the same
    * `runExtractor` call with nothing else able to write a `run_started` for this instance in
    * between, so the latest `run_started` at or before the terminal IS its pair. `null` when the
@@ -2889,6 +2913,43 @@ function parseRefusedArray(raw: unknown): CognitionHarnessRefusal[] | null {
   return out;
 }
 
+/** Tolerant parse of an `event_log.payload` — anything but a JSON object reads as `{}`. */
+function parsePayload(raw: string | null | undefined): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "{}");
+    return parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * What one terminal row says about its extractor (TD-479).
+ *
+ * - `deciding`: the run called a model, failed, or had no harness that could run.
+ * - `benign_skip`: no model was called and nothing is wrong. Perception writes
+ *   this as `run_succeeded` with an `llm_status` of `skipped:*`. Its MCP path also
+ *   adds such a row after a refusal; the `run_skipped` before it decides.
+ * - `ignored`: the `run_succeeded` that perception's MCP path adds after a
+ *   failure, with an `llm_status` of `failed:*`. The real `run_failed` is a row
+ *   of its own.
+ */
+function terminalEvidence(
+  eventName: string,
+  payload: Record<string, unknown>,
+): "deciding" | "benign_skip" | "ignored" {
+  if (eventName.endsWith(".run_skipped")) {
+    return typeof payload.reason === "string" && HARNESS_REFUSAL_SKIP_REASONS.has(payload.reason)
+      ? "deciding"
+      : "benign_skip";
+  }
+  if (eventName.endsWith(".run_succeeded") && typeof payload.llm_status === "string") {
+    if (payload.llm_status.startsWith("skipped:")) return "benign_skip";
+    if (payload.llm_status.startsWith("failed:")) return "ignored";
+  }
+  return "deciding";
+}
+
 /** Tolerant parse of a `fallback_order` payload array — non-string members are dropped, never thrown. */
 function parseStringArray(raw: unknown): string[] | null {
   if (!Array.isArray(raw)) return null;
@@ -2909,7 +2970,8 @@ function parseStringArray(raw: unknown): string[] | null {
  * ordering puts every space-form row before every ISO-form row WITHIN a shared
  * date, because `' ' < 'T'`. `datetime()` normalises both, so the ORDER BY goes
  * through it; the raw value is still what is RETURNED, so no timestamp is
- * silently reformatted for the operator.
+ * silently reformatted for the operator. `id` breaks a tie: rows of one run can
+ * share a second.
  */
 export function readInstanceRunSignals(
   component: string,
@@ -2919,10 +2981,13 @@ export function readInstanceRunSignals(
   const empty: CognitionRunSignals = {
     last_terminal_at: null,
     last_terminal_name: null,
+    last_terminal_is_skip: false,
     last_terminal_reason: null,
     last_terminal_detail: null,
     last_terminal_refused: null,
     last_terminal_fallback_order: null,
+    last_terminal_harness: null,
+    last_terminal_fell_through: null,
     last_run_started_refused: null,
     last_terminal_any_host_at: null,
     runs_today: 0,
@@ -2938,48 +3003,57 @@ export function readInstanceRunSignals(
 
     // BR-100: "this host" = the machine identity, column-tolerant.
     const mine = sameMachineSql(me, tableColumns(handle, "event_log").has("machine_id"));
-    const thisHost = handle
+    const rows = handle
       .prepare(
         `SELECT event_name, created_at, payload FROM event_log
           WHERE component = ? AND event_name IN (?, ?, ?)
             AND ${mine.sql}
-          ORDER BY datetime(created_at) DESC LIMIT 1`,
+          ORDER BY datetime(created_at) DESC, id DESC`,
       )
-      .get(component, ...terminals, ...mine.params) as
-      | { event_name: string; created_at: string; payload: string | null }
-      | undefined;
+      .iterate(component, ...terminals, ...mine.params) as IterableIterator<{
+      event_name: string;
+      created_at: string;
+      payload: string | null;
+    }>;
 
     // TD-447: parse the payload in JS, never `json_extract` in SQL — a malformed
     // row would throw inside withReadonlyBrain and degrade the WHOLE signal.
-    let reason: string | null = null;
-    let detail: string | null = null;
-    let refused: CognitionHarnessRefusal[] | null = null;
-    let fallbackOrder: string[] | null = null;
-    try {
-      const p = JSON.parse(thisHost?.payload ?? "{}") as Record<string, unknown>;
-      if (typeof p.reason === "string") reason = p.reason;
-      // The cognition engine writes `detail`; perception's extractor writes
-      // the same message under `error_message`.
-      const d = typeof p.detail === "string" ? p.detail : p.error_message;
-      if (typeof d === "string") detail = d;
-      // TD-475: BR-109's `refused[]` and the `cli_missing` `fallback_order` — the same
-      // JS-side parse block, never `json_extract` in SQL, for the same reason as above.
-      refused = parseRefusedArray(p.refused);
-      fallbackOrder = parseStringArray(p.fallback_order);
-    } catch {
-      /* malformed payload → all null; the digest is NOT degraded */
+    interface Terminal {
+      event_name: string;
+      created_at: string;
+      payload: Record<string, unknown>;
     }
+    let decider: Terminal | undefined;
+    let newestSkip: Terminal | undefined;
+    for (const row of rows) {
+      const terminal: Terminal = { ...row, payload: parsePayload(row.payload) };
+      const evidence = terminalEvidence(row.event_name, terminal.payload);
+      if (evidence === "deciding") {
+        decider = terminal;
+        break;
+      }
+      if (evidence === "benign_skip") newestSkip ??= terminal;
+    }
+    const isSkip = decider === undefined && newestSkip !== undefined;
+    decider ??= newestSkip;
+
+    const p = decider?.payload ?? {};
+    const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+    const reason = str(p.reason) ?? (isSkip ? str(p.llm_status) : null);
+    // The cognition engine writes `detail`; perception's extractor writes the
+    // same message under `error_message`.
+    const detail = str(p.detail) ?? str(p.error_message);
 
     // TD-475: the PAIRED `run_started.refused[]`, scoped to a `run_succeeded`/`run_failed`
     // terminal only — `run_skipped` reads its own payload directly, above. No `run_id` column
-    // exists on `event_log`; pairing is by ADJACENCY (`created_at <= thisHost.created_at`,
+    // exists on `event_log`; pairing is by ADJACENCY (`created_at <= decider.created_at`,
     // latest first), safe here because `run_started` and its terminal are written
     // synchronously in the same `runExtractor` call with nothing else able to write a
     // `run_started` for this instance in between.
     let runStartedRefused: CognitionHarnessRefusal[] | null = null;
     if (
-      thisHost !== undefined &&
-      (thisHost.event_name.endsWith(".run_succeeded") || thisHost.event_name.endsWith(".run_failed"))
+      decider !== undefined &&
+      (decider.event_name.endsWith(".run_succeeded") || decider.event_name.endsWith(".run_failed"))
     ) {
       const pairedStart = handle
         .prepare(
@@ -2987,17 +3061,12 @@ export function readInstanceRunSignals(
             WHERE component = ? AND event_name = ?
               AND ${mine.sql}
               AND datetime(created_at) <= datetime(?)
-            ORDER BY datetime(created_at) DESC LIMIT 1`,
+            ORDER BY datetime(created_at) DESC, id DESC LIMIT 1`,
         )
-        .get(component, `${eventPrefix}.run_started`, ...mine.params, thisHost.created_at) as
+        .get(component, `${eventPrefix}.run_started`, ...mine.params, decider.created_at) as
         | { payload: string | null }
         | undefined;
-      try {
-        const sp = JSON.parse(pairedStart?.payload ?? "{}") as Record<string, unknown>;
-        runStartedRefused = parseRefusedArray(sp.refused);
-      } catch {
-        runStartedRefused = null;
-      }
+      runStartedRefused = parseRefusedArray(parsePayload(pairedStart?.payload).refused);
     }
 
     const anyHost = handle
@@ -3018,12 +3087,15 @@ export function readInstanceRunSignals(
       .get(component, `${eventPrefix}.run_started`, ...mine.params) as { n: number };
 
     return {
-      last_terminal_at: thisHost?.created_at ?? null,
-      last_terminal_name: thisHost?.event_name ?? null,
+      last_terminal_at: decider?.created_at ?? null,
+      last_terminal_name: decider?.event_name ?? null,
+      last_terminal_is_skip: isSkip,
       last_terminal_reason: reason,
       last_terminal_detail: detail,
-      last_terminal_refused: refused,
-      last_terminal_fallback_order: fallbackOrder,
+      last_terminal_refused: parseRefusedArray(p.refused),
+      last_terminal_fallback_order: parseStringArray(p.fallback_order),
+      last_terminal_harness: str(p.harness),
+      last_terminal_fell_through: parseRefusedArray(p.fell_through),
       last_run_started_refused: runStartedRefused,
       last_terminal_any_host_at: anyHost?.created_at ?? null,
       runs_today: today.n,

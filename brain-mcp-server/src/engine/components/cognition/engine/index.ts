@@ -12,7 +12,8 @@
  *      run_skipped(cli_missing | harness_refused, BR-109)
  *   6. the PROMPT-INJECTION WRAP — wrap the instance's user prompt in an
  *      untrusted-content envelope before the isolated LLM call
- *   7. the TIMEOUT           — config.timeout_ms, enforced by the backend exec
+ *   7. the TIMEOUT           — config.timeout_ms, one deadline for the whole run,
+ *      also when an auth failure moves it to the next harness (TD-471)
  *   8. the LIFECYCLE EVENTS   — exactly one terminal event per run (TD-074)
  *   9. AUTO-PUSH             — fire-and-forget replication after a successful run
  *
@@ -30,13 +31,22 @@ import type {
   CognitionInstance,
   ExtractorArgs,
   ExtractorResult,
+  ExtractorHarness,
   ExtractorPrompt,
+  HarnessPreflight,
+  HarnessRunFacts,
   ResolvedBackend,
 } from '../types.js';
 import { makeRunEmitter } from '../lifecycle.js';
 import { evaluateBudget } from '../budget.js';
-import { resolveBackend, type LlmExtractorGlobalConfig } from '../backend/env.js';
+import {
+  authFallbackCandidates,
+  extractorModel,
+  resolveBackend,
+  type LlmExtractorGlobalConfig,
+} from '../backend/env.js';
 import { preflightHarness } from '../backend/preflight.js';
+import { harnessRunFacts, runWithAuthFallback } from '../backend/auth-fallback.js';
 import { runBackend, type BackendRunResult } from '../backend/index.js';
 
 // re-export the global-config type so callers depend on `engine` not deep paths
@@ -51,7 +61,7 @@ export type { LlmExtractorGlobalConfig } from '../backend/env.js';
  * implementations; tests inject stubs to exercise every gate/path without a CLI.
  */
 export interface RunExtractorDeps {
-  /** Global `llm_extractor` config (harness default + fallback order). */
+  /** Global `llm_extractor` config (harness default, fallback order, model pins). */
   globalConfig?: LlmExtractorGlobalConfig;
   /** Resolve which harness CLI to run (default: the real 4-layer chain + the BR-109 preflight). */
   resolveBackend?: (instance: CognitionInstance) => ResolvedBackend;
@@ -60,7 +70,10 @@ export interface RunExtractorDeps {
     harness: ResolvedBackend['harness'],
     prompt: ExtractorPrompt,
     timeoutMs: number,
+    opts?: { model?: string },
   ) => Promise<BackendRunResult>;
+  /** Is a harness usable? Asked at selection and again after an auth failure (default: the BR-109 preflight). */
+  preflight?: (harness: ExtractorHarness, opts: { model?: string }) => HarnessPreflight;
   /**
    * Whether a session is "cold" (booted/active within the grace) right now. When
    * true and not forced, the run is skipped (cold-start gate). Defaults to a
@@ -232,23 +245,30 @@ export async function runExtractor<TContext, TCandidate>(
 
   // BACKEND RESOLUTION — pick + preflight the harness (BR-109). None usable →
   // cli_missing when every refusal is a missing CLI, else harness_refused.
+  const globalConfig = deps.globalConfig ?? {};
+  const modelOpts = (h: ExtractorHarness): { model?: string } => {
+    const model = extractorModel(globalConfig, h);
+    return model === undefined ? {} : { model };
+  };
+  const preflight = (h: ExtractorHarness): HarnessPreflight =>
+    (deps.preflight ?? preflightHarness)(h, modelOpts(h));
   const resolve =
     deps.resolveBackend ??
     ((inst: CognitionInstance) =>
-      resolveBackend(deps.globalConfig ?? {}, inst.id, inst.config.harness, deps.env ?? process.env, (h) =>
-        preflightHarness(h),
-      ));
-  const backend = resolve(instance);
-  const refused = backend.refused ?? [];
-  if (backend.harness === null) {
+      resolveBackend(globalConfig, inst.id, inst.config.harness, deps.env ?? process.env, preflight));
+  const selected = resolve(instance);
+  const first = selected.harness;
+  const refused = selected.refused ?? [];
+  if (first === null) {
     return refused.some((r) => r.reason !== 'cli_missing')
-      ? skip('harness_refused', { fallback_order: backend.fallback_order, refused })
-      : skip('cli_missing', { fallback_order: backend.fallback_order });
+      ? skip('harness_refused', { fallback_order: selected.fallback_order, refused })
+      : skip('cli_missing', { fallback_order: selected.fallback_order });
   }
 
-  // From here a real run is happening — write run_started (consumes budget).
+  // From here a real run is happening — write run_started (consumes budget). It is
+  // written once, so a run that falls through still costs one budget unit.
   emitter.emit('run_started', {
-    harness: backend.harness,
+    harness: first,
     input_bytes: inputBytes,
     ...(refused.length > 0 ? { refused } : {}),
   });
@@ -257,22 +277,33 @@ export async function runExtractor<TContext, TCandidate>(
   const rawPrompt = instance.promptBuilder(ctx);
   const wrapped = wrapForInjection(rawPrompt);
 
-  // RUN the isolated LLM call (timeout owned here via config.timeout_ms).
-  const runBk = deps.runBackend ?? ((h, p, t) => runBackend(h!, p, t));
+  // RUN the isolated LLM call (timeout owned here via config.timeout_ms). An
+  // auth_error moves the run to the next usable harness (TD-471).
+  const runBk = deps.runBackend ?? ((h, p, t, o) => runBackend(h!, p, t, o));
   let backendResult: BackendRunResult;
+  let facts: HarnessRunFacts;
   try {
-    backendResult = await runBk(backend.harness, wrapped, instance.config.timeout_ms);
+    const run = await runWithAuthFallback({
+      first,
+      candidates: authFallbackCandidates(globalConfig, selected.fallback_order, first),
+      timeoutMs: instance.config.timeout_ms,
+      run: (h, remainingMs) => runBk(h, wrapped, remainingMs, modelOpts(h)),
+      preflight,
+    });
+    backendResult = run.result;
+    facts = harnessRunFacts(run);
   } catch (err) {
     return fail(
       'backend_error',
       { error_message: err instanceof Error ? err.message.slice(0, 300) : String(err) },
-      backend,
+      selected,
     );
   }
+  const backend: ResolvedBackend = { ...selected, harness: facts.harness };
 
   if (!backendResult.ok) {
     // The backend already classifies the failure (timeout/non_zero_exit/...).
-    return fail(backendResult.fail_reason ?? 'backend_error', { detail: backendResult.detail }, backend);
+    return fail(backendResult.fail_reason ?? 'backend_error', { detail: backendResult.detail, ...facts }, backend);
   }
 
   // PARSE (instance-owned). Zero candidates is AMBIGUOUS: it may be a MALFORMED
@@ -287,13 +318,13 @@ export async function runExtractor<TContext, TCandidate>(
       ? instance.isMalformedResponse(backendResult.text)
       : true;
     if (malformed) {
-      return fail('parse_error', { response_bytes: backendResult.text.length }, backend);
+      return fail('parse_error', { response_bytes: backendResult.text.length, ...facts }, backend);
     }
     // VALID EMPTY — a successful run that legitimately persisted zero candidates.
     // Return BEFORE the persist loop so the `persisted === 0 → db_error` guard
     // below is never reached for a valid-empty run.  <-- KEY db_error interaction
     emitter.emit('run_succeeded', {
-      harness: backend.harness,
+      ...facts,
       persisted: 0,
       parsed: 0,
       persist_errors: 0,
@@ -317,11 +348,11 @@ export async function runExtractor<TContext, TCandidate>(
   }
 
   if (persisted === 0) {
-    return fail('db_error', { parsed: candidates.length }, backend);
+    return fail('db_error', { parsed: candidates.length, ...facts }, backend);
   }
 
   emitter.emit('run_succeeded', {
-    harness: backend.harness,
+    ...facts,
     persisted,
     parsed: candidates.length,
     persist_errors: candidates.length - persisted,

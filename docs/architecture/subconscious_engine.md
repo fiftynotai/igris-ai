@@ -88,10 +88,20 @@ lifecycle event and returns:
    the SAME resolver the builder uses for `--model`)). A run on a fallback
    harness carries the same `refused` array on `run_started`.
 
+An `auth_error` moves the run to the next usable harness (TD-471,
+`cognition/backend/auth-fallback.ts`); no other failure does. A non-empty
+`llm_extractor.fallback_order` is the closed list for that move, and a malformed one
+allows only the known names in it; a `config.json` that exists but cannot be used
+allows none. The run keeps one `run_started`, one budget unit and one deadline; a next
+harness needs at least 10 percent of it. See `docs/COGNITION.md`, "when a
+login fails".
+
 Past the gates, the engine writes `run_started` (consuming budget), runs the isolated
 LLM call, persists candidates via the instance's `persistCandidate`, and writes
 exactly one terminal event: `run_succeeded` (with `persisted` count) or `run_failed`
-(with `reason`, plus `detail` when the backend classified it). The one-terminal-event-per-run
+(with `reason`, plus `detail` when the backend classified it). A terminal event after
+the LLM call also names the `harness` that produced the result, plus `fell_through` and
+`refused` when an auth failure moved the run on; `backend_error` carries none of these. The one-terminal-event-per-run
 invariant (TD-074) is enforced in the lifecycle emitter so a run can never double-report
 nor surface as stuck-RUNNING.
 
@@ -103,7 +113,7 @@ chars; `(http N)` appended when the envelope named a status), secret-shape scrub
 `build_context_error`, `backend_error`, `parse_error` and `db_error`; `response_bytes`
 accompanies `parse_error` ONLY. Since **TD-447** a claude `{type:"result", is_error:true}`
 envelope — the CLI reporting an API or auth failure INSIDE its JSON with exit 1 — is
-classified `api_error` (or `auth_error` on 401/403 or an authentication message) BEFORE
+classified `api_error` (or `auth_error` for a failed login) BEFORE
 text extraction, so it never reaches an instance parser and is never `parse_error`.
 Since **BR-109** every harness is read on the channel its CLI actually reports failure
 on, before text extraction: codex's JSONL `turn.failed` / `error` events, opencode's stderr
@@ -112,7 +122,7 @@ non-zero exit whose stderr rejects an argument (`cli_incompatible`). (gemini's l
 classifier — the vendor tier refusal and its exit codes — is retired by **TD-474**:
 gemini is refused before any spawn, so no current harness produces `account_unsupported`;
 the value stays in the vocabulary for recorded runs.) One classifier names
-the reason (`auth_error`, `model_unsupported`, else `api_error`); the per-CLI table is in
+the reason (`auth_error`, `model_unsupported`, else `api_error`); its rules and the per-CLI table are in
 `docs/COGNITION.md`. Perception's legacy path carries every backend class at BOTH of its
 scopes: the extractor (`perception/extractors/llm_via_claude_code.ts`) writes them as
 `perception.run_failed`'s `reason`, and the runner (`perception/runner.ts`) maps that
@@ -132,6 +142,8 @@ per-instance namespace `cognition.subconscious`:
 - `cognition.subconscious.run_failed` (`payload.reason` from the vocabulary above;
   `payload.detail` for backend-classified failures; `payload.response_bytes` for
   `parse_error` only)
+- both of these also carry `payload.harness`, and `payload.fell_through` /
+  `payload.refused` after an auth failure (TD-471)
 - `cognition.subconscious.run_skipped` (`payload.reason`; `budget` adds `used_today`/`budget`)
 
 Observe them with `igris_event_log component='cognition.subconscious'` or a direct
@@ -933,7 +945,8 @@ path wins where both set a key; the legacy `subconscious.enabled` stays grep-abl
   "subconscious": { "enabled": false },          // legacy top-level — resolver fallback + grep anchor
   "llm_extractor": {                               // the shared cognition-backend harness selector
     "harness": "claude",
-    "fallback_order": ["claude", "codex", "antigravity"]
+    "fallback_order": ["claude", "codex", "antigravity"],  // also the closed list after an auth failure
+    "models": { "codex": "gpt-6-luna" }            // optional model per harness; absent = its own default
   },
   "cognition": {
     "perception": { "enabled": true },

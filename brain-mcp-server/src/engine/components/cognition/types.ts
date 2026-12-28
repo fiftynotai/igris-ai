@@ -77,7 +77,8 @@ export type ExtractorHarnessSelection = ExtractorHarness | typeof RETIRED_GEMINI
  * (`backend/opencode-model.ts#resolveOpencodeModel`) — a missing local model
  * catalog, and no oauth-backed model to run with. Unlike `harness_retired` they
  * are not permanent: the next `opencode models` / `opencode auth login` run can
- * clear either.
+ * clear either. `no_time_left` (TD-471) is about the run, not the harness: too
+ * little of its timeout was left to try another harness after an auth failure.
  */
 export type HarnessRefusalReason =
   | 'cli_missing'
@@ -85,16 +86,36 @@ export type HarnessRefusalReason =
   | 'not_logged_in'
   | 'harness_retired'
   | 'no_model_catalog'
-  | 'no_subscription_model';
+  | 'no_subscription_model'
+  | 'no_time_left';
 
 /** A selection preflight verdict: usable, or refused with a named reason. */
 export type HarnessPreflight = { usable: true } | { usable: false; reason: HarnessRefusalReason; detail: string };
 
-/** One refused harness, as `run_started` / `run_skipped` carry it. */
+/** One refused harness, as `run_started` / `run_skipped` carry it, and a terminal event after an auth walk (TD-471). */
 export interface HarnessRefusal {
   harness: ExtractorHarnessSelection;
   reason: HarnessRefusalReason;
   detail: string;
+}
+
+/** One harness that failed authentication before the run moved to the next one (TD-471). */
+export interface FellThrough {
+  harness: ExtractorHarness;
+  reason: 'auth_error';
+  /** The CLI's own message, already scrubbed by `runBackend`. */
+  detail: string;
+}
+
+/**
+ * Which harness produced a run's result, as every terminal event after the LLM
+ * call carries it (TD-471). The two lists are absent when empty.
+ */
+export interface HarnessRunFacts {
+  harness: ExtractorHarness;
+  fell_through?: FellThrough[];
+  /** Harnesses that the walk after an auth failure passed over. */
+  refused?: HarnessRefusal[];
 }
 
 /**
@@ -191,7 +212,7 @@ export interface ExtractorResult {
   skip_reason?: string;
   /** Set when outcome==='failed' — e.g. 'timeout' | 'parse_error' | 'non_zero_exit' | 'spawn_error' | 'api_error' | 'auth_error' | 'model_unsupported' | 'cli_incompatible' | 'account_unsupported'. */
   fail_reason?: string;
-  /** The resolved backend (which harness, the fallback order) — for observability. */
+  /** The resolved backend: the harness that produced the result, and the fallback order. */
   backend?: ResolvedBackend;
   /** Raw count of candidates the instance parsed before persistence (for tests). */
   parsed?: number;

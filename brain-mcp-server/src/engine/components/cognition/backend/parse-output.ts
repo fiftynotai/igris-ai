@@ -113,15 +113,19 @@ export interface CliFailure {
 
 /** A claude result envelope that reports a failure instead of an answer (TD-447). */
 export interface ClaudeErrorEnvelope {
-  /** `auth_error` when status / terminal_reason / message indicate authentication; else `api_error`. */
+  /** `auth_error` when `classifyCliError` names a login failure; else `api_error`. */
   kind: 'api_error' | 'auth_error';
   /** The CLI's own message (first 200 chars) + ` (http N)` when `api_error_status` is present. */
   detail: string;
 }
 
 const AUTH_SIGNAL = /authenticat|oauth|\/login|unauthori[sz]ed|not logged in|token refresh|refresh token|expired token/i;
+const LIMIT_SIGNAL = /rate.?limit|usage.?limit|too many requests|quota|overloaded|\b(429|529)\b/i;
 const MODEL_SIGNAL =
   /\bmodels?\b[^.]{0,120}\b(requires a newer version|not supported|unsupported|does not exist|not found|not available|is unknown)\b/i;
+/** A 4xx or 5xx status in the text, other than 400, 401 and 403. opencode reports its status only this way. */
+const OTHER_STATUS =
+  /(?:failed|error|status|code|http)(?: with)?[\s:="(]{1,3}(?:4(?!0[013])|5)\d\d\b|\b(?:4(?!0[013])|5)\d\d (?:Not Found|Request Timeout|Conflict|Internal Server Error|Not Implemented|Bad Gateway|Service Unavailable|Gateway Time-?out)\b/i;
 const UNKNOWN_ARG = /unknown (argument|option)s?|unexpected argument|unrecognized (argument|option)/i;
 const ESC = String.fromCharCode(27);
 const ANSI = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]|${ESC}\\][^${ESC}\\u0007]*(?:\\u0007|${ESC}\\\\)`, 'g');
@@ -147,21 +151,36 @@ export function scrubSecrets(s: string): string {
 }
 
 /**
- * Name a CLI error: 401/403 or an auth phrase (or a bare 401/403 in a one-line
- * message with no status) → `auth_error`; else a model code or a model +
- * unsupported phrase → `model_unsupported`; else `api_error`.
+ * Name a CLI error. Only `auth_error` sends the prompt to another vendor (TD-471),
+ * so a status or a usage limit that names another fault wins over auth words. The
+ * rules, in order:
+ *
+ * 1. 401 → `auth_error`.
+ * 2. Words of a usage limit → never `auth_error`.
+ * 3. 403 → `auth_error`, unless the error code names a model or the message says
+ *    that a model is not served (`MODEL_SIGNAL`).
+ * 4. No status, or 400: an auth phrase → `auth_error`; with no status, also a bare
+ *    401/403 in a one-line message. A text that names another status
+ *    (`OTHER_STATUS`: `Token refresh failed: 500`) counts as having that status.
+ *
+ * Else a model code or a model + unsupported phrase → `model_unsupported`; else
+ * `api_error`.
  */
 export function classifyCliError(e: { status?: number; code?: string; message: string }): CliFailure & {
   kind: 'api_error' | 'auth_error' | 'model_unsupported';
 } {
   const message = stripAnsi(e.message);
   const code = e.code ?? '';
+  const text = `${code} ${message}`;
+  const modelText = /model/i.test(code) || MODEL_SIGNAL.test(message);
+  const noStatus = e.status === undefined && !OTHER_STATUS.test(message);
   const auth =
     e.status === 401 ||
-    e.status === 403 ||
-    AUTH_SIGNAL.test(`${code} ${message}`) ||
-    (e.status === undefined && !message.includes('\n') && /\b40[13]\b/.test(message));
-  const model = !auth && (/model/i.test(code) || MODEL_SIGNAL.test(message));
+    (!LIMIT_SIGNAL.test(text) &&
+      ((e.status === 403 && !modelText) ||
+        ((noStatus || e.status === 400) && AUTH_SIGNAL.test(text)) ||
+        (noStatus && !message.includes('\n') && /\b40[13]\b/.test(message))));
+  const model = !auth && modelText;
   return {
     kind: auth ? 'auth_error' : model ? 'model_unsupported' : 'api_error',
     // Message FIRST (the health surface renders its first sentence); the status survives the cut.

@@ -63,7 +63,7 @@ import {
   DEFAULT_SUBCONSCIOUS_CONFIG,
   type SubconsciousConfig,
 } from './types.js';
-import type { LlmExtractorGlobalConfig } from '../cognition/engine/index.js';
+import { readLlmExtractorConfig, type LlmExtractorGlobalConfig } from '../cognition/backend/env.js';
 
 /** The well-known name used to detect an existing schedule on init. */
 const SCHEDULE_NAME = 'subconscious_engine';
@@ -136,14 +136,11 @@ export function resolveSubconsciousConfig(
 
 /**
  * Resolve the global `llm_extractor` config section (FR-118) — the shared
- * cognition-backend harness default + fallback order. Absent/malformed yields
- * `{}` (the backend defaults the harness to `'claude'`). Mirrors perception's
- * `resolveLlmExtractorGlobalConfig`.
+ * cognition-backend harness default + fallback order. Synapse and janitor use it
+ * too; perception has the same function in its own module.
  */
-export function resolveLlmExtractorGlobalConfig(
-  config: Record<string, unknown> = readIgrisConfig(),
-): LlmExtractorGlobalConfig {
-  return (asObject(config.llm_extractor) as LlmExtractorGlobalConfig) ?? {};
+export function resolveLlmExtractorGlobalConfig(): LlmExtractorGlobalConfig {
+  return readLlmExtractorConfig();
 }
 
 export function createSubconsciousComponent(): BrainComponent {

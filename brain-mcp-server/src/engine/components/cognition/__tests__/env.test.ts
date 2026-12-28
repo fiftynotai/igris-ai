@@ -21,12 +21,15 @@
  * @module engine/components/cognition/__tests__/env.test
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   subscriptionOnlyEnv,
   resolveHarness,
   resolveBackend,
   isExtractorHarnessSelection,
+  probeOrder,
+  authFallbackCandidates,
+  extractorModel,
   GEMINI_RETIRED_DETAIL,
   type LlmExtractorGlobalConfig,
 } from '../backend/env.js';
@@ -531,5 +534,78 @@ describe('resolveBackend — gemini is refused LOUDLY and statically (TD-474)', 
     expect(isExtractorHarnessSelection('claude')).toBe(true);
     expect(isExtractorHarnessSelection('bogus')).toBe(false);
     expect((ALL_EXTRACTOR_HARNESSES as readonly ExtractorHarnessSelection[]).includes('gemini')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// TD-471 — the harnesses an auth failure may move to, and the model pin
+// ---------------------------------------------------------------------------
+
+describe('probeOrder and authFallbackCandidates (TD-471)', () => {
+  it('probeOrder: the chosen one, the configured order, then the rest, each once', () => {
+    expect(probeOrder({ fallback_order: ['opencode', 'codex'] }, 'codex')).toEqual(['codex', 'opencode', 'claude', 'antigravity']);
+    expect(probeOrder({}, 'claude')).toEqual([...ALL_EXTRACTOR_HARNESSES]);
+  });
+
+  it.each([
+    ['unset', {}, ['claude', 'opencode', 'antigravity']],
+    ['empty', { fallback_order: [] }, ['claude', 'opencode', 'antigravity']],
+    ['["codex","claude"]', { fallback_order: ['codex', 'claude'] }, ['claude']],
+    ['["codex"]', { fallback_order: ['codex'] }, []],
+    ['only unknown names', { fallback_order: ['bogus'] }, []],
+  ] as Array<[string, LlmExtractorGlobalConfig, ExtractorHarnessSelection[]]>)(
+    'fallback_order %s limits the walk after codex',
+    (_label, global, expected) => {
+      expect(authFallbackCandidates(global, probeOrder(global, 'codex'), 'codex')).toEqual(expected);
+    },
+  );
+
+  // A malformed limit must not mean "no limit": the prompt would go to a vendor
+  // that the operator tried to exclude.
+  it.each([
+    ['codex', []],
+    ['', []],
+    [false, []],
+    [{ codex: true }, []],
+    [['bogus'], []],
+    [[null], []],
+    [['codex', 'clade'], []],
+    [['codex', 'clade', 'claude'], ['claude']],
+  ] as Array<[unknown, ExtractorHarnessSelection[]]>)('a malformed fallback_order %j allows only the valid names in it, and is logged', (raw, expected) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const global = { fallback_order: raw } as LlmExtractorGlobalConfig;
+    expect(authFallbackCandidates(global, probeOrder(global, 'codex'), 'codex')).toEqual(expected);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0][0]).toContain(`fallback_order must be a list of known harnesses, got ${JSON.stringify(raw)}`);
+    error.mockRestore();
+  });
+
+  it.each([undefined, null, [], ['codex', 'claude'], ['gemini']])('fallback_order %j is valid and is not logged', (raw) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const global = { fallback_order: raw } as LlmExtractorGlobalConfig;
+    authFallbackCandidates(global, probeOrder(global, 'codex'), 'codex');
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('fallback_order null is the same as unset', () => {
+    const global = { fallback_order: null } as unknown as LlmExtractorGlobalConfig;
+    expect(authFallbackCandidates(global, probeOrder(global, 'codex'), 'codex')).toEqual(['claude', 'opencode', 'antigravity']);
+  });
+
+  it('a harness that comes before the one that ran is not tried again', () => {
+    expect(authFallbackCandidates({}, ['claude', 'codex', 'opencode'], 'codex')).toEqual(['opencode']);
+  });
+});
+
+describe('extractorModel (TD-471)', () => {
+  it('reads the pin of that harness only', () => {
+    const global: LlmExtractorGlobalConfig = { models: { codex: 'gpt-6-luna' } };
+    expect(extractorModel(global, 'codex')).toBe('gpt-6-luna');
+    expect(extractorModel(global, 'claude')).toBeUndefined();
+  });
+
+  it.each([undefined, null, 'gpt-6-luna', { codex: '' }, { codex: ' ' }, { codex: 7 }])('models %j → no pin', (models) => {
+    expect(extractorModel({ models } as unknown as LlmExtractorGlobalConfig, 'codex')).toBeUndefined();
   });
 });

@@ -727,8 +727,9 @@ Investigate: tail ~/.igris/projects/{project}/session/perception_extract.log
 ```
 
 Suppression rules (do NOT render the WARNING when):
-- Latest event is `'perception.run_skipped'` — skipping is normal (60s
-  min-window, bytes gate, disabled gate).
+- Latest event is `'perception.run_skipped'` — a gate stopped the run (60s
+  min-window, bytes gate, disabled gate), or its harness is missing or
+  retired, which §4.10 reports.
 - Latest event is `'perception.run_started'` with no terminal event yet
   (in-flight run; /scan handles the "stuck RUNNING" surface).
 - A `'perception.run_succeeded'` row exists with `created_at` newer than

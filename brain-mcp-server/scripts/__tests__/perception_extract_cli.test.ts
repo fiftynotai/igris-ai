@@ -529,10 +529,8 @@ describe('main', () => {
   it('processes a non-empty transcript and truncates the inbox on success', async () => {
     // Plain-text transcript (parseTranscript falls back to single user event).
     // Note: the default config has extractor_llm_enabled=true (Phase 2 flips
-    // the default), but the LLM extractor selected by selectLlmExtractor()
-    // resolves to noopLlmExtractor when claude CLI is not on PATH OR when the
-    // env disables it. To exercise the full path independent of CLI presence,
-    // we set IGRIS_PERCEPTION_LLM_ENABLED=0 which forces the noop extractor.
+    // the default), and selectLlmExtractor() depends on the CLIs on PATH. To exercise the full path independent of CLI presence,
+    // we set IGRIS_PERCEPTION_LLM_ENABLED=0 which stops the run at the gate.
     const tp = tempPath('content-transcript');
     fs.writeFileSync(tp, 'just a plain blob — no LEARNED markers');
     cleanupFiles.push(tp);
@@ -563,6 +561,26 @@ describe('main', () => {
       } else {
         process.env.IGRIS_PERCEPTION_LLM_ENABLED = prevEnv;
       }
+    }
+  });
+
+  it('passes the llm_extractor section to the extractor, so its fallback_order limits this path too (TD-471)', async () => {
+    const section = { harness: 'codex', fallback_order: ['codex'] };
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'td471-cli-'));
+    fs.mkdirSync(path.join(tmpHome, '.igris'));
+    fs.writeFileSync(path.join(tmpHome, '.igris', 'config.json'), JSON.stringify({ llm_extractor: section }));
+    const tp = tempPath('section-transcript');
+    fs.writeFileSync(tp, 'X'.repeat(2000));
+    const inbox = tempPath('inbox-section');
+    cleanupFiles.push(tp, inbox);
+    mockedSelectLlmExtractor.mockClear();
+    vi.stubEnv('HOME', tmpHome);
+    try {
+      expect(await main(['node', 'script.ts', '--project', 'p', '--transcript-path', tp, '--inbox-path', inbox])).toBe(0);
+      expect(mockedSelectLlmExtractor.mock.calls.map(([, , globalConfig]) => globalConfig)).toEqual([section]);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(tmpHome, { recursive: true, force: true });
     }
   });
 

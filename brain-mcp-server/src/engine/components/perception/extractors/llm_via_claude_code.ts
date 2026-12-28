@@ -31,20 +31,32 @@
  */
 
 import {
+  authFallbackCandidates,
+  extractorModel,
   isHarnessCliAvailable,
+  probeOrder,
   resolveHarness,
   GEMINI_RETIRED_DETAIL,
   type LlmExtractorGlobalConfig,
 } from '../../cognition/backend/env.js';
+import { harnessRunFacts, runWithAuthFallback } from '../../cognition/backend/auth-fallback.js';
 import { runBackend } from '../../cognition/backend/index.js';
-import { RETIRED_GEMINI_HARNESS, type ExtractorHarness, type ExtractorPrompt } from '../../cognition/types.js';
+import { preflightHarness } from '../../cognition/backend/preflight.js';
+import {
+  RETIRED_GEMINI_HARNESS,
+  type ExtractorHarness,
+  type ExtractorHarnessSelection,
+  type ExtractorPrompt,
+  type HarnessRefusal,
+  type HarnessRunFacts,
+} from '../../cognition/types.js';
 import type {
   PerceptionCandidate,
   PerceptionCategory,
   PerceptionExtractorConfig,
   TranscriptEvent,
 } from '../types.js';
-import type { PerceptionEventName } from '../events.js';
+import type { PerceptionEventName, RunSkippedReason } from '../events.js';
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -75,7 +87,7 @@ export type LlmExtractor = (
  * logger.
  *
  * The optional `onEvent` callback (TD-074) lets the extractor surface a
- * structured lifecycle event (typically `perception.run_failed`) without
+ * structured lifecycle event (`perception.run_failed` or `run_skipped`) without
  * holding a DB handle directly. The runner injects a closure that calls
  * `writePerceptionEvent(db, name, payload)`.
  */
@@ -84,9 +96,15 @@ export interface ExtractorLogger {
   warn: (msg: string) => void;
   /**
    * Optional structured event sink. The runner threads this in so the
-   * extractor can record backend failures as `perception.run_failed` rows.
+   * extractor can record backend failures as `perception.run_failed` rows, and a
+   * harness that cannot run as `perception.run_skipped`.
    */
   onEvent?: (name: PerceptionEventName, payload: Record<string, unknown>) => void;
+  /**
+   * Called once per LLM run, before any `onEvent`, with the harness that
+   * produced the result and the ones that failed authentication (TD-471).
+   */
+  onHarnessRun?: (facts: HarnessRunFacts) => void;
 }
 
 const NULL_LOGGER: ExtractorLogger = { info: () => {}, warn: () => {} };
@@ -96,11 +114,23 @@ const NULL_LOGGER: ExtractorLogger = { info: () => {}, warn: () => {} };
 // ---------------------------------------------------------------------------
 
 /**
- * Default LLM extractor used when the master flag is off or no harness CLI is
- * present. Returns an empty array — the runner records the matching skip status
- * and persists nothing.
+ * LLM extractor for when the master flag is off. Returns an empty array; the
+ * runner's own gate has already recorded the skip.
  */
 export const noopLlmExtractor: LlmExtractor = async () => [];
+
+/**
+ * LLM extractor for when the chosen harness cannot run. It calls no model and
+ * reports that as `perception.run_skipped`: without it the runner would record a
+ * success, which hides an earlier failure in the health reading (TD-479).
+ */
+function refusedLlmExtractor(refusal: HarnessRefusal): LlmExtractor {
+  return async (_events, _ctx, log) => {
+    const reason: RunSkippedReason = refusal.reason === 'cli_missing' ? 'cli_missing' : 'harness_refused';
+    log?.onEvent?.('perception.run_skipped', { reason, refused: [refusal] });
+    return [];
+  };
+}
 
 // ---------------------------------------------------------------------------
 // LLM-output validator (hand-rolled — Zod overkill for 6 fields)
@@ -433,6 +463,10 @@ export interface BackendExtractorOptions {
   maxPromptBytes?: number;
   /** The harness CLI to run (default 'claude' — perception back-compat). */
   harness?: ExtractorHarness;
+  /** Harnesses to move to, in order, after an `auth_error` (TD-471). Default: none. */
+  candidates?: readonly ExtractorHarnessSelection[];
+  /** The model pin for a harness (TD-471). Default: no pin. */
+  modelFor?: (harness: ExtractorHarness) => string | undefined;
   /** Logger for diagnostic warnings (timeout, parse-fail). */
   log?: ExtractorLogger;
 }
@@ -455,6 +489,11 @@ export function makeBackendLlmExtractor(opts: BackendExtractorOptions = {}): Llm
   const maxCandidates = opts.maxCandidates ?? 10;
   const maxPromptBytes = opts.maxPromptBytes ?? DEFAULT_MAX_PROMPT_BYTES;
   const harness: ExtractorHarness = opts.harness ?? 'claude';
+  const candidates = opts.candidates ?? [];
+  const modelOpts = (h: ExtractorHarness): { model?: string } => {
+    const model = opts.modelFor?.(h);
+    return model === undefined ? {} : { model };
+  };
   const boundLog = opts.log ?? NULL_LOGGER;
 
   return async (events, ctx, perCallLog) => {
@@ -468,7 +507,16 @@ export function makeBackendLlmExtractor(opts: BackendExtractorOptions = {}): Llm
     const cappedUser = capPromptBytes(userPrompt, maxPromptBytes);
     const prompt: ExtractorPrompt = { system: systemPrompt, user: cappedUser };
 
-    const result = await runBackend(harness, prompt, timeoutMs);
+    const run = await runWithAuthFallback({
+      first: harness,
+      candidates,
+      timeoutMs,
+      run: (h, remainingMs) => runBackend(h, prompt, remainingMs, modelOpts(h)),
+      preflight: (h) => preflightHarness(h, modelOpts(h)),
+    });
+    const result = run.result;
+    const facts = harnessRunFacts(run);
+    log.onHarnessRun?.(facts);
 
     if (!result.ok) {
       const reason = backendFailReasonToPerception(result.fail_reason);
@@ -478,7 +526,7 @@ export function makeBackendLlmExtractor(opts: BackendExtractorOptions = {}): Llm
         log.onEvent?.('perception.run_failed', {
           reason,
           error_message: (result.detail ?? '').slice(0, 500),
-          harness,
+          ...facts,
         });
       }
       return [];
@@ -498,21 +546,24 @@ export function makeBackendLlmExtractor(opts: BackendExtractorOptions = {}): Llm
 
 /**
  * Resolve the LLM extractor used by the runner. Returns `noopLlmExtractor`
- * when (a) the master flag is off, or (b) no harness CLI is present on this
- * host. Otherwise returns a backend-backed extractor bound to the configured
- * timeout / max-candidates knobs and the resolved harness.
+ * when the master flag is off, and an extractor that only reports a skip when the
+ * chosen harness is retired or its CLI is missing. Otherwise returns a
+ * backend-backed extractor bound to the configured timeout / max-candidates knobs
+ * and the resolved harness.
  *
  * Perception's default harness stays `claude` (back-compat). The harness is
  * resolved via the shared 4-layer chain (`resolveHarness`) so a global
- * `llm_extractor.harness` / env override is honoured; absence of any usable CLI
- * yields the noop (the runner records the skip).
+ * `llm_extractor.harness` / env override is honoured.
  *
  * TD-474: `resolveHarness` recognizes the retired `gemini` token so an operator
- * naming it in `llm_extractor.harness` is never silently ignored. Perception has
- * no fallback order of its own (unlike `resolveBackend`'s walk), so a chosen
- * `gemini` is refused LOUDLY here — logged, never passed to
+ * naming it in `llm_extractor.harness` is never silently ignored. Perception does
+ * not walk to another harness when the chosen one is retired or missing, so a
+ * chosen `gemini` is refused LOUDLY here — logged, never passed to
  * `isHarnessCliAvailable`/`makeBackendLlmExtractor` (whose `harness` param stays
  * the unwidened `ExtractorHarness` — the retired token can never reach a spawn).
+ *
+ * TD-471: an `auth_error` during the run does move on, to the harnesses that
+ * `authFallbackCandidates` allows, as in the engine.
  */
 export function selectLlmExtractor(
   config: PerceptionExtractorConfig,
@@ -528,17 +579,19 @@ export function selectLlmExtractor(
   const harness = resolveHarness(globalConfig, 'perception', null);
   if (harness === RETIRED_GEMINI_HARNESS) {
     log.warn(`llm_extractor: harness_retired — ${GEMINI_RETIRED_DETAIL}`);
-    return noopLlmExtractor;
+    return refusedLlmExtractor({ harness, reason: 'harness_retired', detail: GEMINI_RETIRED_DETAIL });
   }
   if (!isHarnessCliAvailable(harness)) {
-    log.info(`llm_extractor: ${harness} CLI not on PATH — using noop`);
-    return noopLlmExtractor;
+    log.info(`llm_extractor: ${harness} CLI not on PATH — its runs are skipped`);
+    return refusedLlmExtractor({ harness, reason: 'cli_missing', detail: `the ${harness} CLI is not on PATH` });
   }
   return makeBackendLlmExtractor({
     timeoutMs: config.llm_timeout_ms,
     maxCandidates: config.llm_max_candidates,
     maxPromptBytes: resolveMaxPromptBytes(),
     harness,
+    candidates: authFallbackCandidates(globalConfig, probeOrder(globalConfig, harness), harness),
+    modelFor: (h) => extractorModel(globalConfig, h),
     log,
   });
 }

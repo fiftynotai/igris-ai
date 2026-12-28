@@ -909,7 +909,7 @@ export interface CognitionInstanceHealth {
   status: CognitionStatus;
   /** One operator-readable sentence explaining the verdict. Rendered verbatim. */
   reason: string;
-  /** Latest terminal event on THIS host. */
+  /** The event on THIS host that decided `status`; a later benign skip does not move it (TD-479). */
   last_run_at: string | null;
   last_outcome: string | null;
   /** Latest terminal on ANY host — `event_log` syncs, so this can disagree. */

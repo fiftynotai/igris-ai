@@ -44,7 +44,8 @@ const SOLE_AUTH_STORE: Partial<Record<ExtractorHarness, string>> = {
  * back to a built-in snapshot missing current subscription models. */
 const OPENCODE_CATALOG_FILES = ['.cache/opencode/models.json', '.cache/opencode/version'] as const;
 
-const _preflight = new Map<ExtractorHarness, HarnessPreflight>();
+// Keyed by harness and model: the opencode verdict and the builder's flags depend on the pin.
+const _preflight = new Map<string, HarnessPreflight>();
 
 /** Clear the preflight cache (also run by `resetHarnessCliProbeCache`). */
 export function resetPreflightCache(): void {
@@ -57,14 +58,17 @@ export interface PreflightOptions {
   env?: NodeJS.ProcessEnv;
   /** `--help` deadline (default 10 s). */
   helpTimeoutMs?: number;
+  /** The model pin that the run will use (TD-471). */
+  model?: string;
 }
 
 /** Is `harness` usable as an extractor on this machine? Cached per process. */
 export function preflightHarness(harness: ExtractorHarness, opts: PreflightOptions = {}): HarnessPreflight {
-  const cached = _preflight.get(harness);
+  const key = `${harness} ${opts.model ?? ''}`;
+  const cached = _preflight.get(key);
   if (cached) return cached;
   const verdict = runPreflight(harness, opts);
-  _preflight.set(harness, verdict);
+  _preflight.set(key, verdict);
   return verdict;
 }
 
@@ -91,7 +95,7 @@ function runPreflight(harness: ExtractorHarness, opts: PreflightOptions): Harnes
         detail: `missing ${missing.map((rel) => `~/${rel}`).join(', ')} (run the opencode CLI once so it populates its model catalog)`,
       };
     }
-    const resolved = resolveOpencodeModel();
+    const resolved = resolveOpencodeModel(opts.model);
     if (!resolved.usable) {
       return { usable: false, reason: resolved.reason, detail: resolved.detail };
     }
@@ -103,7 +107,7 @@ function runPreflight(harness: ExtractorHarness, opts: PreflightOptions): Harnes
 function missingBuilderFlags(harness: ExtractorHarness, opts: PreflightOptions): string[] {
   let spawn: ExtractorSpawn;
   try {
-    spawn = buildExtractorSpawn(harness, { system: '', user: '' }, { env: opts.env ?? process.env });
+    spawn = buildExtractorSpawn(harness, { system: '', user: '' }, { env: opts.env ?? process.env, model: opts.model });
   } catch {
     return [];
   }

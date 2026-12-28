@@ -167,8 +167,10 @@ function buildCodexSpawn(prompt: ExtractorPrompt, opts: SpawnOptions, iso: Isola
  */
 function buildAgySpawn(prompt: ExtractorPrompt, opts: SpawnOptions, iso: IsolatedHome): ExtractorSpawn {
   const printTimeoutSec = Math.max(60, opts.printTimeoutSec ?? 120);
-  const args = ['--sandbox', '--print-timeout', `${printTimeoutSec}s`, '--print'];
+  const args = ['--sandbox', '--print-timeout', `${printTimeoutSec}s`];
   if (opts.model) args.push('--model', opts.model);
+  // Last, because `--print` takes the prompt as its next argument.
+  args.push('--print');
   return {
     bin: HARNESS_BIN.antigravity,
     args,

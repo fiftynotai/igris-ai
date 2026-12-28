@@ -275,6 +275,22 @@ describe('BR-110 — preflight refuses opencode with no oauth-backed model (no_s
   });
 });
 
+describe('TD-471 — the preflight checks the pinned model', () => {
+  it('A10: an opencode pin to a provider without an oauth login → no_subscription_model; no pin → usable', { timeout: 30_000 }, () => {
+    seedOpencodeSubscription(homedir());
+    const r = preflightHarness('opencode', { model: `${OPENCODE_METERED_PROVIDER}/fx` });
+    expect(r.usable === false && r.reason).toBe('no_subscription_model');
+    // A verdict for one pin is not reused for another.
+    expect(preflightHarness('opencode')).toEqual({ usable: true });
+  });
+
+  it('A10: a pin on codex adds -m to the flags that the help must list', { timeout: 30_000 }, () => {
+    const r = preflightHarness('codex', { model: 'gpt-6-luna' });
+    expect(r.usable === false && r.detail).toMatch(/: -m$/);
+    expect(preflightHarness('codex')).toEqual({ usable: true });
+  });
+});
+
 describe('TD-474 — the engine\'s DEFAULT resolver statically refuses a chosen gemini (R7)', () => {
   it('R7: chosen gemini is refused LOUDLY (reason harness_retired, detail names antigravity), claude runs, and run_started carries the refusal', { timeout: 30_000 }, async () => {
     const db = new Database(':memory:');

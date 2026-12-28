@@ -351,22 +351,23 @@ async function submitInternal(input: SubmitInput): Promise<SubmitOutput | { erro
   }
 
   // The submit pipeline does not call `runPerception` for the empty-events
-  // path, but if the LLM gate skipped the run (e.g. transcript below the
-  // bytes floor), surface that as a `run_skipped` so /scan can show it.
-  // Status enum from runner.ts: 'skipped:disabled' | 'skipped:bytes' |
-  // 'skipped:cost' | 'skipped:cli_missing'.
+  // path, but if the run was skipped (e.g. transcript below the bytes floor,
+  // or a harness that cannot run), surface that as a `run_skipped` so /scan
+  // can show it. `cli_missing` and `harness_refused` keep their name: health
+  // reads them as `blocked_harness` (TD-479).
   if (bus && typeof result.llm_status === 'string' && result.llm_status.startsWith('skipped:')) {
     const skipReason =
       result.llm_status === 'skipped:disabled'
         ? 'gate_disabled'
         : result.llm_status === 'skipped:bytes'
           ? 'gate_bytes'
-          : 'gate_disabled';
+          : result.llm_status.slice('skipped:'.length);
     bus.emit('perception.run_skipped', {
       project: input.project,
       reason: skipReason,
       llm_status: result.llm_status,
       trigger,
+      ...(result.refused ? { refused: result.refused } : {}),
     });
   }
 
@@ -399,6 +400,9 @@ async function submitInternal(input: SubmitInput): Promise<SubmitOutput | { erro
       deduped: result.deduped,
       llm_status: result.llm_status,
       trigger,
+      ...(result.harness ? { harness: result.harness } : {}),
+      ...(result.fell_through ? { fell_through: result.fell_through } : {}),
+      ...(result.refused ? { refused: result.refused } : {}),
     });
 
     // TD-086: roll-up bus mirror for cheap-dedup hits. The runner already

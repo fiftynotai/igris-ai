@@ -198,6 +198,15 @@ function writeConfig(cognition: Record<string, unknown>): void {
   );
 }
 
+/** The whole reason of an instance whose only row is the skip `what` at `at` (TD-479). */
+function skipOnly(what: string, at: string): string {
+  const floor = at.slice(0, 19).replace("T", " ");
+  return (
+    `no attempt ran on this host since ${floor} (the oldest retained row); ` +
+    `latest event is ${what} at ${at}, a skip, which is no evidence that the extractor works`
+  );
+}
+
 /** ISO timestamp N days before now. */
 function daysAgo(n: number): string {
   return new Date(Date.now() - n * 86_400_000).toISOString();
@@ -1143,20 +1152,20 @@ describe("a harness-refused run_skipped reads blocked_harness, and a fallback-su
     );
   });
 
-  it("D3 (benign-skip control) — run_skipped{reason:'cold_start'} stays ok, unchanged sentence", async () => {
+  it("D3 (benign-skip control) — run_skipped{reason:'cold_start'} stays ok, and the reason says that no attempt ran", async () => {
     const at = daysAgo(1);
     seedEvent("cognition.synapse", "cognition.synapse.run_skipped", at, HOST, { reason: "cold_start" });
     const row = pick(await digest(), "synapse");
     expect(row.status).toBe("ok");
-    expect(row.reason).toBe(`latest terminal event on this host is cognition.synapse.run_skipped at ${at}`);
+    expect(row.reason).toBe(skipOnly("cognition.synapse.run_skipped (cold_start)", at));
   });
 
-  it("D4 (existing-behavior control) — a run_skipped row with NO payload (pre-TD-447 shape) renders the legacy ok sentence byte-identically", async () => {
+  it("D4 (existing-behavior control) — a run_skipped row with NO payload (pre-TD-447 shape) stays ok, and the reason names no skip reason", async () => {
     const at = daysAgo(1);
     seedEvent("cognition.synapse", "cognition.synapse.run_skipped", at);
     const row = pick(await digest(), "synapse");
     expect(row.status).toBe("ok");
-    expect(row.reason).toBe(`latest terminal event on this host is cognition.synapse.run_skipped at ${at}`);
+    expect(row.reason).toBe(skipOnly("cognition.synapse.run_skipped", at));
   });
 
   it("D5 (AC-2, fallback-succeeded) — a run_started carrying refused[] followed by run_succeeded → ok, with a (fallback: …) hint", async () => {
@@ -1232,5 +1241,175 @@ describe("a harness-refused run_skipped reads blocked_harness, and a fallback-su
       `timeout: timeout after 300000ms. latest terminal event on this host is cognition.synapse.run_failed at ${t1}, with no later success`,
     );
     expect(row.reason).not.toContain("fallback:");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// TD-479 — a run that never called a model does not hide a failure
+// TD-471 — a run that moved to another harness names the one it left
+// ---------------------------------------------------------------------------
+
+describe("the newest real outcome decides the status, not the newest event (TD-479)", () => {
+  const AUTH = "Failed to authenticate: OAuth session expired and could not be refreshed";
+  const FAILED_AT = "2026-09-27 17:01:01";
+  const LATER = "2026-09-27 17:01:17";
+  const FAILING =
+    `auth_error: ${AUTH}. latest terminal event on this host is perception.run_failed at ${FAILED_AT}, with no later success`;
+
+  /** Seed one perception row; rows with the same time keep the order of the calls. */
+  const seed = (stage: string, at: string, payload?: Record<string, unknown> | string, host = HOST): void =>
+    seedEvent("perception", `perception.${stage}`, at, host, payload);
+  const seedFailure = (project: string, at = FAILED_AT): void =>
+    seed("run_failed", at, { project, reason: "auth_error", error_message: AUTH, harness: "claude" });
+  const perception = async (): Promise<CognitionInstanceHealth> => pick(await digest(), "perception");
+
+  beforeEach(() => {
+    seedSchema();
+    writeConfig({ perception: { enabled: true } });
+    seedInstance({
+      id: "perception",
+      component: "perception",
+      event_prefix: "perception",
+      gate_keys: ["cognition.perception.enabled"],
+    });
+  });
+
+  it("E1 — the 2026-09-27 sequence: three auth_error failures, then a min_window_guard skip → failing, with the failure's reason", async () => {
+    for (const project of ["moca-ai-agent", "fifty-agent-sdk", "igris-ai"]) seedFailure(project);
+    seed("run_skipped", LATER, { project: "moca-ai-agent", reason: "min_window_guard" });
+    const row = await perception();
+    expect(row.status).toBe("failing");
+    expect(row.reason).toBe(FAILING);
+    expect(row.last_run_at).toBe(FAILED_AT);
+    expect(row.last_outcome).toBe("perception.run_failed");
+    expect(row.last_run_any_host).toBe(LATER);
+  });
+
+  it("E2 — a success, then benign skips → ok, and the reason names the success", async () => {
+    seed("run_succeeded", FAILED_AT, { llm_status: "ran" });
+    seed("run_skipped", LATER, { reason: "min_window_guard" });
+    seed("run_skipped", "2026-09-27 18:00:00", { reason: "gate_bytes" });
+    const row = await perception();
+    expect(row.status).toBe("ok");
+    expect(row.reason).toBe(`latest terminal event on this host is perception.run_succeeded at ${FAILED_AT}`);
+  });
+
+  it.each(["harness_refused", "cli_missing"])("E3 — a failure, then a %s skip → blocked_harness", async (reason) => {
+    seedFailure("p");
+    seed("run_skipped", LATER, { reason, fallback_order: ["codex"] });
+    expect((await perception()).status).toBe("blocked_harness");
+  });
+
+  it("E3 — a failure, then a run whose harness is missing, with the two rows that the MCP path adds → blocked_harness, and the reason names the harness", async () => {
+    seedFailure("p");
+    const skip = {
+      reason: "cli_missing",
+      refused: [{ harness: "codex", reason: "cli_missing", detail: "the codex CLI is not on PATH" }],
+    };
+    seed("run_skipped", LATER, skip);
+    seed("run_skipped", LATER, { ...skip, llm_status: "skipped:cli_missing" });
+    seed("run_succeeded", LATER, { llm_status: "skipped:cli_missing" });
+    const row = await perception();
+    expect(row.status).toBe("blocked_harness");
+    expect(row.reason).toContain("harness refused (cli_missing): codex cli_missing — the codex CLI is not on PATH");
+    expect(row.last_outcome).toBe("perception.run_skipped");
+  });
+
+  it("two starts in one second → a success names the refusal of the later one", async () => {
+    const refused = (harness: string) => ({ refused: [{ harness, reason: "cli_missing", detail: "fx" }] });
+    seed("run_started", FAILED_AT, refused("codex"));
+    seed("run_started", FAILED_AT, refused("opencode"));
+    seed("run_succeeded", FAILED_AT, { llm_status: "ran" });
+    const { reason } = await perception();
+    expect(reason).toContain("(fallback: opencode cli_missing");
+    expect(reason).not.toContain("codex");
+  });
+
+  it("E4 — a refusal, then a benign skip → still blocked_harness", async () => {
+    seed("run_skipped", FAILED_AT, { reason: "cli_missing", fallback_order: ["codex"] });
+    seed("run_skipped", LATER, { reason: "min_window_guard" });
+    expect((await perception()).status).toBe("blocked_harness");
+  });
+
+  it("E5 — a refusal, then a success → ok", async () => {
+    seed("run_skipped", FAILED_AT, { reason: "cli_missing", fallback_order: ["codex"] });
+    seed("run_succeeded", LATER, { llm_status: "ran" });
+    expect((await perception()).status).toBe("ok");
+  });
+
+  it("E6 — benign skips only → ok, and the reason says that no attempt ran", async () => {
+    seed("run_skipped", LATER, { reason: "min_window_guard" });
+    const row = await perception();
+    expect(row.status).toBe("ok");
+    expect(row.reason).toBe(skipOnly("perception.run_skipped (min_window_guard)", LATER));
+  });
+
+  it("E6 — perception's own skip is a run_succeeded with llm_status skipped:* → the same reading", async () => {
+    seed("run_succeeded", LATER, { llm_status: "skipped:bytes" });
+    const row = await perception();
+    expect(row.status).toBe("ok");
+    expect(row.reason).toBe(skipOnly("perception.run_succeeded (skipped:bytes)", LATER));
+  });
+
+  it("E8 — a failure, then a skip with a malformed payload → failing", async () => {
+    seedFailure("p");
+    seed("run_skipped", LATER, "not json");
+    expect((await perception()).status).toBe("failing");
+  });
+
+  it("E9 — a failure here, then a success on another host → failing", async () => {
+    seedFailure("p");
+    seed("run_succeeded", LATER, { llm_status: "ran" }, FOREIGN);
+    expect((await perception()).status).toBe("failing");
+  });
+
+  it("E10 — a failure in one project, then a success in another → ok, because they share one login", async () => {
+    seedFailure("a");
+    seed("run_succeeded", LATER, { project: "b", llm_status: "ran" });
+    expect((await perception()).status).toBe("ok");
+  });
+
+  it("E11 — a failure, then a run_succeeded that called no model (skipped:bytes) → failing", async () => {
+    seedFailure("a");
+    seed("run_succeeded", LATER, { project: "b", llm_status: "skipped:bytes" });
+    const row = await perception();
+    expect(row.status).toBe("failing");
+    expect(row.reason).toBe(FAILING);
+  });
+
+  it.each([
+    ["the same second", "2026-09-27T17:01:01.400Z"],
+    ["the next second", "2026-09-27T17:01:02.010Z"],
+  ])("E12 — a failure, then the run_succeeded (failed:auth_error) that the MCP path adds in %s → failing", async (_when, at) => {
+    seedFailure("p");
+    seed("run_succeeded", at, { project: "p", llm_status: "failed:auth_error" });
+    const row = await perception();
+    expect(row.status).toBe("failing");
+    expect(row.reason).toBe(FAILING);
+  });
+
+  it("two real outcomes in one second → the one written last decides", async () => {
+    seedFailure("p");
+    seed("run_succeeded", FAILED_AT, { llm_status: "ran" });
+    expect((await perception()).status).toBe("ok");
+  });
+
+  describe("E7 — a run that moved on after an auth failure names the harness that it left (TD-471)", () => {
+    const FELL = [{ harness: "codex", reason: "auth_error", detail: "Your session has expired. (http 401)" }];
+    const SUFFIX = " (fell through: codex auth_error — Your session has expired; ran on claude)";
+
+    it("on a success the status stays ok", async () => {
+      seed("run_succeeded", FAILED_AT, { llm_status: "ran", harness: "claude", fell_through: FELL });
+      const row = await perception();
+      expect(row.status).toBe("ok");
+      expect(row.reason).toBe(`latest terminal event on this host is perception.run_succeeded at ${FAILED_AT}${SUFFIX}`);
+    });
+
+    it("on a failure it follows the failure's own reason", async () => {
+      seed("run_failed", FAILED_AT, { reason: "auth_error", error_message: AUTH, harness: "claude", fell_through: FELL });
+      const row = await perception();
+      expect(row.status).toBe("failing");
+      expect(row.reason).toBe(`${FAILING}${SUFFIX}`);
+    });
   });
 });
