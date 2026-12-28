@@ -331,6 +331,51 @@ EOF
   [[ "$output" == *"  | "*"rm '$SANDBOX_HOME/.claude/skills'"* ]] || return 1
 }
 
+# BR-127: the notice of `project-skills` starts with `Your skill in ` and stands
+# last on its output. check_harness_drift.sh finds it by that; this holds both ends
+# together.
+@test "BR-127: compile and check --surface skills print the notice for the user's own skill, check sets it apart, and prints nothing on a normal run" {
+  [ -d "$IGRIS_ROOT/node_modules/skills" ] || skip "skills CLI not installed (pinned dep)"
+  _fr218_seed_core_and_personal
+  mkdir -p "$HOME/.claude/skills/mine"
+  printf 'my own\n' > "$HOME/.claude/skills/mine/notes.md"
+  run bash "$COMPILE" --project-root "$PROJ" --surface skills
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.claude/skills.before-igris"/mine.*/notes.md)" = "my own" ]
+  [ "$(grep -c "^Your skill in $HOME/.claude/skills/mine was moved" <<<"$output")" -eq 1 ]
+
+  rm "$HOME/.claude/skills/coreprobe"
+  mkdir -p "$HOME/.claude/skills/coreprobe"
+  printf 'my own\n' > "$HOME/.claude/skills/coreprobe/notes.md"
+  run bash "$GUARD" --project-root "$PROJ" --surface skills
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.claude/skills.before-igris"/coreprobe.*/notes.md)" = "my own" ]
+  [ "$(grep -c '^  | ' <<<"$output")" -eq 4 ]
+  grep -qF "  | Your skill in $HOME/.claude/skills/coreprobe was moved, not deleted" <<<"$output"
+  grep -q '^  |     mv ' <<<"$output"
+
+  run bash "$GUARD" --project-root "$PROJ" --surface skills
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^  | ' <<<"$output")" -eq 0 ]
+}
+
+@test "BR-127: add skill moves the user's own skill of that name aside, and says so once" {
+  [ -d "$IGRIS_ROOT/node_modules/skills" ] || skip "skills CLI not installed (pinned dep)"
+  mkdir -p "$HOME/.agents/skills/mytool"
+  printf 'my own\n' > "$HOME/.agents/skills/mytool/notes.md"
+  run "${IGRIS_BIN[@]}" add skill mytool --no-core --from "$SKILL_SRC" \
+    --target "claude:symlink:$HOME/.claude/skills" --project-root "$PROJ"
+  echo "status=$status output=$output" >&2
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.agents/skills.before-igris"/mytool.*/notes.md)" = "my own" ]
+  [ "$(grep -c 'Your skill in ' <<<"$output")" -eq 1 ]
+  grep -qF "Your skill in $HOME/.agents/skills/mytool was moved, not deleted" <<<"$output"
+  cmp "$SKILL_SRC/SKILL.md" "$HOME/.agents/skills/mytool/SKILL.md"
+}
+
 @test "FR-218 (B) SAFETY: non-owner --surface all AGENT compile with NO personal skill does NOT dispatch core (no-op, no WARN, exit 0)" {
   # The safety property that makes the existing agent bats files safe by
   # construction: an agent-only (no personal/project skill block) compile from a

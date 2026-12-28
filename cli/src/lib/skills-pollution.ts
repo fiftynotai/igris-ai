@@ -1084,8 +1084,9 @@ export function classifyMigration(
 }
 
 /**
- * True when `child` is `parent` or strictly contained beneath it (both already
- * realpath'd). Uses `path.relative` so a sibling like `/a/skills-evil` is NOT
+ * True when `child` is `parent` or strictly contained beneath it. It compares
+ * the paths as given: resolve links first where they matter. Uses
+ * `path.relative` so a sibling like `/a/skills-evil` is NOT
  * mistaken for being inside `/a/skills` (a naive `startsWith` would). NEVER
  * throws.
  */
@@ -1094,5 +1095,5 @@ export function isContained(child: string, parent: string): boolean {
   const rel = relative(parent, child);
   // Inside iff rel does not climb out (`..`) and is not absolute (different
   // root / drive).
-  return rel.length > 0 && !rel.startsWith("..") && !rel.startsWith(sep);
+  return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith(sep);
 }

@@ -254,6 +254,14 @@ export function installSourcePath(): string {
   return join(brainDir(), ".install-source.json");
 }
 
+/**
+ * BR-127: the record of the files that Igris copied to the skill folders, without
+ * those that `shipped-skill-files.ts` already lists.
+ */
+export function skillRecordPath(): string {
+  return join(brainDir(), ".skill-files");
+}
+
 /** Absolute path to the tarball cache root: `~/.igris/.cache/`. */
 export function cacheDir(): string {
   return join(brainDir(), ".cache");

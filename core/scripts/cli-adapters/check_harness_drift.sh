@@ -1438,10 +1438,11 @@ if [ -n "$SKILL_ROWS" ]; then
     # now — the custom symlink-realpath drift body + the TD-201 tree pre-check
     # were DELETED after the smoke gate went green). The `skills` CLI owns
     # placement (under ~/.agents/skills + ~/.claude/skills — NOT the manifest's
-    # target paths), so the present/absent verdict is the tool's IDEMPOTENT
-    # re-run: re-projecting an already-correct skill set is a clean no-op
-    # (exit 0 → MATCH); a non-zero exit means the projection is missing or broken
-    # (→ DRIFT). Dispatched ONCE per distinct source root (sibling target-type
+    # target paths), so the verdict is the exit code of a re-run: 0 → MATCH, else
+    # DRIFT. That run copies the skills again, and before it moves aside a skill of
+    # the user that has the name of one of them. `project-skills` names each on its
+    # last lines, and they are printed below, set apart as the lines of an error
+    # are (BR-127). Dispatched ONCE per distinct source root (sibling target-type
     # rows collapse). Mirrors the compile delegate dispatch (L-519 §18.1). NO
     # custom fallback (constraint #2): a non-zero re-check is observable DRIFT.
     delegate_root="${src_abs:-$HOME/.igris/core/skills}"
@@ -1464,6 +1465,7 @@ if [ -n "$SKILL_ROWS" ]; then
       ${OVERLAY:+--overlay "$OVERLAY"} 2>&1)" || drc=$?
     if [ "$drc" -eq 0 ]; then
       MATCH=$((MATCH + 1))
+      printf '%s\n' "$delegate_out" | sed -n '/^Your skill in /,$ s/^/  | /p'
     else
       echo "DRIFT skills (delegate) — re-check of $delegate_root failed (exit $drc); skills missing or broken" >&2
       # Why. The prefix keeps these lines apart from the verdict lines, which

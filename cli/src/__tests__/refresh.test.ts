@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
@@ -21,7 +21,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { RefreshOptions } from "../verbs/refresh.js";
 
 let workDir: string;
@@ -371,10 +371,22 @@ describe("refresh — skill copies (TD-511)", () => {
   const claude = (): string => join(homeOverride, ".claude", "skills", "demo", "SKILL.md");
   const coreSkill = (): string => join(brainRoot, "core", "skills", "demo", "SKILL.md");
 
-  /** Plant an old copy, as an earlier version of Igris left it. */
-  function plantOldCopy(): void {
-    mkdirSync(join(homeOverride, ".agents", "skills", "demo"), { recursive: true });
-    writeFileSync(shared(), skillText("v0"));
+  /** An old copy, made by Igris itself: other text is the user's (BR-127). */
+  async function plantOldCopy(): Promise<void> {
+    const old = join(workDir, "old-skills");
+    mkdirSync(join(old, "demo"), { recursive: true });
+    writeFileSync(join(old, "demo", "SKILL.md"), skillText("v0"));
+    writeFileSync(join(old, "demo", "gone.md"), "removed since\n");
+    const { projectSkillsViaTool } = await import("../lib/skills-delegate.js");
+    expect(projectSkillsViaTool({ source: old }).ok).toBe(true);
+    expect(readFileSync(shared(), "utf-8")).toBe(skillText("v0"));
+  }
+
+  /** No old copy counted as the user's. */
+  function expectNothingMoved(): void {
+    for (const dir of [".agents", ".claude"]) {
+      expect(readdirSync(join(homeOverride, dir))).not.toContain("skills.before-igris");
+    }
   }
 
   async function captureStderr(run: () => Promise<number>): Promise<{ code: number; err: string }> {
@@ -391,13 +403,15 @@ describe("refresh — skill copies (TD-511)", () => {
     ["with --no-propagate", true],
     ["with propagation", false],
   ])("leaves no old copy, %s", async (_label, noPropagate) => {
-    plantOldCopy();
+    await plantOldCopy();
     writeFileSync(join(sourceRepo, "core", "skills", "demo", "SKILL.md"), skillText("v2"));
     const { runRefresh } = await import("../verbs/refresh.js");
     expect(await runRefresh({ fromSource: sourceRepo, noPropagate })).toBe(0);
     expect(readFileSync(coreSkill(), "utf-8")).toBe(skillText("v2"));
     expect(readFileSync(shared(), "utf-8")).toBe(skillText("v2"));
     expect(readFileSync(claude(), "utf-8")).toBe(skillText("v2"));
+    expect(readdirSync(dirname(shared()))).toEqual(["SKILL.md"]);
+    expectNothingMoved();
   });
 
   it.each([
@@ -413,7 +427,7 @@ describe("refresh — skill copies (TD-511)", () => {
       const { runInit } = await import("../verbs/init.js");
       expect(await runInit({ channel: "main", skipRemote: true, yes: true })).toBe(0);
       if (dropCache) rmSync(join(brainRoot, ".cache"), { recursive: true, force: true });
-      plantOldCopy();
+      await plantOldCopy();
       const { runRefresh } = await import("../verbs/refresh.js");
       expect(await runRefresh({ channel: "main", noPropagate: true })).toBe(0);
     } finally {
@@ -423,6 +437,7 @@ describe("refresh — skill copies (TD-511)", () => {
     // No swap happened: these are the paths that return early.
     expect(readdirSync(brainRoot).filter((n) => n.startsWith("core.bak."))).toEqual([]);
     expect(readFileSync(shared(), "utf-8")).toBe(readFileSync(coreSkill(), "utf-8"));
+    expectNothingMoved();
   });
 
   it("BR-124: reports a core skill that cannot be read, exits 1, and runs no tool", async () => {
@@ -452,8 +467,8 @@ describe("refresh — skill copies (TD-511)", () => {
   });
 
   it("reports a tool that cannot run, and exits 1 with the core refreshed", async () => {
+    await plantOldCopy();
     rmSync(join(pathOverride, "node")); // the tool's `env node` now fails
-    plantOldCopy();
     writeFileSync(join(sourceRepo, "core", "skills", "demo", "SKILL.md"), skillText("v2"));
     const { runRefresh } = await import("../verbs/refresh.js");
     const { code, err } = await captureStderr(() =>
@@ -489,8 +504,22 @@ describe("refresh — skill copies (TD-511)", () => {
     expect(err).toContain("fake: path missing");
   });
 
+  it("copies the skills also when the propagation had an error", async () => {
+    await plantOldCopy();
+    const reg = await import("../lib/registry.js");
+    // Its state folder is a file, so its install fails; a missing path is only a warning.
+    writeFileSync(join(brainRoot, "projects", "fake"), "x\n");
+    reg.upsertProject({ slug: "fake", name: "fake", path: workDir, tech_stack: "go", igris_version: "7.0.0" });
+    reg.closeDb();
+    const { runRefresh } = await import("../verbs/refresh.js");
+    const { code, err } = await captureStderr(() => runRefresh({ fromSource: sourceRepo }));
+    expect(err).toContain("update --all returned non-zero");
+    expect(code).toBe(0);
+    expect(readFileSync(shared(), "utf-8")).toBe(skillText("v1"));
+  });
+
   it("reports a copy that is still old although the tool exited 0", async () => {
-    plantOldCopy();
+    await plantOldCopy();
     const { runRefresh } = await import("../verbs/refresh.js");
     const { code, err } = await captureStderr(() =>
       runRefresh({
@@ -536,6 +565,113 @@ describe("refresh — skill copies (TD-511)", () => {
     }
     expect(text).toContain("project-skills");
     expect(existsSync(shared())).toBe(false);
+  });
+});
+
+// BR-127: a skill of the user with the name of a core skill. The cases are in
+// skills-delegate.test.ts; here is where refresh prints the notice.
+describe("refresh — the user's own skill with the name of a core skill (BR-127, real tool)", () => {
+  const own = (): string => join(homeOverride, ".agents", "skills", "demo");
+  const OWN_TEXT = skillText("of my own");
+
+  beforeEach(() => {
+    mkdirSync(own(), { recursive: true });
+    writeFileSync(join(own(), "SKILL.md"), OWN_TEXT);
+  });
+
+  /** Run refresh; `all` has stdout and stderr in the order of the writes. */
+  async function refresh(opts: RefreshOptions): Promise<{ code: number; all: string }> {
+    const { runRefresh } = await import("../verbs/refresh.js");
+    let all = "";
+    const spies = [process.stdout, process.stderr].map((stream) =>
+      vi.spyOn(stream, "write").mockImplementation((text) => { all += String(text); return true; }),
+    );
+    try {
+      return { code: await runRefresh(opts), all };
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+  }
+
+  /** The notice, up to its last line. The user's skill is in the folder it names. */
+  function noticeFor(all: string): string {
+    const [notice] = /^Your skill in [\s\S]*?\n {4}mv .*\n/m.exec(all) ?? [""];
+    expect(notice).toContain(`Your skill in ${own()} was moved, not deleted`);
+    expect(all.split("Your skill in ")).toHaveLength(2);
+    const kept = /^ {2}It is now: (.*)$/m.exec(notice)?.[1] ?? "";
+    expect(readFileSync(join(kept, "SKILL.md"), "utf-8")).toBe(OWN_TEXT);
+    return notice;
+  }
+
+  it("prints it after the propagation, just above the final message", async () => {
+    const { code, all } = await refresh({ fromSource: sourceRepo });
+    expect(code).toBe(0);
+    expect(all).toContain(`Skills: 1 copied to the harness folders.\n${noticeFor(all)}\nIgris refresh complete.\n`);
+    expect(all.indexOf("Propagating refresh")).toBeGreaterThan(-1);
+    expect(all.indexOf("Propagating refresh")).toBeLessThan(all.indexOf("Skills: 1 copied"));
+    expect(readFileSync(join(own(), "SKILL.md"), "utf-8")).toBe(skillText("v1"));
+  });
+
+  it.each([
+    ["cached tarball, no network", false],
+    ["same tarball fetched again", true],
+  ])("prints it last when the core is already up to date (%s)", async (_label, dropCache) => {
+    const reg = await import("../lib/registry.js");
+    reg.closeDb();
+    rmSync(brainRoot, { recursive: true, force: true });
+    vi.stubEnv("IGRIS_TARBALL_FILE", join(__dirname, "fixtures", "tarballs", "clean-core.tar.gz"));
+    try {
+      const { runInit } = await import("../verbs/init.js");
+      expect(await runInit({ channel: "main", skipRemote: true, yes: true })).toBe(0);
+      if (dropCache) rmSync(join(brainRoot, ".cache"), { recursive: true, force: true });
+      const { code, all } = await refresh({ channel: "main", noPropagate: true });
+      expect(code).toBe(0);
+      expect(all).toContain("brain core already at");
+      expect(all.endsWith(noticeFor(all))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("the tool fails after the move: prints it after the error, and exits 1", async () => {
+    const { projectSkillsViaTool } = await import("../lib/skills-delegate.js");
+    // The trial is the real one; the copy after it fails.
+    const spawn = vi.fn(() => ({ status: 3, stdout: "", stderr: "boom" })).mockImplementationOnce(spawnSync as never);
+    const { code, all } = await refresh({
+      fromSource: sourceRepo,
+      noPropagate: true,
+      projectSkillsFn: (args) => projectSkillsViaTool(args, { spawn: spawn as unknown as typeof spawnSync }),
+    });
+    expect(code).toBe(1);
+    expect(all).toContain("'skills add' exited 3\n  boom");
+    expect(all).toContain(`Run: igris loadout project-skills --source ${join(brainRoot, "core", "skills")}\n${noticeFor(all)}\n`);
+    expect(all).toContain("Igris core refreshed; the skill copies were not");
+  });
+
+  it("the copy is incomplete although the tool exited 0: prints it after the differences, and exits 1", async () => {
+    const { projectSkillsViaTool } = await import("../lib/skills-delegate.js");
+    const { code, all } = await refresh({
+      fromSource: sourceRepo,
+      noPropagate: true,
+      projectSkillsFn: (args) => {
+        const result = projectSkillsViaTool(args);
+        rmSync(join(own(), "SKILL.md"));
+        return result;
+      },
+    });
+    expect(code).toBe(1);
+    expect(all.indexOf(`missing: ${join(own(), "SKILL.md")}`)).toBeGreaterThan(-1);
+    expect(all.indexOf(`missing: ${join(own(), "SKILL.md")}`)).toBeLessThan(all.indexOf(noticeFor(all)));
+  });
+
+  it("a skill that cannot be moved: the error says so, and exits 1", async () => {
+    writeFileSync(join(homeOverride, ".agents", "skills.before-igris"), "in the way\n");
+    const { code, all } = await refresh({ fromSource: sourceRepo, noPropagate: true });
+    expect(code).toBe(1);
+    expect(all).toContain(
+      `harnesses may still read old skills:\n  stopped before any skill of ${join(brainRoot, "core", "skills")} was copied: ${own()} may be your own skill, and it could not be moved out of the way: EEXIST`,
+    );
+    expect(readFileSync(join(own(), "SKILL.md"), "utf-8")).toBe(OWN_TEXT);
   });
 });
 

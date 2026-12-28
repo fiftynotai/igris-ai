@@ -28,11 +28,14 @@
  *
  * Skill copies (TD-511): harnesses read copies of `core/skills`, not the core
  * itself. Once the core is up to date, swapped now or already, they are copied
- * again and compared. If that fails, the refreshed core stays, the problem is
- * printed and the exit code is 1. So it is when a harness skill folder is a
- * link to the core: the tool would delete the core skills, so it does not run,
- * and the `rm` that removes the link is printed (BR-124). A declined switch and
- * `--dry-run` copy nothing. Agent files are not written here; `igris harness compile`, run in
+ * again and compared. A skill in those folders that has the name of a core skill
+ * and is not Igris's own copy is moved aside first; its new place is printed
+ * after the result of the copy (BR-127). If the copy fails, the refreshed core
+ * stays, the problem is printed and the exit code is 1. So it is when such a
+ * skill cannot be moved, and when a harness skill folder is a link to the core:
+ * the tool would delete the core skills, so it does not run, and the `rm` that
+ * removes the link is printed (BR-124). A declined switch and `--dry-run` copy
+ * nothing. Agent files are not written here; `igris harness compile`, run in
  * an Igris checkout, does that.
  */
 
@@ -91,7 +94,7 @@ import {
   recordRefCommitSha,
 } from "../lib/install-source.js";
 import { runUpdate } from "./update.js";
-import { info, warn, error as logError, debug } from "../lib/log.js";
+import { info, notice, warn, error as logError, debug } from "../lib/log.js";
 
 export interface RefreshOptions {
   fromSource?: string;
@@ -123,13 +126,15 @@ export interface RefreshOptions {
 
 /**
  * TD-511: copy the core skills to the folders the harnesses read, then compare
- * the copies. Returns 0 when they all match (or the core has no skills), else 1.
+ * the copies. Prints last what was moved aside (BR-127). Returns 0 when they all
+ * match (or the core has no skills), else 1.
  */
 function refreshSkillCopies(
   projectFn: typeof projectSkillsViaTool = projectSkillsViaTool,
 ): number {
   const source = skillsDirPath();
   let problem: string;
+  let moved: string[] = [];
   try {
     const skills = readSkills(source); // before the copy: see compareSkillCopies
     if (skills.size === 0) {
@@ -137,9 +142,11 @@ function refreshSkillCopies(
       return 0;
     }
     const result = projectFn({ source, global: true, mode: "symlink" });
+    moved = result.moved ?? [];
     const differences = result.ok ? compareSkillCopies(source, skills) : [];
     if (result.ok && differences.length === 0) {
       info(`Skills: ${skills.size} copied to the harness folders.`);
+      moved.forEach(notice);
       return 0;
     }
     problem = result.ok
@@ -152,6 +159,7 @@ function refreshSkillCopies(
     `the core is up to date, but harnesses may still read old skills:\n  ${problem}\n` +
       `Run: igris loadout project-skills --source ${source}`,
   );
+  moved.forEach(notice);
   return 1;
 }
 
@@ -397,19 +405,6 @@ export async function runRefresh(opts: RefreshOptions): Promise<number> {
     });
   }
 
-  // TD-511: copy the skills again. A failure sets the exit code, but the
-  // propagation below does not depend on it and still runs.
-  let skillsCode = 0;
-  if (dry !== null) {
-    dry.wouldInvokeCommand(
-      "igris",
-      ["loadout", "project-skills", "--source", skillsDirPath()],
-      "copy the skills to the harness folders",
-    );
-  } else {
-    skillsCode = refreshSkillCopies(opts.projectSkillsFn);
-  }
-
   // Optional propagation to all registered projects.
   if (opts.noPropagate !== true) {
     if (dry !== null) {
@@ -429,6 +424,19 @@ export async function runRefresh(opts: RefreshOptions): Promise<number> {
     }
   } else {
     debug("--no-propagate: skipped runUpdate({ all: true })");
+  }
+
+  // TD-511: copy the skills again. After the propagation, so that a notice about
+  // a skill that was moved aside stands just above the final message (BR-127).
+  let skillsCode = 0;
+  if (dry !== null) {
+    dry.wouldInvokeCommand(
+      "igris",
+      ["loadout", "project-skills", "--source", skillsDirPath()],
+      "copy the skills to the harness folders",
+    );
+  } else {
+    skillsCode = refreshSkillCopies(opts.projectSkillsFn);
   }
 
   if (dry !== null) {

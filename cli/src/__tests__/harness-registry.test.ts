@@ -117,7 +117,12 @@ function skillVendorDir(name: string): string {
   return join(vendorBase, "skills", name);
 }
 
+let prevClaudeDir: string | undefined;
+
 beforeEach(() => {
+  // It moves Claude's skill folder out of a fenced HOME (BR-124).
+  prevClaudeDir = process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.CLAUDE_CONFIG_DIR;
   tmpRoot = mkdtempSync(join(tmpdir(), "igris-cli-harness-registry-"));
   overlayPath = join(tmpRoot, "overlay.json");
   originsPath = join(tmpRoot, "origins.json");
@@ -130,6 +135,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (prevClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = prevClaudeDir;
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 

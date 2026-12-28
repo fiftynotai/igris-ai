@@ -110,8 +110,24 @@ and let the reader run the command above.
 > `targets[].path` (which the custom engine used). The custom per-skill
 > symlink/wrapper engine + the `IGRIS_SKILLS_ENGINE` flag were RETIRED. The
 > per-CLI rows BELOW are HISTORICAL (the custom-engine placement); the live
-> placement is the `skills` CLI's universal store. Drift = the tool's idempotent
-> re-projection (clean exit 0 → MATCH).
+> placement is the `skills` CLI's universal store. Drift = the exit code of another
+> copy (0 → MATCH).
+
+The tool deletes a skill folder before it copies one of that name. Igris runs it first in
+an empty temporary home, to see which skills and files it copies. Then `igris refresh`,
+`igris harness compile`, `igris harness check`, `igris add skill` and
+`igris loadout project-skills` move aside what is in the way and is not Igris's own: a skill of
+yours with the name of an Igris skill, or an Igris copy that you changed. It goes from
+`~/.claude/skills/<name>` to `~/.claude/skills.before-igris/<name>.<time>`, and from
+`~/.agents/skills` to `~/.agents/skills.before-igris` in the same way (BR-127). The command
+prints the new place and the line that brings the skill back under a free name, `my-<name>`
+or `my-<name>-2` and so on. When it cannot be moved, or when the tool cannot copy every skill
+of a source to the temporary home, Igris copies no skill of that source and the command exits
+1. Igris replaces its own old copies without a message: it knows them from the files that
+earlier versions shipped and from a record of what it copied since, `~/.igris/.skill-files`. A
+copy of a personal skill made before this version is moved once when its source has changed
+since. A skill that writes files into its own folder is moved aside at each copy: let it write
+elsewhere.
 
 ---
 

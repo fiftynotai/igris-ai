@@ -64,7 +64,7 @@ import {
   brainDir,
   projectSettingsPath,
 } from "../lib/paths.js";
-import { info, error as logError } from "../lib/log.js";
+import { info, notice, error as logError } from "../lib/log.js";
 import { buildHarnessMcpEntry, type McpHarness } from "../lib/mcp-shape.js";
 // FR-217: the canonical harness descriptor reader. The per-surface target enums
 // + per-harness MCP facts / agent id READ from the descriptor; the local
@@ -6421,12 +6421,14 @@ function mergeHookGroupIntoFile(
  * (a thin TS step the bash `project_skills` delegate arm shells out to), but
  * because the `skills` CLI projects EVERY skill under the source root in one
  * `skills add <dir>` call, this is ONE invocation covering all skills (no
- * per-row loop). The verdict is keyed on the tool's exit code; its stdout/stderr
- * pass through. The argv carries only a PUBLIC skills path (no secret), so it is
+ * per-row loop). The verdict is keyed on the tool's exit code; its stdout passes
+ * through, and its stderr when it fails. The last lines on stdout name each skill
+ * of the user that was moved aside (BR-127): check_harness_drift.sh reads them
+ * there. The argv carries only a PUBLIC skills path (no secret), so it is
  * safe to surface. NO custom-engine fallback (constraint #2): the bash arm only
  * reaches here under `IGRIS_SKILLS_ENGINE=delegate`; once here the tool is
- * authoritative. Exits 1 before the tool runs when a skill folder leads to the
- * source, the core skills or the loadout skills (BR-124).
+ * authoritative. Exits 1 before anything is copied when `projectSkillsViaTool`
+ * throws.
  */
 function runProjectSkills(opts: LoadoutOptions): number {
   const source = opts.source;
@@ -6443,8 +6445,8 @@ function runProjectSkills(opts: LoadoutOptions): number {
     result = projectFn({ source, global: true, mode: "symlink" });
   } catch (err) {
     // A resolution failure (no local binary) is a hard, observable error —
-    // never a silent network fetch (constraint #2). So is a skill folder that
-    // leads to the source, the core or the loadout skills (BR-124).
+    // never a silent network fetch (constraint #2). So is every other reason to
+    // stop before the copy (BR-124, BR-127).
     logError(`loadout project-skills: ${(err as Error).message}`);
     return 1;
   }
@@ -6454,10 +6456,11 @@ function runProjectSkills(opts: LoadoutOptions): number {
       `loadout project-skills: 'skills add' exited ${result.exitCode}` +
         (result.stderr ? `\n${result.stderr}` : ""),
     );
-    return 1;
+  } else {
+    info(`project-skills: ${source} → skills (delegate, ok)`);
   }
-  info(`project-skills: ${source} → skills (delegate, ok)`);
-  return 0;
+  result.moved?.forEach(notice);
+  return result.ok ? 0 : 1;
 }
 
 /**

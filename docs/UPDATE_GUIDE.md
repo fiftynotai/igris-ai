@@ -90,7 +90,7 @@ sqlite3 ~/.igris/memory/knowledge.db "SELECT slug, path, status FROM projects;"
 > **FR-212d (global projection):** every surface (skills/agents/MCP/hooks) is GLOBAL —
 > there is no per-project `.claude/` symlink layer to auto-update. `igris refresh`
 > updates the core and copies its skills to the harness folders (TD-511); a skill of
-> yours with the same name as a core skill is replaced. `igris update --all` refreshes
+> yours with the same name as a core skill is moved aside first (BR-127). `igris update --all` refreshes
 > the hooks when at least one project is registered. `igris harness compile` writes the
 > agent files; it works only in an Igris checkout. ALL registered projects immediately see each change (they share the one global
 > store + the one global hooks block). `igris install` is register-only.
@@ -158,7 +158,9 @@ igris update --all
 `igris update` re-stamps each project's `installed_features.json` and refreshes
 the GLOBAL Igris hooks (`~/.claude/settings.json`). The brain CONTENT (agents,
 skills, prompts) is updated by `igris refresh`: it re-fetches `~/.igris/core/`
-and copies the skills to the harness folders. `igris harness compile`, run in an
+and copies the skills to the harness folders. A skill of yours there that has the
+name of a core skill, or a core skill that you changed in place, is moved aside
+first, and refresh prints its new place. `igris harness compile`, run in an
 Igris checkout, then writes the agent files:
 
 - `~/.igris/core/agents/*.md` - Agent definitions (projected to the global harness agent dirs)
@@ -209,6 +211,9 @@ the prior file (unless `IGRIS_KEEP_BAK=0`).
 
 - The prior `~/.igris/core/` (agents, skills, prompts) as `~/.igris/core.bak.<timestamp>`
 - The prior GLOBAL `~/.claude/settings.json` (one `.bak.<timestamp>`)
+- Your own skill with the name of an Igris skill, and an Igris skill that you changed
+  in place, as `~/.claude/skills.before-igris/<name>.<timestamp>` or
+  `~/.agents/skills.before-igris/<name>.<timestamp>`. Igris never deletes these
 
 > FR-212d: there is no per-project `.claude/` layer and no `.igris_version`
 > marker to back up — `igris install` is register-only.
@@ -328,12 +333,19 @@ igris update --all
 cd /path/to/igris-ai && igris harness compile
 ```
 
-If `igris refresh` says that it stopped before any skill was copied, a skill
-folder leads to the core skills or to your loadout skills. An old installer made
+If `igris refresh` says that it stopped before it copied the skills, no skill was
+deleted, and the message has the cause.
+
+If it says that a skill folder leads to a folder that Igris copies skills from,
+that is the core skills or your loadout skills. An old installer made
 `~/.claude/skills` a link to the core skills. Run
 the `rm` line it prints, which removes only the link, then `igris refresh` again.
 If it prints no `rm` line, the folders it names overlap in another way: keep them
 apart.
+
+If it says that a skill could not be moved out of the way, repair the cause it
+names, for example a read-only folder, or move the skill yourself. Then run
+`igris refresh` again.
 
 ### Brain Database Corrupted
 

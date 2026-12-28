@@ -44,6 +44,7 @@ import {
   enumeratePersonalSkills,
   enumeratePersonalAgents,
   findStraySourceSymlinks,
+  isContained,
   migrateSurfaceRoot,
   removeStraySourceSymlink,
   type SurfaceRoot,
@@ -584,6 +585,20 @@ describe("migrateSurfaceRoot — T8 containment (#515)", () => {
     const claudeEntries = readdirSync(join(homeOverride, ".claude"));
     expect(claudeEntries).not.toContain("alpha");
     expect(claudeEntries).not.toContain("beta");
+  });
+});
+
+describe("isContained", () => {
+  it.each([
+    ["/a/b", "/a/b", true],
+    ["/a/b/c", "/a/b", true],
+    ["/a/b/..c", "/a/b", true],
+    ["/a", "/a/b", false],
+    ["/", "/a/b", false],
+    ["/a/x", "/a/b", false],
+    ["/a/bc", "/a/b", false],
+  ])("%s in %s: %s", (child, parent, inside) => {
+    expect(isContained(child, parent)).toBe(inside);
   });
 });
 

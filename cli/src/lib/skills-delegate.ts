@@ -36,24 +36,33 @@
  *     global folders of other agents, where a link can lead to the core.
  *     `removeSkillCopies` deletes the copies instead.
  *   - the drift re-check (FR-212a check_harness_drift `verify_skills` delegate
- *     arm) re-runs the idempotent `project-skills` projection and treats a clean
- *     exit 0 as MATCH (not a `skills list` diff).
+ *     arm) runs `project-skills` again and treats exit 0 as MATCH (not a `skills
+ *     list` diff). That run copies, so it too first moves aside what Igris did
+ *     not put there (BR-127).
  */
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
+  appendFileSync,
+  chmodSync,
   existsSync,
   lstatSync,
+  mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   unlinkSync,
+  type Dirent,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // FR-217: the canonical-descriptor reader. The default skills target set READS
@@ -61,7 +70,8 @@ import { fileURLToPath } from "node:url";
 // per-harness agent-id list was deleted in M5 — the descriptor is the one source
 // of truth (gemini→gemini-cli, claude→claude-code; the rest pass through).
 import { skillAgentIds } from "./harness-descriptor.js";
-import { agentsSkillsDirPath, loadoutDirPath, skillsDirPath } from "./paths.js";
+import { agentsSkillsDirPath, loadoutDirPath, skillRecordPath, skillsDirPath } from "./paths.js";
+import { SHIPPED_SKILL_FILES } from "./shipped-skill-files.js";
 import { isContained } from "./skills-pollution.js";
 import { NAME_PATTERN } from "../verbs/loadout.js";
 
@@ -176,6 +186,8 @@ export interface SkillsToolResult {
   stderr: string;
   /** The argv the tool was invoked with (binary + args) — for diagnostics. */
   argv: string[];
+  /** BR-127: one notice per skill that was moved aside. The caller prints them last. */
+  moved?: string[];
 }
 
 /** Options for the spawn — injectable seams keep unit tests off the real CLI. */
@@ -290,6 +302,29 @@ function isLink(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
 }
 
+/** Where the link `path` leads, also when nothing is there. Undefined: it is no link. */
+function linkTarget(path: string): string | undefined {
+  return isLink(path)
+    ? resolveParents(resolve(resolveLinks(dirname(path)), readlinkSync(path)))
+    : undefined;
+}
+
+/** Are these one entry of the disk? Two spellings of a name can be one. */
+function sameEntry(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    const [x, y] = [a, b].map((path) => lstatSync(path, { bigint: true }));
+    return x.dev === y.dev && x.ino === y.ino;
+  } catch {
+    return false; // one of them is not there
+  }
+}
+
+/** `path` as one word of a POSIX shell. */
+function shellQuote(path: string): string {
+  return `'${path.replaceAll("'", "'\\''")}'`;
+}
+
 /**
  * BR-124: throw unless every folder of `skillCopyRoots()` is apart from the
  * `keep` folders. The tool deletes a skill's folder there before it copies, and
@@ -311,24 +346,208 @@ export function assertApartFromSkillCopies(keep: string[]): void {
   const links = roots.filter((root) => isLink(root) && !overlaps(resolveParents(root)));
   const others = roots.filter((root) => !links.includes(root));
   const lines = [
-    "stopped before any skill was copied or removed: a skill folder leads to a folder that Igris copies skills from",
+    "stopped before this step copied or removed a skill: a skill folder leads to a folder that Igris copies skills from",
     ...roots.map((root) => `${root} is ${resolveLinks(root)}`),
   ];
   if (others.length > 0) {
     lines.push(`${others.join(" and ")} and ${[...new Set(keep)].join(" and ")} must be separate folders`);
   }
   if (links.length > 0) {
-    const quoted = links.map((path) => `'${path.replaceAll("'", "'\\''")}'`);
-    lines.push("Remove the link first. This deletes no skill:", `rm ${quoted.join(" ")}`);
+    lines.push("Remove the link first. This deletes no skill:", `rm ${links.map(shellQuote).join(" ")}`);
   }
   throw new Error(lines.join("\n  "));
+}
+
+/** The start of a stop message. It names the source: one command can copy more than one. */
+function stoppedFor(source: string): string {
+  return `stopped before any skill of ${source} was copied`;
+}
+
+/** One file as the record and the shipped list name it. `rel` is `<skill>/<path>`, with `/`. */
+function fileKey(rel: string, content: Buffer): string {
+  return `${createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex")} ${rel}`;
+}
+
+/**
+ * The files that Igris copied or is about to copy: the shipped list, the record,
+ * and `current`. What is new in `current` joins the record here. Before the copy,
+ * because a copy that is not known looks like the user's once its source changes.
+ */
+function knownFiles(current: string[], source: string): Set<string> {
+  const path = skillRecordPath();
+  try {
+    const record = existsSync(path) ? readFileSync(path, "utf-8").split("\n") : [];
+    const known = new Set([...SHIPPED_SKILL_FILES, ...record]);
+    const added = current.filter((key) => !known.has(key));
+    if (added.length > 0) {
+      mkdirSync(dirname(path), { recursive: true });
+      // The line break comes first: an earlier write can have stopped within a line.
+      appendFileSync(path, `\n${added.join("\n")}`);
+    }
+    return new Set([...known, ...added]);
+  } catch (err) {
+    throw new Error(
+      `${stoppedFor(source)}: cannot read or write ${path}: ${(err as Error).message}`,
+    );
+  }
+}
+
+/** Files that the system adds to a copy: Finder's, and Python's next to a script. */
+const SYSTEM_FILE = /(^|\/)(\.DS_Store|__pycache__\/[^/]+\.pyc)$/;
+
+/**
+ * BR-127: why the entry `path` of a skill folder is not Igris's, or undefined
+ * when it is. The one place that decides this. `rel` is `<skill>/<path>`, or the
+ * skill's name for the entry itself. In doubt the answer is the user's.
+ */
+function foreignPart(path: string, rel: string, known: Set<string>): string | undefined {
+  try {
+    const st = lstatSync(path);
+    // The tool copies the files that links lead to: a link inside a copy is not Igris's.
+    if (st.isSymbolicLink() && !rel.includes("/")) {
+      const target = linkTarget(path)!;
+      const own =
+        // Made by the v5 and v6 installer, which linked each skill under its own name.
+        (basename(target) === rel && skillSources().some((dir) => isContained(target, resolveLinks(dir)))) ||
+        // The same skill in a skill folder, which is looked at there. The tool
+        // makes such a link in Claude's folder.
+        skillCopyRoots().some((root) => sameEntry(target, join(resolveLinks(root), rel)));
+      return own ? undefined : `it is a link to ${readlinkSync(path)}, which Igris did not make`;
+    }
+    if (st.isDirectory()) {
+      for (const name of readdirSync(path)) {
+        const reason = foreignPart(join(path, name), `${rel}/${name}`, known);
+        if (reason !== undefined) return reason;
+      }
+      return undefined;
+    }
+    // `isFile` first: to open a FIFO would wait for a writer.
+    if (st.isFile() && (SYSTEM_FILE.test(rel) || known.has(fileKey(rel, readFileSync(path))))) {
+      return undefined;
+    }
+  } catch (err) {
+    return `${rel} cannot be read (${(err as NodeJS.ErrnoException).code})`;
+  }
+  return `${rel} is not from Igris or was changed`;
+}
+
+/** The new name for the user's skill: free in both folders, and not one of `names`. */
+function freeName(name: string, names: string[]): string {
+  for (let n = 1; ; n += 1) {
+    const candidate = n === 1 ? `my-${name}` : `my-${name}-${n}`;
+    const taken = skillCopyRoots().some((root) => lstatSync(join(root, candidate), { throwIfNoEntry: false }));
+    if (!taken && !names.includes(candidate)) return candidate;
+  }
+}
+
+/**
+ * BR-127: the tool deletes `<root>/<name>` before it copies. Move each one that
+ * is not Igris's to `<root>.before-igris/` first. Returns one notice per move.
+ * Throws when a move fails; what was moved before it is in the message.
+ */
+function moveAside(names: string[], known: Set<string>, source: string): string[] {
+  const roots = skillCopyRoots();
+  const notices: string[] = [];
+  for (const name of names) {
+    let path = "";
+    try {
+      // Look at both folders before a move: it can cut a link between them.
+      const foreign: { root: string; reason: string; linkedFrom?: string }[] = [];
+      for (const root of roots) {
+        path = join(root, name);
+        if (!lstatSync(path, { throwIfNoEntry: false })) continue;
+        const reason = foreignPart(path, name, known);
+        if (reason === undefined) continue;
+        const linkedFrom = roots.find((other) => {
+          const target = other === root ? undefined : linkTarget(join(other, name));
+          return target !== undefined && sameEntry(target, path);
+        });
+        foreign.push({ root, reason, linkedFrom });
+      }
+      for (const { root, reason, linkedFrom } of foreign) {
+        path = join(root, name);
+        // Gone: both folders are one, or another run of Igris moved it.
+        if (!lstatSync(path, { throwIfNoEntry: false })) continue;
+        const newName = freeName(name, names);
+        // A sibling folder: harnesses do not read it, and a rename to it stays on
+        // one disk unless the root is a mount point.
+        const backup = `${resolveLinks(root)}.before-igris`;
+        const kept = join(backup, `${name}.${new Date().toISOString().replace(/[:.]/g, "-")}`);
+        mkdirSync(backup, { recursive: true });
+        renameSync(path, kept);
+        const renamed = shellQuote(join(root, newName));
+        const relink = linkedFrom ? ` && ln -s ${renamed} ${shellQuote(join(linkedFrom, newName))}` : "";
+        // check_harness_drift.sh finds the notices by their first words.
+        notices.push(
+          `Your skill in ${path} was moved, not deleted, to make room for Igris's own '${name}': ${reason}.\n` +
+            `  It is now: ${kept}\n` +
+            `  To use it again, give it another name. Run this, then set \`name: ${newName}\` in its SKILL.md:\n` +
+            `    mv ${shellQuote(kept)} ${renamed}${relink}`,
+        );
+      }
+    } catch (err) {
+      throw new Error(
+        [
+          `${stoppedFor(source)}: ${path} may be your own skill, and it could not be moved out of the way: ${(err as Error).message}`,
+          "  For this source, no skill was deleted. Repair the cause, or move it yourself, then copy the skills again.",
+          ...notices,
+        ].join("\n"),
+      );
+    }
+  }
+  return notices;
+}
+
+/** Everything below `dir`. Does not follow links; `readdirSync` with `recursive` would. */
+function entriesBelow(dir: string): Dirent[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? [entry, ...entriesBelow(join(dir, entry.name))] : [entry],
+  );
+}
+
+/** The names and the files (as `fileKey`) that a run of the tool put into the home `home`. */
+function readCopies(home: string): { names: string[]; files: string[] } {
+  const roots = [join(home, ".agents", "skills"), join(home, ".claude", "skills")].filter((root) => existsSync(root));
+  return {
+    names: [...new Set(roots.flatMap((root) => readdirSync(root)))],
+    files: roots.flatMap((root) =>
+      entriesBelow(root)
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name))
+        .map((path) => fileKey(relative(root, path).split(sep).join("/"), readFileSync(path))),
+    ),
+  };
+}
+
+/**
+ * Did the tool copy every skill that it found, in a run for one agent? Its exit
+ * code is 0 also when copies failed, so this reads its text. Text that is not
+ * known counts as no. It does not look for the list of failures: that comes last,
+ * and the end of a long output can be lost. The symbol (a letter on a Linux
+ * console) tells these lines from a skill's description; the spinner can stand
+ * before the first one, with the codes that erase it.
+ */
+function copiedAll(stdout: string): boolean {
+  const found = /(?:^|\x1b\[J)[◇o] +Found (\d+) skills?$/m.exec(stdout)?.[1];
+  const installed = /^[◇o] +Installed (\d+) skills?\b/m.exec(stdout)?.[1];
+  return found !== undefined && found === installed;
 }
 
 /**
  * Project skills via the LOCAL `skills` CLI: spawn
  * `skills add <abs-source> -g -a <agents…> -y`. Returns a structured verdict.
- * Throws, before the tool runs, when a skill folder leads to the source or to
- * one of `skillSources()` (BR-124).
+ *
+ * The tool runs twice (BR-127). The first is a trial in an empty temporary home:
+ * only the tool knows which skills and files it copies. The trial is for one
+ * agent: the tool copies each skill again for each agent, and that fails over a
+ * read-only folder. What is in the way of the skills and is not Igris's is moved
+ * aside, with a notice for each in `moved`. Then the tool runs for real. A trial
+ * that exits non-zero is the verdict, and nothing is moved.
+ *
+ * Throws before the real run when a skill folder leads to the source or to one
+ * of `skillSources()` (BR-124), when the temporary folder is in the source or the
+ * trial did not copy every skill (the trial can then miss a name), when the record
+ * cannot be read or written, and when a skill cannot be moved aside.
  *
  * No custom-engine fallback (constraint #2): the caller decides the engine
  * (`resolveSkillsEngine`); once here, the tool is authoritative. The argv is
@@ -350,12 +569,49 @@ export function projectSkillsViaTool(
   const args2 = buildSkillsAddArgv(args);
   // More than the source: a skill would replace the one of its name there.
   assertApartFromSkillCopies([args.source, ...skillSources()]);
-  const spawn = deps.spawn ?? spawnSync;
-  const result = spawn(bin, args2, {
-    encoding: "utf-8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  return toResult([bin, ...args2], result);
+  const run = (argv: string[], env?: NodeJS.ProcessEnv): SkillsToolResult =>
+    toResult(
+      [bin, ...argv],
+      (deps.spawn ?? spawnSync)(bin, argv, { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], env }),
+    );
+  const home = mkdtempSync(join(tmpdir(), "igris-skills-trial-"));
+  let copies: ReturnType<typeof readCopies>;
+  try {
+    // The tool skips a skill whose folder holds its target, and says it installed it.
+    // It compares the paths as text, so a link in the source counts as a folder too.
+    if (isContained(resolve(home), resolve(args.source)) || isContained(resolveLinks(home), resolveLinks(args.source))) {
+      throw new Error(
+        `${stoppedFor(args.source)}: the temporary folder ${tmpdir()} is in it.\n` +
+          "  Set TMPDIR to a folder outside it, then copy the skills again.",
+      );
+    }
+    const trial = run(buildSkillsAddArgv({ ...args, harnesses: (args.harnesses ?? skillAgentIds()).slice(0, 1) }), {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      CLAUDE_CONFIG_DIR: join(home, ".claude"),
+      DISABLE_TELEMETRY: "1",
+      NO_COLOR: "1", // for `copiedAll`
+    });
+    if (!trial.ok) return trial;
+    if (!copiedAll(trial.stdout)) {
+      const failure = /✗.*/.exec(trial.stdout)?.[0] ?? trial.stdout.slice(-500);
+      throw new Error(
+        `${stoppedFor(args.source)}: the \`skills\` tool could not copy every skill to a temporary folder in ${tmpdir()}:\n` +
+          `  ${failure}\n` +
+          "  For this source, no skill was moved, copied or deleted. Repair the cause, then copy the skills again.",
+      );
+    }
+    copies = readCopies(home);
+  } finally {
+    // The tool copies the mode of a linked folder, and a read-only one cannot be emptied.
+    for (const entry of entriesBelow(home)) {
+      if (entry.isDirectory()) chmodSync(join(entry.parentPath, entry.name), 0o700);
+    }
+    rmSync(home, { recursive: true, force: true });
+  }
+  const moved = moveAside(copies.names, knownFiles(copies.files, args.source), args.source);
+  return { ...run(args2), moved };
 }
 
 /** The skills of Igris itself, which no copy or removal may reach: core and loadout. */
@@ -405,7 +661,7 @@ export function removeSkillCopies(name: string): string[] {
     .map((root) => join(root, name));
 }
 
-/** Names the `skills` tool never copies, and the file Finder adds on its own. */
+/** Names that the comparison leaves out: what the `skills` tool mostly does not copy (it does copy a `.git` file, and `metadata.json` in a linked folder), and the file Finder adds on its own. */
 const NOT_COPIED = new Set([
   "metadata.json",
   ".git",
