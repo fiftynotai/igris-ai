@@ -80,7 +80,7 @@ export interface ProjectAndVerifyOptions {
    * gate never skips).
    */
   expectCore?: boolean;
-  /** Restrict to one target type (claude|codex|gemini|opencode). Default: all. */
+  /** Restrict to one target type (claude|codex|opencode). Default: all. */
   target?: string;
   /**
    * Name glob scoping BOTH the compile and the check passes (S1). The add arm

@@ -1,9 +1,9 @@
 ---
 obligation: "A stated rationale is a claim, and a claim ships only at the scope it was measured at"
 mechanism: gate
-status: "shipped on the CLAUDE harness only (review-time gate); NOT reaching codex, gemini or opencode — TD-385; build-time authoring is honor-system on every harness"
-lives_in: "core/agents/warden.md (REVIEWING gate — claude harness only until TD-385) + core/os/standards.md (build-time baseline, honor-system)"
-summary: "FR-251 / TD-382. The only REVIEW-TIME gate is warden, which blocks the commit on a finding stated at a scope it was not measured at, and on a verification word applied to a set whose members do not all carry that status (REJECT, or since TD-497 APPROVE-WITH-EDITS when the finding is a `record` about the change's own record, whose edit lands before commit); Group B (the mutation rules) is discharged by whoever runs the mutation battery, usually sentinel at TESTING. HARNESS SCOPE, measured 2026-08-13: that gate reaches CLAUDE only — the codex, gemini and opencode warden loadout copies carry 0 occurrences of its heading, and validate_harness_drift.sh calls all three MATCH regardless, because it compares projection against loadout and never canonical against loadout (TD-385 closes the gap and removes this caveat). Nothing blocks, warns or lints on ANY harness while the sentence is being WRITTEN — no static validator exists and none is proposed, because 'this sentence was never measured' is not statically detectable, so the build-time half (the Claims and Evidence section of core/os/standards.md) is trusted, not gated."
+status: "shipped on the claude and codex harnesses (review-time gate; codex after a compile); opencode is best-effort and not checked; build-time authoring is honor-system on every harness"
+lives_in: "core/agents/warden.md (REVIEWING gate — claude, and codex after a compile) + core/os/standards.md (build-time baseline, honor-system)"
+summary: "FR-251 / TD-382. The only REVIEW-TIME gate is warden, which blocks the commit on a finding stated at a scope it was not measured at, and on a verification word applied to a set whose members do not all carry that status (REJECT, or since TD-497 APPROVE-WITH-EDITS when the finding is a `record` about the change's own record, whose edit lands before commit); Group B (the mutation rules) is discharged by whoever runs the mutation battery, usually sentinel at TESTING. HARNESS SCOPE: the gate reaches claude directly and codex after `igris harness compile --surface agents --target codex`; opencode is best-effort and is not checked. validate_harness_drift.sh does not tell whether that compile was run: it compares a target with the loadout, never the loadout with core/agents (core/enforcement/harness-drift.md has the measuring command). Nothing blocks, warns or lints on ANY harness while the sentence is being WRITTEN — no static validator exists and none is proposed, because 'this sentence was never measured' is not statically detectable, so the build-time half (the Claims and Evidence section of core/os/standards.md) is trusted, not gated."
 ---
 
 # A stated rationale is a claim
@@ -124,101 +124,45 @@ So the honest reading of the registry row is:
   mechanism would therefore be wrong, and this hunt is the counter-example: a
   stated rationale was falsified by mutation *before* REVIEWING. (Phrased
   descriptively so a sweep for the retracted wording does not match here.)
-- **And that review-time half currently reaches ONE harness of four.** See
-  "Harness scope" below. On codex, gemini and opencode this obligation is, as
-  shipped today, honor-system end to end.
+- **And that review-time half reaches claude and codex, codex after a
+  compile.** See "Harness scope" below. OpenCode is best-effort and is not
+  checked.
 
 The `gate` in the registry row refers to the review-time half only. Read the row
 cold and ask two questions:
 
 1. *"What fails if I violate this while writing?"* — **Nothing, until
    REVIEWING.**
-2. *"Which harnesses does the gate reach?"* — **claude only, until TD-385.**
+2. *"Which harnesses does the gate reach?"* — **claude, and codex after a compile. OpenCode is
+   not checked.**
 
 Any future edit that makes a reader answer either question differently has
 overstated this obligation.
 
-## Harness scope — measured, not assumed (TD-385)
+## Harness scope (TD-385)
 
-*Note added 2026-11-24 (TD-497):* the `CLAIM↔EVIDENCE REVIEW GATE` heading
-measured below no longer exists in the canonical `core/agents/warden.md`. The
-rules now sit in its § What to judge, item 3 (Claims), which cites the
-`Claims and Evidence` section by name. TD-385's instrument must grep
-`Claims and Evidence`, not the retired heading. TD-497 did not recompile the
-codex, gemini or opencode loadouts (operator decision D5), so they still carry
-the warden they were last compiled from. The table below is the 2026-08-13
-measurement, kept as measured.
+The gate is a part of `core/agents/warden.md` (§ What to judge, item 3, which
+cites the `Claims and Evidence` section by name).
 
-`grep -c` for the gate's heading `CLAIM↔EVIDENCE REVIEW GATE`, run 2026-08-13
-against the file each harness's declared target resolves to:
+- **claude** reads that file through a link, so an edit reaches it at the next
+  refresh.
+- **codex** reads `~/.codex/agents/warden.toml`, a link to
+  `~/.igris/loadout/agents/warden/harness.codex.toml`. An edit reaches it only
+  after a compile of the agents: `igris harness compile --surface agents
+  --target codex` in the Igris checkout. `docs/multi-cli.md` has the command for
+  a machine without one.
+- **opencode** is best-effort. Whether its copy is current is not checked.
 
-| Harness | Declared target (`harness-manifest.json:241-254`) | File measured | Heading hits |
-|---|---|---|---|
-| claude | `.claude/agents/warden.md` (not manifest-declared) | `~/.igris/core/agents/warden.md` | **1** |
-| codex | `.codex/agents/warden.toml` | `~/.igris/loadout/agents/warden/harness.codex.toml` | **0** |
-| gemini | `~/.gemini/agents/warden.md` | same inode as `~/.igris/loadout/agents/warden/harness.gemini.md` | **0** |
-| opencode | `~/.config/opencode/agent/warden.md` | `~/.igris/loadout/agents/warden/harness.opencode.md` | **0** |
+On 2026-08-13 only the claude copy held the gate (`grep -c` for its heading of
+that time: claude 1, codex 0, opencode 0), because no compile had run.
 
-**The link topology, shown rather than asserted** — it is what makes the cause
-below true. Claude: `.claude/agents/warden.md` and `~/.claude/agents/warden.md`
-are **symlinks** to `~/.igris/core/agents/warden.md`, and
-`verify_mirror.sh core/agents/warden.md .claude/agents/warden.md` resolves
-realpath B to that file and returns MATCH — so claude reads the canonical body
-itself. Codex and opencode: their declared targets are **symlinks into the
-loadout**. Gemini: its declared target is a **hard link** — `stat` gives inode
-`226944859 nlink=2` for both `~/.gemini/agents/warden.md` and the loadout file.
+`validate_harness_drift.sh` said MATCH for the old copies, and it still would:
+it compares a target with the loadout, never the loadout with
+`core/agents/<name>.md`. `core/enforcement/harness-drift.md` has a command that
+measures that gap.
 
-So the other three are **compiled copies in the loadout**, reached by link, and
-nothing recompiled them. A full loadout recompile does reach all three — but
-**not simply "because they are links"**, and an earlier draft of this paragraph
-asserted that mechanism without checking it. Measured:
-`core/scripts/cli-adapters/compile_harnesses.sh` writes the loadout with
-`mv "$tmp" "$out_path"` (`:517`, `:651`), which assigns a **new inode and breaks
-the gemini hard link** — the script says so itself at `:143-147`. Propagation to
-gemini survives only because `emit_md_hardlink` (`:154-159`, `rm -f` then `ln`)
-re-establishes the link at `:761-766`. The symlinked codex and opencode targets
-are indifferent to the inode change. The conclusion holds and TD-385 stays
-scoped to the loadout; the mechanism is the compiler's explicit re-link step,
-not the durability of a hard link.
-
-**A separate, smaller finding: an orphaned home-anchored codex copy.**
-`~/.codex/agents/warden.toml` also exists. Unlike the declared project-relative
-target it is a **regular file**, shares no inode with the loadout, and is a
-generation older: **0** occurrences of `CONTEXT-DOC REVIEW GATE` (FR-213, which
-the loadout copy has), and its CONTEXT PROTOCOL still says to read
-`~/.igris/core/igris_tree.json` and that you do not need `igris_os.md` — a file
-FR-187 deleted. A loadout recompile will not reach it. **Whether anything reads
-it is UNMEASURED**: `harness-manifest.json` declares the project-relative path,
-so this may be a stale artefact of an older layout rather than a live read
-target. Recorded, not resolved.
-
-**This section was itself challenged, and the challenge is the illustration.**
-Review reported that the codex and opencode declared targets did not exist,
-which would have moved the cause off the loadout and re-scoped TD-385. Both
-accounts were stated at the scope of the instrument that produced them — a glob
-that does not resolve symlinks on one side, a grep of loadout files on the
-other. It was settled by following the links, not by preferring either account,
-which is clause 1 applied to a reviewer.
-
-**And no gate reported this.** `validate_harness_drift.sh` returns
-`[warden/codex] [warden/gemini] [warden/opencode]` all **MATCH**, exit 0,
-because it compares *projection against loadout* — and per the link topology
-above the projection resolves to the loadout file itself (the gate's own output
-labels these `[loadout-anchored]`), so that comparison is satisfied by
-construction. The comparison it never makes is *canonical body against loadout
-body*. Corroborating measurement: diffing
-`git show HEAD:core/agents/warden.md` against the gemini and opencode loadouts
-gives 5 and 9 changed lines, **all frontmatter** — those bodies were faithful
-copies before this brief's 32-line edit, and the gate could not see the
-transition.
-
-**TD-385 owns closing this**, and its AC-6 requires this caveat be removed once
-it does. The loadout was deliberately NOT recompiled here: no FR-251 plan step
-covers `~/.igris/loadout/`, and no TD-096 mirror pair verifies it.
-
-This section is itself the obligation applied to its own registry row. An
-unqualified "shipped" would have been a true finding — warden does REJECT on
-this — stated at a scope nobody checked.
+An unqualified "shipped" would be a true finding — warden does block on this —
+stated at a scope nobody checked.
 
 ## Provenance
 

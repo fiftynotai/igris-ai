@@ -15,7 +15,7 @@
  *   2. The REAL binary resolves to a LOCAL absolute on-disk path, never `npx`.
  *   3. assertLocalSkillsBinary rejects `npx` / bare / non-existent.
  *   4. buildSkillsAddArgv: `add <abs> -g -a <agents…> -y`, the Igris harness
- *      ids (gemini-cli not gemini), --copy mode, abs-path guard.
+ *      ids (claude-code not claude), --copy mode, abs-path guard.
  *   5. BR-125 removing one skill (in the block of item 8): it deletes that
  *      skill's copies, and no other skill and no other folder.
  *   6. projectSkillsViaTool: spy the spawn, assert the
@@ -178,7 +178,7 @@ describe("skills-delegate — local binary resolution (supply-chain invariant)",
 });
 
 describe("skills-delegate — add argv builder", () => {
-  it("builds `add <abs> -g -a <6 igris harnesses> -y` by default", () => {
+  it("builds `add <abs> -g -a <5 igris harnesses> -y` by default", () => {
     const argv = buildSkillsAddArgv({ source: "/abs/.igris/core/skills" });
     expect(argv).toEqual([
       "add",
@@ -187,7 +187,6 @@ describe("skills-delegate — add argv builder", () => {
       "-a",
       "claude-code",
       "codex",
-      "gemini-cli",
       "opencode",
       "antigravity",
       "cursor",
@@ -195,12 +194,12 @@ describe("skills-delegate — add argv builder", () => {
     ]);
   });
 
-  it("targets the 6 Igris harness ids — gemini-cli, NOT gemini; cursor included", () => {
-    expect(skillAgentIds()).toContain("gemini-cli");
-    expect(skillAgentIds()).not.toContain("gemini");
+  it("targets the 5 Igris harness ids — claude-code, NOT claude; no gemini-cli (TD-504)", () => {
+    expect(skillAgentIds()).not.toContain("gemini-cli");
+    expect(skillAgentIds()).not.toContain("claude");
     expect(skillAgentIds()).toContain("cursor");
     expect([...skillAgentIds()].sort()).toEqual(
-      ["antigravity", "claude-code", "codex", "cursor", "gemini-cli", "opencode"].sort(),
+      ["antigravity", "claude-code", "codex", "cursor", "opencode"].sort(),
     );
   });
 

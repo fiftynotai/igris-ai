@@ -7,12 +7,12 @@
  * the vitest fence template.
  *
  * THE RULE (TD-456, restated for this tier). `IGRIS_BRAIN_DIR` alone is NOT a
- * fence. `brainDir()` honours it, but eleven builders in `cli/src/lib/paths.ts`
+ * fence. `brainDir()` honours it, but nine builders in `cli/src/lib/paths.ts`
  * are `homedir()`-only and no env var reaches them — `claudeJsonPath`,
- * `geminiSettingsPath`, `geminiMcpConfigPath`, `geminiHooksPath`,
+ * `geminiMcpConfigPath`, `geminiHooksPath`,
  * `antigravitySkillsDir`, `agentsSkillsDir`, `codexConfigPath`,
- * `opencodeConfigPath`, `claudeSettingsPath`, `antigravitySettingsPath`,
- * `geminiTrustedFoldersPath` — plus `expandTilde`. A test that drives a verb
+ * `opencodeConfigPath`, `claudeSettingsPath`, `antigravitySettingsPath`
+ * — plus `expandTilde`. A test that drives a verb
  * reaching any of them must move `HOME`.
  *
  * ARMED, NOT ASSUMED. `assertArmed()` reads back from `os.homedir()` — the

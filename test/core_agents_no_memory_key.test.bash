@@ -2,9 +2,9 @@
 source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" || exit 2
 # core_agents_no_memory_key.test.bash — TD-496 part 2 (AC4).
 #
-# No compiled Codex, Gemini or OpenCode target of the five core agents carries a
+# No compiled Codex or OpenCode target of the five core agents carries a
 # `memory` key. The source edit (no `memory:` line in core/agents/*.md) is what
-# clears them: Gemini's translator already drops the key, Codex emits only
+# clears them: Codex emits only
 # description / developer_instructions / name, and OpenCode copies every source
 # key it does not map, so before part 2 the nine OpenCode targets of that day carried
 # `memory: project`. The drift gate cannot see this: it compares link paths, not
@@ -13,14 +13,13 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 # The compile runs on a TEMP COPY of the real harness-manifest.json and
 # core/agents, under a fenced HOME and IGRIS_BRAIN_DIR inside this test's
 # mktemp root, with `--surface agents` only (no skills, MCP or hook pass). It
-# never touches the operator's ~/.gemini, ~/.config/opencode, ~/.igris or this
-# checkout's .codex.
+# never touches the operator's ~/.codex, ~/.config/opencode or ~/.igris.
 #
-#   N1  vacuity: the compile projects exactly 15 targets (5 agents x codex,
-#       gemini, opencode) and every one resolves to a file in the fenced brain;
-#       with FR-277's five `<name>/model-tier` stamp rows the summary reads 20
+#   N1  vacuity: the compile projects exactly 10 targets (5 agents x codex,
+#       opencode) and every one resolves to a file in the fenced brain;
+#       with FR-277's five `<name>/model-tier` stamp rows the summary reads 15
 #       (the copy is not a git work tree, so the stamp only checks — S7);
-#   N2  none of the 15 resolved files has a memory line (TOML `^memory\s*=`,
+#   N2  none of the 10 resolved files has a memory line (TOML `^memory\s*=`,
 #       Markdown `^memory\s*:`);
 #   N3  negative control: the detector reports a planted key in both formats.
 
@@ -81,19 +80,19 @@ memory_offenders() {
   return 0
 }
 
-@test "N1: vacuity — the compile projects 15 targets for the 5 core agents, all resolved into the fence" {
+@test "N1: vacuity — the compile projects 10 targets for the 5 core agents, all resolved into the fence" {
   run compile_core_agents
   echo "$output" >&2
   [ "$status" -eq 0 ]
-  [[ "$output" == *"20 targets — 20 ok, 0 failed"* ]] || return 1
+  [[ "$output" == *"15 targets — 15 ok, 0 failed"* ]] || return 1
   [ "$(printf '%s\n' "$output" | grep -c '/model-tier -> core/agents/')" -eq 5 ] || return 1
 
   run list_targets
   [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 15 ]
+  [ "${#lines[@]}" -eq 10 ]
   local a ty
   for a in $CORE_AGENTS; do
-    for ty in codex gemini opencode; do
+    for ty in codex opencode; do
       printf '%s\n' "${lines[@]}" | grep -qE "^${a}"$'\t'"${ty}"$'\t' \
         || { echo "missing target $a/$ty" >&2; return 1; }
     done
@@ -116,7 +115,7 @@ memory_offenders() {
   while IFS=$'\t' read -r name type file; do
     files+=("$file")
   done < <(list_targets)
-  [ "${#files[@]}" -eq 15 ]
+  [ "${#files[@]}" -eq 10 ]
   run memory_offenders "${files[@]}"
   echo "offenders:" >&2
   echo "$output" >&2

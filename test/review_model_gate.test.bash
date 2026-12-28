@@ -195,7 +195,7 @@ mutate() {
   run_hook
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *"VERDICT=EQUAL_UNPROJECTED"* ]] || { echo "$output"; return 1; }
-  [[ "$output" == *"reported, not refused: tiers for this provider are compiled at TD-385"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"reported, not refused: Igris writes no model into this provider's agent files"* ]] || { echo "$output"; return 1; }
 }
 
 @test "RM-CX mutation: PROJECTED_PROVIDERS including openai refuses the GPT pair" {

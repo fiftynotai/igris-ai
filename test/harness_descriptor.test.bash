@@ -79,24 +79,22 @@ EOF
 
 # --- 1. read_harness_descriptor ---------------------------------------------
 
-@test "read_harness_descriptor: harness_ids lists all 6 in declaration order" {
+@test "read_harness_descriptor: harness_ids lists all 5 in declaration order" {
   run bash -c "source '$COMMON' && read_harness_descriptor '$DESCRIPTOR' harness_ids"
   [ "$status" -eq 0 ]
-  [ "$(printf '%s' "$output" | tr '\n' ',')" = "claude,codex,gemini,opencode,antigravity,cursor" ]
+  [ "$(printf '%s' "$output" | tr '\n' ',')" = "claude,codex,opencode,antigravity,cursor" ]
 }
 
-@test "read_harness_descriptor: agent_ids maps claude->claude-code, gemini->gemini-cli" {
+@test "read_harness_descriptor: agent_ids maps claude->claude-code, and names no gemini-cli" {
   run bash -c "source '$COMMON' && read_harness_descriptor '$DESCRIPTOR' agent_ids"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"claude-code"* ]]
-  [[ "$output" == *"gemini-cli"* ]]
-  [[ "$output" != *$'\ngemini\n'* ]]
+  [ "$(printf '%s' "$output" | tr '\n' ',')" = "claude-code,codex,opencode,antigravity,cursor" ]
 }
 
-@test "read_harness_descriptor: agent_target_row_harnesses = {codex,gemini,opencode} (claude symlink + antigravity excluded)" {
+@test "read_harness_descriptor: agent_target_row_harnesses = {codex,opencode} (claude symlink + antigravity excluded)" {
   run bash -c "source '$COMMON' && read_harness_descriptor '$DESCRIPTOR' agent_target_row_harnesses"
   [ "$status" -eq 0 ]
-  [ "$(printf '%s' "$output" | tr '\n' ',')" = "codex,gemini,opencode" ]
+  [ "$(printf '%s' "$output" | tr '\n' ',')" = "codex,opencode" ]
 }
 
 @test "read_harness_descriptor: hook_target_types = {claude,opencode,antigravity}" {
@@ -105,13 +103,13 @@ EOF
   [ "$(printf '%s' "$output" | tr '\n' ',')" = "claude,opencode,antigravity" ]
 }
 
-@test "read_harness_descriptor: mcp_projected_harnesses = {claude,codex,gemini,opencode,cursor} (TD-281; antigravity carve-out excluded)" {
+@test "read_harness_descriptor: mcp_projected_harnesses = {claude,codex,opencode,cursor} (TD-281; antigravity carve-out excluded)" {
   # PROJECTED (mcp.projected==true) is a STRICT subset of mcp_target_types (block
-  # presence = all 6) — antigravity has an mcp block but is the FR-179 carve-out
+  # presence = all 5) — antigravity has an mcp block but is the FR-179 carve-out
   # (the ONLY exclusion). FR-192: cursor is mcp.projected:true → in the set.
   run bash -c "source '$COMMON' && read_harness_descriptor '$DESCRIPTOR' mcp_projected_harnesses"
   [ "$status" -eq 0 ]
-  [ "$(printf '%s' "$output" | tr '\n' ',')" = "claude,codex,gemini,opencode,cursor" ]
+  [ "$(printf '%s' "$output" | tr '\n' ',')" = "claude,codex,opencode,cursor" ]
 }
 
 @test "read_harness_descriptor: hook_projected_harnesses = {claude,opencode,antigravity} (TD-281)" {
@@ -121,10 +119,10 @@ EOF
   [ "$(printf '%s' "$output" | tr '\n' ',')" = "claude,opencode,antigravity" ]
 }
 
-@test "read_harness_descriptor: grant_harnesses = all 6; field lookups resolve" {
+@test "read_harness_descriptor: grant_harnesses = all 5; field lookups resolve" {
   run bash -c "source '$COMMON' && read_harness_descriptor '$DESCRIPTOR' grant_harnesses"
   [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$output" | grep -c .)" = "6" ]
+  [ "$(printf '%s\n' "$output" | grep -c .)" = "5" ]
   run bash -c "source '$COMMON' && read_harness_descriptor '$DESCRIPTOR' 'grant_path:antigravity'"
   [ "$status" -eq 0 ]
   [ "$output" = "~/.gemini/antigravity-cli/settings.json" ]
@@ -138,6 +136,21 @@ EOF
   [ "$status" -ne 0 ]
 }
 
+@test "TD-504 T2: the core manifest has no gemini harness and no gemini target" {
+  run python3 - "$DESCRIPTOR" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+hits = [k for k in m["harnesses"] if k == "gemini"]
+blocks = list(m["agents"])
+for surface in (m.get("surfaces") or {}).values():
+    blocks += surface if isinstance(surface, list) else [surface]
+hits += [b.get("name") for b in blocks for t in b.get("targets", []) if t.get("type") == "gemini"]
+print(hits)
+PY
+  [ "$status" -eq 0 ] || return 1
+  [ "$output" = "[]" ] || { echo "$output"; return 1; }
+}
+
 # --- 2. schema <-> descriptor cross-check (§4) ------------------------------
 
 @test "validate_manifest: a valid manifest passes (schema enums agree with descriptor)" {
@@ -148,7 +161,7 @@ EOF
 
 @test "validate_manifest: a schema whose mcp harness-enum diverges from the descriptor is a HARD fail" {
   # Drop antigravity from the schema's mcp-surface target enum → it no longer
-  # equals the descriptor's mcp set (all 5). The cross-check must reject.
+  # equals the descriptor's mcp set (all of them). The cross-check must reject.
   local drifted="$PROJ/drifted-schema.json"
   python3 - "$SCHEMA" "$drifted" <<'PY'
 import json, sys
@@ -170,7 +183,7 @@ PY
 import json, sys
 s = json.load(open(sys.argv[1]))
 e = s["$defs"]["agent"]["properties"]["targets"]["items"]["properties"]["type"]["enum"]
-s["$defs"]["agent"]["properties"]["targets"]["items"]["properties"]["type"]["enum"] = [x for x in e if x != "gemini"]
+s["$defs"]["agent"]["properties"]["targets"]["items"]["properties"]["type"]["enum"] = [x for x in e if x != "opencode"]
 json.dump(s, open(sys.argv[2], "w"))
 PY
   write_forger_with_targets '[ { "type": "claude", "path": ".claude/agents/forger.md" } ]'
@@ -182,9 +195,9 @@ PY
 
 # --- 3. drift parity guard (§5, M4) -----------------------------------------
 
-@test "parity (TD-228 shape): a sibling has gemini, forger DROPPED it → PARITY + non-zero" {
-  # The literal TD-228 shape: 'architect' projects to all 3 row-harnesses, but
-  # 'forger' dropped gemini. The manifest footprint therefore includes gemini, so
+@test "parity (TD-228 shape): a sibling has opencode, forger DROPPED it → PARITY + non-zero" {
+  # The literal TD-228 shape: 'architect' projects to both row-harnesses, but
+  # 'forger' dropped opencode. The manifest footprint includes opencode, so
   # forger's strict-subset row set is the anomaly. The per-target drift can't see
   # the dropped target; parity can.
   cat > "$PROJ/harness-manifest.json" <<'EOF'
@@ -196,7 +209,6 @@ PY
       "canonical": { "dir": "canon", "file": "sample.md", "versioned": false },
       "targets": [
         { "type": "codex",    "path": ".codex/agents/architect.toml" },
-        { "type": "gemini",   "path": "~/.gemini/agents/architect.md" },
         { "type": "opencode", "path": "~/.config/opencode/agent/architect.md" }
       ]
     },
@@ -204,8 +216,7 @@ PY
       "name": "forger",
       "canonical": { "dir": "canon", "file": "sample.md", "versioned": false },
       "targets": [
-        { "type": "codex",    "path": ".codex/agents/forger.toml" },
-        { "type": "opencode", "path": "~/.config/opencode/agent/forger.md" }
+        { "type": "codex",    "path": ".codex/agents/forger.toml" }
       ]
     }
   ]
@@ -213,11 +224,11 @@ PY
 EOF
   run bash "$GUARD" --project-root "$PROJ" --surface agents
   [ "$status" -ne 0 ] || return 1
-  [[ "$output" == *"[forger/gemini] PARITY"* ]] || return 1
+  [[ "$output" == *"[forger/opencode] PARITY"* ]] || return 1
   # TD-434 (2026-08-31): line-scoped negative. The old cross-line glob
   # `!= *"[architect/"*"PARITY"*` matched ANY architect verdict line followed
   # by forger's later PARITY line — e.g. on a CI runner, where the ~-anchored
-  # targets are MISSING, "[architect/gemini] MISSING … [forger/gemini] PARITY"
+  # targets are MISSING, "[architect/opencode] MISSING … [forger/opencode] PARITY"
   # satisfied the glob and failed the test (ubuntu run 33403567637). It looked
   # green everywhere else only because a non-final bare [[ ]] is vacuous under
   # Bats >= 1.12 (TD-341's class) — hence the `|| return 1` arms too.
@@ -226,7 +237,7 @@ EOF
 }
 
 @test "parity (intentional single-row project): a codex-only agent is NOT flagged" {
-  # No sibling establishes gemini/opencode as expected → the manifest footprint is
+  # No sibling establishes opencode as expected → the manifest footprint is
   # just {codex} → the codex-only agent is consistent, NOT a parity miss. This is
   # the false-positive class the footprint heuristic forecloses (the synthetic
   # single-harness fixtures the existing drift suites rely on).
@@ -235,12 +246,11 @@ EOF
   [[ "$output" != *"PARITY"* ]]
 }
 
-@test "parity (antigravity correctly absent): full-row agent {codex,gemini,opencode} → NO PARITY false-positive" {
+@test "parity (antigravity correctly absent): full-row agent {codex,opencode} → NO PARITY false-positive" {
   # The OPEN-DECISION #1 boundary: antigravity has no agents block → it is NOT an
   # expected agent-row harness, so its absence must NOT be flagged.
   write_forger_with_targets '[
     { "type": "codex",    "path": ".codex/agents/forger.toml" },
-    { "type": "gemini",   "path": "~/.gemini/agents/forger.md" },
     { "type": "opencode", "path": "~/.config/opencode/agent/forger.md" }
   ]'
   run bash "$GUARD" --project-root "$PROJ" --surface agents
@@ -269,7 +279,7 @@ EOF
 # flagged), keyed on the TD-281 mcp.projected / hooks.projected flags.
 
 @test "parity mcp (TD-281): a sibling mcp block declares opencode, another DROPPED it → PARITY + non-zero" {
-  # TD-228 shape on the MCP surface: 'full-mcp' projects to all 4 mcp-projected
+  # TD-228 shape on the MCP surface: 'full-mcp' projects to 3 mcp-projected
   # harnesses; 'partial-mcp' dropped opencode. The footprint includes opencode
   # (full-mcp establishes it), so partial-mcp's strict-subset set is the anomaly.
   # antigravity is mcp.projected:false → never expected → neither block flagged.
@@ -284,15 +294,13 @@ EOF
         "targets": [
           { "type": "claude",   "method": "merge" },
           { "type": "codex",    "method": "merge" },
-          { "type": "gemini",   "method": "merge" },
           { "type": "opencode", "method": "merge" }
         ] },
       { "name": "partial-mcp",
         "canonical": { "command": "node", "args": ["/b.js"], "env": {} },
         "targets": [
           { "type": "claude",   "method": "merge" },
-          { "type": "codex",    "method": "merge" },
-          { "type": "gemini",   "method": "merge" }
+          { "type": "codex",    "method": "merge" }
         ] }
     ]
   }
@@ -307,7 +315,7 @@ EOF
 }
 
 @test "parity mcp (TD-281 carve-out): a complete block omitting antigravity → NO false-positive" {
-  # Mirrors the real igris-brain block: targets the 4 mcp-projected harnesses,
+  # Mirrors the real igris-brain block: targets 3 mcp-projected harnesses,
   # omits antigravity (mcp.projected:false — the FR-179 carve-out). A single
   # complete block == its own footprint → not a strict subset → no PARITY. This is
   # the byte-identical-clean shape the carve-out flag legitimizes.
@@ -322,7 +330,6 @@ EOF
         "targets": [
           { "type": "claude",   "method": "merge" },
           { "type": "codex",    "method": "merge" },
-          { "type": "gemini",   "method": "merge" },
           { "type": "opencode", "method": "merge" }
         ] }
     ]
@@ -384,7 +391,6 @@ EOF
         "targets": [
           { "type": "claude",   "method": "merge" },
           { "type": "codex",    "method": "merge" },
-          { "type": "gemini",   "method": "merge" },
           { "type": "opencode", "method": "merge" }
         ] }
     ],

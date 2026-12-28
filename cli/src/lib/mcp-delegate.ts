@@ -48,9 +48,9 @@
  *     the joined positional makes add-mcp write the LITERAL `{command,args}`
  *     shape (FR-212d fix — `--args` is NO LONGER used). `-a` is REPEATABLE (one
  *     flag per agent), `-g` = user-level, `-n` = server name, `-y` skips prompts.
- *   - the Igris harness agent ids are EXACTLY `claude-code codex gemini-cli
- *     opencode antigravity cursor` (live `list-agents` — same ids as the skills CLI;
- *     `gemini-cli`, NOT `gemini`). That list is a PROBE RECORD, not the runtime
+ *   - the Igris harness agent ids are EXACTLY `claude-code codex opencode
+ *     antigravity cursor` (live `list-agents` — same ids as the skills CLI).
+ *     That list is a PROBE RECORD, not the runtime
  *     source: `mcpAgentIds()` derives the set from the descriptor's `agent_id`
  *     fields, so a newly onboarded harness joins it without editing this comment.
  *   - `add-mcp remove <query> -g -a <agent...> -y` is the un-registration
@@ -68,7 +68,7 @@ import { fileURLToPath } from "node:url";
 // FR-217: the canonical-descriptor reader. The default MCP target set READS the
 // npx agent ids from the descriptor (mcpAgentIds()); the former hardcoded
 // per-harness agent-id list (live-probed `add-mcp list-agents`) was deleted in
-// M5 — the descriptor is the one source of truth (NOTE: gemini→gemini-cli).
+// M5 — the descriptor is the one source of truth.
 import { mcpAgentIds } from "./harness-descriptor.js";
 
 export type McpEngine = "delegate" | "custom";

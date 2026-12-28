@@ -22,7 +22,7 @@
  * BR-099 (2026-09-04): THIS SUITE IS THE LIKELY LEAKER of three fixture MCP
  * servers (`demo-mcp` = `npx -y evil` + env.API=${API_TOKEN}, `personal-mcp` =
  * `node /p.js`, `core-mcp` = `echo hi`) into the operator's REAL ~/.claude.json
- * — and of `demo-mcp` into the real gemini / opencode / codex configs, which is
+ * — and of `demo-mcp` into the real opencode / codex configs, which is
  * exactly this file's target matrix (`core-mcp` exists in no other fixture).
  * Its only sandbox was `configPath` + the forced `mcpEngine: "custom"` above,
  * but the DELEGATE path (`runProjectMcpViaDelegate` → add-mcp, module-load
@@ -168,7 +168,7 @@ function writeManifest(canonicalEnv: Record<string, string> = { API: "${API_TOKE
           },
           targets: [
             { type: "claude", method: "merge" },
-            { type: "gemini", method: "merge" },
+            { type: "antigravity", method: "merge" },
             { type: "opencode", method: "merge", enabled: true },
             { type: "codex", method: "merge" },
           ],
@@ -207,7 +207,7 @@ async function capture(fn: () => Promise<number>): Promise<{ code: number; out: 
   }
 }
 
-describe("runProjectMcp — claude/gemini JSON shapes (refs, no secrets)", () => {
+describe("runProjectMcp — claude/antigravity JSON shapes (refs, no secrets)", () => {
   it("claude writes {type:stdio,...} with the ${VAR} ref", async () => {
     writeManifest();
     const cfg = join(work, "claude.json");
@@ -230,14 +230,14 @@ describe("runProjectMcp — claude/gemini JSON shapes (refs, no secrets)", () =>
     });
   });
 
-  it("gemini writes the no-type shape with the ${VAR} ref", async () => {
+  it("antigravity writes the no-type shape with the ${VAR} ref", async () => {
     writeManifest();
-    const cfg = join(work, "gemini.json");
+    const cfg = join(work, "antigravity.json");
     const code = await runLoadout({
       action: "project-mcp",
       mcpEngine: "custom",
       name: "demo-mcp",
-      harness: "gemini",
+      harness: "antigravity",
       projectRoot,
       overlayPath,
       configPath: cfg,

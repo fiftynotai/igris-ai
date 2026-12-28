@@ -12,7 +12,7 @@
  * secret it returns `{ value: null, missing }` — NEVER a partial/empty literal.
  */
 
-import type { HarnessId } from "./harness-descriptor.js";
+import type { EntryShape, HarnessId } from "./harness-descriptor.js";
 import { extractVarName, resolveRef, type SecretsMap } from "./secrets.js";
 
 /**
@@ -36,8 +36,8 @@ export type McpHarness = HarnessId;
  *              nor inherited env — sandbox `inherit="core"`; secrets MUST be
  *              passed for codex)
  *   EVERY OTHER harness → `${VAR}` verbatim (the harness resolves the ref and
- *              inherits exported env; antigravity and cursor are gemini- and
- *              claude-lineage respectively and resolve their own refs)
+ *              inherits exported env; antigravity and cursor resolve
+ *              their own refs)
  *
  * For codex, when the ref's VAR is missing from `secrets`, returns
  * { value: null, missing: "<VAR>" } — NEVER a partial/empty literal, and NEVER
@@ -54,7 +54,7 @@ export type McpHarness = HarnessId;
  */
 export function normalizeEnvForHarness(
   canonicalValue: string,
-  harness: McpHarness,
+  harness: McpHarness | EntryShape,
   secrets?: SecretsMap,
 ): { value: string | null; missing?: string } {
   switch (harness) {
@@ -63,7 +63,8 @@ export function normalizeEnvForHarness(
     case "antigravity":
     case "cursor": {
       // Emit the canonical ref verbatim — the harness resolves it itself.
-      // antigravity is gemini lineage: it resolves its own ${VAR} refs.
+      // antigravity (whose entry shape is named `gemini`) resolves its own
+      // ${VAR} refs.
       // FR-192: cursor is claude lineage (mcpServers + type:stdio) — it likewise
       // resolves its own ${VAR} refs, so the ref passes through verbatim.
       return { value: canonicalValue };

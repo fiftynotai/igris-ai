@@ -378,7 +378,7 @@ You do NOT need: the os/ INDEX, SOUL.md, session files, brief protocol.
 
 /**
  * Build the repo-root `harness-manifest.json` agent entry for a new core agent,
- * mirroring the shape of the 7 existing entries (codex/gemini/opencode targets;
+ * mirroring the shape of the existing entries (codex/opencode targets;
  * claude carries no target — it reads core agents natively from the
  * `.claude/agents/` symlinks `igris install` materializes, so there is no
  * harness-manifest projection to emit for it).
@@ -392,8 +392,7 @@ function agentManifestEntry(name: string): Record<string, unknown> {
       versioned: false,
     },
     targets: [
-      { type: "codex", path: `.codex/agents/${name}.toml` },
-      { type: "gemini", path: `~/.gemini/agents/${name}.md` },
+      { type: "codex", path: `~/.codex/agents/${name}.toml` },
       { type: "opencode", path: `~/.config/opencode/agent/${name}.md` },
     ],
   };
@@ -866,13 +865,13 @@ type HookCoreEvent = (typeof HOOK_EVENTS)[number];
 /** The hook harness target type — descriptor-derived (TD-283/TD-284). RUNTIME
  * `--target` membership is enforced via `hookTargetTypes()` (descriptor
  * `hooks.supported`) so it never re-drifts at a new hook-capable harness. TD-284
- * widened the compile-time TYPE from `Exclude<HarnessId, "codex"|"gemini"|"cursor">`
+ * widened the compile-time TYPE from `Exclude<HarnessId, "codex"|"cursor">`
  * to the full `HarnessId` (aligning it with `McpCoreTargetType`): the literal
  * harness-name narrowing lived only in the type layer — the descriptor gate is
  * the single source of truth for which harnesses are hook-capable, so no type
  * edit is needed when a 7th harness gains hooks. The runtime rejection of a
  * non-hook `--target` (e.g. `codex:merge`) is UNCHANGED — `hookTargetTypes()`
- * still excludes codex/gemini/cursor. Mirrors loadout.ts's `HookTargetType`. */
+ * still excludes codex/cursor. Mirrors loadout.ts's `HookTargetType`. */
 type HookCoreTargetType = HarnessId;
 
 interface CoreHookTarget {

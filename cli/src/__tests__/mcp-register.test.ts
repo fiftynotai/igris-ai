@@ -1582,14 +1582,14 @@ describe("registerBrainAcrossHarnesses — DELEGATE engine (FR-212b)", () => {
     expect(results[0].grant?.outcome).toBe("granted");
   });
 
-  it("maps the harness id to the add-mcp agent id (claude→claude-code, gemini→gemini-cli)", () => {
+  it("maps the harness id to the add-mcp agent id (claude→claude-code, codex as is)", () => {
     const registerSpy = vi.fn(okTool);
     registerBrainAcrossHarnesses(
-      { harnesses: ["claude", "gemini"] },
+      { harnesses: ["claude", "codex"] },
       { engine: "delegate", registerViaToolFn: registerSpy, writeGrantFn: vi.fn(grantOk) },
     );
     expect(registerSpy.mock.calls[0][0].harnesses).toEqual(["claude-code"]);
-    expect(registerSpy.mock.calls[1][0].harnesses).toEqual(["gemini-cli"]);
+    expect(registerSpy.mock.calls[1][0].harnesses).toEqual(["codex"]);
   });
 
   it("FR-212c: threads opts.folder into the grant (folder-scoped harness trusts the REGISTERED project)", () => {
@@ -1597,12 +1597,12 @@ describe("registerBrainAcrossHarnesses — DELEGATE engine (FR-212b)", () => {
     const grantSpy = vi.fn(grantOk);
     const PROJECT_ROOT = "/abs/registered/project";
     registerBrainAcrossHarnesses(
-      { harnesses: ["codex", "gemini"], folder: PROJECT_ROOT },
+      { harnesses: ["codex", "claude"], folder: PROJECT_ROOT },
       { engine: "delegate", registerViaToolFn: registerSpy, writeGrantFn: grantSpy },
     );
     // Each grant call receives the registered project root as `folder` — NOT
-    // process.cwd(). The codex (toml-folder) + gemini-cli (json-folder) grants
-    // are the folder-scoped ones this trust write protects.
+    // process.cwd(). The codex (toml-folder) grant is the folder-scoped one
+    // this trust write protects.
     expect(grantSpy).toHaveBeenCalledTimes(2);
     expect(grantSpy.mock.calls[0][1]?.folder).toBe(PROJECT_ROOT);
     expect(grantSpy.mock.calls[1][1]?.folder).toBe(PROJECT_ROOT);

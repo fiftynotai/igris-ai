@@ -1,9 +1,9 @@
 ---
-obligation: "Harness parity — committed per-harness artifacts must match the canonical sources"
+obligation: "Harness parity — every projected harness target passes its drift check"
 mechanism: gate
 status: shipped
 lives_in: "scripts/validate_harness_drift.sh"
-summary: "Pre-commit harness-drift validator, run when a projection input is staged (TD-389), fails when a harness artifact (skills/agents/identity/MCP projection) diverges from its canonical source. It fails CLOSED since TD-396: DRIFTED, project-relative MISSING, DRIFT-WARN, SCHEMA-INVALID and PARITY are named FATAL classes, and any guard failure no verdict line explains is FATAL. Two downgrades only, each a printed NOTICE: a home-path MISSING (FR-138), and an mcp/* entry whose only divergence is a build-artifact path key (args/command), in an out-of-repo config, while a live sibling git worktree exists (TD-388)."
+summary: "Pre-commit harness-drift validator, run when a projection input is staged (TD-389), fails when a harness artifact (skills/agents/MCP/hook projection) fails its check. It fails CLOSED since TD-396: DRIFTED, project-relative MISSING and PARITY are named FATAL classes, and any guard failure no verdict line explains is FATAL. For an agent it proves the link to the loadout, not that the loadout is current (TD-385). Two downgrades only, each a printed NOTICE: a home-path MISSING (FR-138; every agent target since TD-385), and an mcp/* entry whose only divergence is a build-artifact path key (args/command), in an out-of-repo config, while a live sibling git worktree exists (TD-388)."
 ---
 
 # Harness drift (FR-135 / TD-021)
@@ -13,9 +13,9 @@ When a commit stages a projection input — a canonical agent prompt
 `core/scripts/cli-adapters/surfaces-manifest.json` /
 `core/scripts/cli-adapters/manifest.schema.json` (TD-389; the full disposition
 table is under "Trigger set" below) — the pre-commit harness-drift validator
-confirms the per-harness artifacts (generated identity files, projected
-configs) still match their single canonical sources — the L-519
-Igris-owned-topology guarantee. The compile-time companion verifier lives at
+confirms that the per-harness artifacts (links and projected configs) are what
+the compiler writes — the L-519 Igris-owned-topology guarantee. What it does not
+confirm for an agent is under "Does not prove" below. The compile-time companion verifier lives at
 `core/scripts/cli-adapters/check_harness_drift.sh`.
 
 ## Trigger set (TD-389)
@@ -33,7 +33,7 @@ every branch of the alternation names a tracked path
 | Input | Disposition | Reason |
 |---|---|---|
 | `harness-manifest.json` (repo root) | IN (re-pointed) | The descriptor: agents, surfaces and `harnesses.*`. Every projection derives from it, and PARITY is a property of this committed file. |
-| `core/agents/*.md` | IN (kept) | `canonical.dir = core/agents` is project-relative, so repo edits are what the gate compares. |
+| `core/agents/*.md` | IN (kept) | `canonical.dir = core/agents` is project-relative, so the gate reads the repo files. It checks their `model:` and `effort:` lines against the tier map, not their text against the loadout. |
 | `core/scripts/cli-adapters/surfaces-manifest.json` | IN (new) | `CORE_SURFACES`: the core skills targets the guard verifies. |
 | `core/scripts/cli-adapters/manifest.schema.json` | IN (new) | `validate_manifest` checks the real manifest against it; a schema edit that invalidates the manifest makes the guard exit 1 before any verdict, which the fail-closed floor turns FATAL at commit time. |
 | `core/rules/*.md` | REMOVED | Directory deleted in 78a6d4f (FR-187); the branch could never match. |
@@ -43,31 +43,49 @@ every branch of the alternation names a tracked path
 | `core/scripts/cli-adapters/{check_harness_drift,compile_harnesses,_common}.sh`, `scripts/validate_harness_drift.sh` | OUT | Gate and compiler LOGIC, not projection input; pinned by the `test/harness_*` suites. A machine-state gate on logic edits would block adapter work on unrelated live drift. |
 | `core/agents/manifest.yaml` | OUT | Not read by the guard or the compiler (no reference under `core/scripts`). |
 | `core/scripts/cli-adapters/body-exceptions/*.json` | OUT | The directory does not exist and no core agent declares `body_exception`; add the branch when it exists (T389-2 rejects a branch matching no tracked path). |
-| `.codex/`, `.gemini/`, `.claude/agents/` | OUT | Generated and gitignored (OD-4). |
+| `.codex/`, `.claude/agents/` | OUT | Generated and gitignored (OD-4). |
 | Hook command scripts (`core/hooks/**`) | OUT | Hook drift is presence-of-command-path only; script content is not verified. |
 
 ## What the gate proves, and the one thing it deliberately no longer catches
 
 **Proves.** Every DRIFTED verdict is fatal, and a MISSING project-relative
 target is fatal. That is unconditional for the agents and skills surfaces —
-including the 18 home-anchored agent target rows (gemini ×9, opencode ×9 of the
-27 rows in `harness-manifest.json` `agents[].targets[]`), whose verdicts are
-inode/symlink identity against the SHARED `~/.igris/loadout/` and therefore
-identical in every worktree. Since TD-396 the gate also fails CLOSED:
-DRIFT-WARN, SCHEMA-INVALID and PARITY are named FATAL classes, and a guard
-failure that no verdict line explains is FATAL (see "Fail-closed floor").
+including the 10 agent target rows of `harness-manifest.json`
+`agents[].targets[]` (codex 5, opencode 5). All 10 are under the home folder
+(TD-385). Their verdict is symlink identity against the SHARED
+`~/.igris/loadout/`, so it is identical in every worktree. Because they are home
+paths, a core agent that was never compiled is a NOTICE at commit, not FATAL.
+Since TD-396 the gate also fails CLOSED: PARITY is a named FATAL class, and a
+guard failure that no verdict line explains is FATAL (see "Fail-closed floor").
+
+**Does not prove (TD-385).** For an agent, this check proves that each target is
+a link to its file in the loadout. It does not compare that file with
+`core/agents/<name>.md`. After an edit there, the check still says MATCH while
+the loadout holds the old text. To update the Codex agents, run
+`igris harness compile --surface agents --target codex` in the Igris checkout
+(`docs/multi-cli.md` has the command for a machine without one). This command,
+also run in the checkout, measures the gap. It writes only to a temporary folder:
+
+```bash
+t="$(mktemp -d)"
+HOME="$t" IGRIS_BRAIN_DIR="$t/brain" bash core/scripts/cli-adapters/compile_harnesses.sh \
+  --project-root "$PWD" --surface agents --target codex
+for n in architect forger seeker sentinel warden; do
+  cmp -s "$t/brain/loadout/agents/$n/harness.codex.toml" \
+    ~/.igris/loadout/agents/$n/harness.codex.toml && echo "$n current" || echo "$n stale"
+done
+```
 
 **Proves, since BR-099 (2026-09-04).** The mcp surface also proves that no
 TEST-FIXTURE MCP server is registered in any harness config the drift reader
-opens for the brain block (claude `~/.claude.json`, gemini
-`~/.gemini/settings.json`, opencode `~/.config/opencode/opencode.json`, codex
+opens for the brain block (claude `~/.claude.json`, opencode `~/.config/opencode/opencode.json`, codex
 `~/.codex/config.toml` — or the `IGRIS_MCP_<HARNESS>_CONFIG` seam file, which
 this arm reads exactly like the per-entry arm). A fixture is an entry whose
 name is on the literal list `IGRIS_MCP_FIXTURE_NAMES` (`demo-mcp personal-mcp
 core-mcp evil`) or carries the `igris-fixture-` prefix — unless the project's
 own manifest declares that name FOR THAT HARNESS (the exemption is scoped to
 the declaring block's `targets[]`: a test manifest projecting `demo-mcp` to
-claude exempts the claude config only, and the same name in the gemini config
+claude exempts the claude config only, and the same name in the opencode config
 is still flagged; the igris-ai manifest and personal overlay declare only
 `igris-brain`) — or whose launch tokens are `npx -y evil` / `evil` (the
 add-mcp npx-wrap of the collision fixture's bare-word command; never exempt).
@@ -152,12 +170,14 @@ other class passed the commit gate. Measured with `git log -S`: that
 alternation arrived complete for its day in cdb4997 (FR-138); the guard then
 gained DRIFT-WARN (ef6f11d, TD-208), PARITY (87f2b75, FR-217; 30658c2, TD-281)
 and SCHEMA-INVALID (2d7302b, TD-230), and the alternation never followed.
+TD-504 removed DRIFT-WARN and SCHEMA-INVALID with their only source, the Gemini
+CLI checks.
 
 **The rule.** The wrapper may downgrade a failure only with a printed NOTICE,
 and never turns a non-zero guard exit into 0. It passes the guard's exit status
 to its classifier (`IGRIS_DRIFT_GUARD_RC`), parses the guard's summary counters
-(`N targets — M in sync, K drifted/missing`, plus the parity and schema-invalid
-lines when they print), and reconciles them against the verdict blocks it
+(`N targets — M in sync, K drifted/missing`, plus the parity line
+when it prints), and reconciles them against the verdict blocks it
 classified. A counted failure that no verdict line explains — or a non-zero
 exit with no summary, or an exit other than 0 or 1 — is FATAL:
 `[harness-drift] FATAL: guard exited <rc> — N failure(s) not attributable to a
@@ -169,8 +189,6 @@ exit.
 | `[name] MATCH` | MATCH | no action |
 | `[name] DRIFTED` | DRIFT | FATAL; the one downgrade is the TD-388 WORKTREE NOTICE |
 | `[name] MISSING` | DRIFT | FATAL if project-relative; else the FR-138 out-of-scope NOTICE |
-| `[name] DRIFT-WARN` | DRIFT | FATAL, never downgraded; one targeted re-link command printed per block |
-| `[name] SCHEMA-INVALID` | SCHEMA_INVALID | FATAL |
 | `[name] PARITY` | PARITY | FATAL (see "PARITY at the gate") |
 | `[name] NOTE`, `[name] SKIP` | none | informational |
 | no verdict line: the skills-delegate re-check failure (`DRIFT skills (delegate)` on stderr), an early `exit 1` before any verdict (bad root, missing or schema-invalid manifest, missing or invalid overlay, overlay merge collision), a `set -e` abort | DRIFT, or the exit alone | FATAL, unnamed |
@@ -186,14 +204,14 @@ The alternation IS widened, but only so a FATAL line can name its class.
 
 **Why reconcile, and not "non-zero exit and no NOTICE".** That simpler floor is
 disarmed whenever any downgrade fires in the same run. A home-path MISSING
-NOTICE is routine on every machine that never projected gemini, so an
+NOTICE is routine on every machine that never compiled the agents, so an
 unclassified failure beside it would still pass on exactly those machines.
 Reconciling the COUNT means a stray NOTICE cannot satisfy the floor (pinned by
 R4 in `test/harness_drift_gate.test.bash`).
 
 **Classifier failures (TD-188).** A classifier crash prints
 `[harness-drift] FATAL: classifier failed to parse guard report (python3 exit
-N)`; a first output line that is not exactly eight non-negative integers
+N)`; a first output line that is not exactly six non-negative integers
 prints `… classifier produced malformed counts`. Before, a crash exited 1 with
 only a Python traceback, and an EMPTY classification exited 0.
 
@@ -223,21 +241,3 @@ fundamentally, PARITY is classified in its own branch and never reaches the
 DRIFTED branch, so the exemption is never consulted: PARITY is FATAL beside a
 live sibling worktree (P1). All three PARITY shapes — `[<agent>/<harness>]`,
 `[mcp/…]` and `[hook/…]` — are matched by the verdict token, not the name shape.
-
-## The live DRIFT-WARN, stated (2026-09-28)
-
-A read-only census of the operator's machine on 2026-09-28 (`IGRIS_CLI=true`,
-personal overlay merged) shows `[content-designer/gemini] DRIFT-WARN`: that
-gemini target is a real-file copy of its loadout source. Under TD-396 it is
-**genuinely FATAL**. This hunt did NOT recompile it — recompiling the
-environment out from under the finding would have made the gate green for the
-wrong reason. The remedy is the operator's call: the wrapper prints the
-targeted command `bash core/scripts/cli-adapters/compile_harnesses.sh
---project-root . --surface agents --target gemini --filter content-designer`
-(R1b verifies that this shape re-links one target alone); never a full
-`igris harness compile` while a sibling worktree is live. The same census also
-showed two `/tree` DRIFTED rows (`content-deck`, `content-designer`: the
-vendored loadout tree diverged from its path-origin source; the guard's remedy
-is `igris loadout update <agent>`). Those were already FATAL before TD-396, so
-re-linking the DRIFT-WARN alone does not unblock a trigger-path commit on that
-machine.

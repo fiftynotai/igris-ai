@@ -11,6 +11,13 @@ set -euo pipefail
 #   exclusion stopgap) is no longer needed - a single guard call against the
 #   clean manifest is sufficient.
 #
+# What it compares (TD-385): for an agent, this check proves that each target is
+#   a link to its file in the loadout. It does not compare that file with
+#   core/agents/<name>.md. After an edit there, the check still says MATCH while
+#   the loadout holds the old text. To update the Codex agents, run
+#   `igris harness compile --surface agents --target codex` in the checkout.
+#   core/enforcement/harness-drift.md has a command that measures the gap.
+#
 # Usage: validate_harness_drift.sh
 #   No arguments. Resolves the repo root via git and invokes the guard with
 #   --project-root pointed at it.
@@ -30,7 +37,7 @@ set -euo pipefail
 #   1 - Anything else the guard failed on. Every class that applies prints its
 #       own FATAL section, then the script exits once:
 #         DRIFTED (outside the TD-388 exemption), MISSING on a project-relative
-#         target (you forgot to compile), DRIFT-WARN, SCHEMA-INVALID, PARITY,
+#         target (you forgot to compile), PARITY,
 #         and the UNATTRIBUTED floor — a failure the guard counted (or an exit
 #         status it returned) that no verdict line explains.
 #   1 - The classifier itself crashed, or printed malformed output (TD-188).
@@ -48,15 +55,13 @@ set -euo pipefail
 # VERDICT VOCABULARY (TD-396): the guard's FULL output grammar, beside the
 # classifier's `verdict_re` alternation
 # -------------------------------------------------------------------------
-#   verdict_re: MATCH|DRIFTED|MISSING|DRIFT-WARN|SCHEMA-INVALID|PARITY|NOTE|SKIP
+#   verdict_re: MATCH|DRIFTED|MISSING|PARITY|NOTE|SKIP
 #
 #   guard line            guard counter    this wrapper
 #   [name] MATCH          MATCH            no action
 #   [name] DRIFTED        DRIFT            FATAL; ONE downgrade (TD-388 NOTICE)
 #   [name] MISSING        DRIFT            FATAL if project-relative, else the
 #                                          FR-138 out-of-scope NOTICE
-#   [name] DRIFT-WARN     DRIFT            FATAL, never downgraded
-#   [name] SCHEMA-INVALID SCHEMA_INVALID   FATAL
 #   [name] PARITY         PARITY           FATAL (TD-451; argued below)
 #   [name] NOTE / SKIP    none             informational; ends the previous
 #                                          block's continuation scan
@@ -78,7 +83,8 @@ set -euo pipefail
 # 30658c2 (TD-281, mcp + hook arms), both 2026-06-30, and SCHEMA-INVALID in
 # 2d7302b (TD-230, 2026-07-01). The alternation never followed, and until
 # TD-396 the guard's exit status was discarded, so each of those classes
-# passed the commit gate while the guard itself exited 1.
+# passed the commit gate while the guard itself exited 1. TD-504 removed
+# DRIFT-WARN and SCHEMA-INVALID with their only source, the Gemini CLI checks.
 # =========================================================================
 #
 # =========================================================================
@@ -91,10 +97,9 @@ set -euo pipefail
 # classifier parses the guard's summary counters —
 #     `N targets — M in sync, K drifted/missing`
 #     `P parity violation(s) …`         (only when P > 0)
-#     `S schema-invalid target(s) …`    (only when S > 0)
 # — then counts the failures NO verdict line explains:
-#     unattributed = max(0, K − #DRIFTED − #MISSING − #DRIFT-WARN)
-#                  + max(0, P − #PARITY) + max(0, S − #SCHEMA-INVALID)
+#     unattributed = max(0, K − #DRIFTED − #MISSING)
+#                  + max(0, P − #PARITY)
 # plus: no summary line and a non-zero exit -> 1 ("exited before rendering a
 # summary"); an exit other than 0/1, or an unreadable one -> at least 1; and a
 # belt — a non-zero exit with nothing fatal and nothing downgraded -> 1.
@@ -112,7 +117,7 @@ set -euo pipefail
 #
 # REJECTED: a bare "non-zero exit and no NOTICE -> FATAL". It is disarmed
 # whenever ANY downgrade fires in the same run: a home-path MISSING NOTICE is
-# routine on every machine that never projected gemini, so an unclassified
+# routine on every machine that never compiled the agents, so an unclassified
 # failure beside it would still pass on exactly those machines. Reconciling
 # the COUNT is what makes a stray NOTICE unable to satisfy the floor (pinned
 # by R4 in test/harness_drift_gate.test.bash).
@@ -154,25 +159,17 @@ set -euo pipefail
 # The guard (check_harness_drift.sh) is STRICT by contract: MISSING -> exit 1,
 # DRIFTED -> exit 1. That contract is the source of truth and is UNCHANGED.
 #
-# FR-135 added a STOPGAP here that tolerated MISSING-only (exit 0) because the
-# 7 core-agent codex targets were gated on Decision D1 and never compiled, so
-# every one reported MISSING — a false positive, not "you forgot to recompile".
-#
-# FR-138 un-gated codex (Decision D1 RESOLVED — REIMPLEMENT) and now compiles
-# the .codex/agents/*.toml harnesses. A MISSING project-relative target now
-# genuinely means "you forgot to compile" and MUST be fatal again. So this
-# wrapper flips MISSING -> FATAL — BUT only for PROJECT-RELATIVE targets.
+# FR-135 tolerated every MISSING here, because the core Codex targets were never
+# compiled then. FR-138 made MISSING FATAL again, but only for PROJECT-RELATIVE
+# targets: there it means "you forgot to compile".
 #
 # Why scope to project-relative:
 #   This wrapper runs the guard over EVERY surface (it passes no --surface
-#   flag). The skills surface includes a HOME-PATH gemini target
-#   (~/.gemini/commands, declared in surfaces-manifest.json). That target is
-#   MISSING on any machine (incl. CI) that never projected gemini TOMLs.
-#   Hard-failing the commit gate on a home-path skills target the developer
-#   may legitimately not have projected would be a false positive everywhere.
-#   The gate enforces what THIS repo commits-as-canonical: the project-relative
-#   targets (.codex/agents/*.toml, AGENTS.md). Home/absolute-path targets are
-#   out of the gate's scope and only surfaced as a NOTICE.
+#   flag). A home-path target is MISSING on any machine (incl. CI) that never
+#   compiled it, and hard-failing the commit there would be a false positive.
+#   Since TD-385 every agent row in harness-manifest.json is a home path
+#   (codex 5, opencode 5), so a core agent that was never compiled is a NOTICE
+#   at commit, not FATAL.
 #
 # Discrimination rule applied below (per target's RESOLVED path):
 #   - DRIFTED (any path)            -> FATAL (exit 1). Existing-but-diverged is
@@ -181,8 +178,8 @@ set -euo pipefail
 #   - MISSING, project-relative     -> FATAL (exit 1). You forgot to compile.
 #   - MISSING, home/absolute path   -> NON-BLOCKING NOTICE (exit 0, out of scope).
 #   - all in-scope targets MATCH    -> pass (exit 0).
-#   (DRIFT-WARN, SCHEMA-INVALID, PARITY and unattributed failures are FATAL on
-#   any path — VERDICT VOCABULARY and FAIL-CLOSED FLOOR above.)
+#   (PARITY and unattributed failures are FATAL on any path — VERDICT VOCABULARY and
+#   FAIL-CLOSED FLOOR above.)
 # RESOLUTION (TD-188): "project-relative" is decided on the RESOLVED path.
 #   is_project_relative() realpaths BOTH the candidate and REPO_ROOT before the
 #   commonpath test, so a project-relative target that is a symlink escaping
@@ -220,26 +217,24 @@ set -euo pipefail
 # Anything else stays FATAL: any `env.*`/`type`/`enabled` divergence, any
 # unlisted key, and EVERY DRIFTED whose reason carries no `differing key(s):`
 # clause at all (`config unparseable`, `internal compare error`,
-# `MISSING_SECRET`, and every agent/skills symlink/hardlink/schema reason).
+# `MISSING_SECRET`, and every agent/skills symlink reason).
 #
 # WHY IT IS KEYED ON WORKTREE LIVENESS + PATH-KEY-ONLY DIVERGENCE, AND NOT ON
 # THE PATH ANCHOR. "The path is under $HOME" was the tempting proxy for "outside
-# this repo's control", and it is WRONG for most of the set. Measured from
-# `harness-manifest.json` `agents[].targets[].path`: 18 of the 27 agent target
-# rows are home-anchored (gemini x9, opencode x9) against 9 repo-relative
-# (codex x9). Those 18 are verdicted by inode/symlink identity against the
-# SHARED ~/.igris/loadout/, so BOTH worktrees compute the SAME expected value —
-# a DRIFTED there means a broken hard link, a hand-edited harness, a
-# cp-replaced link or a non-loadout symlink. Every one of those is a real
-# correctness failure and none of them is per-checkout. That census — 18 of 27
-# rows, 66.7%, home-anchored yet fully worktree-invariant — is the whole
-# argument on its own: "under $HOME" does not mean "varies per checkout".
+# this repo's control", and it is WRONG for the agents. Measured from
+# `harness-manifest.json` `agents[].targets[].path` (TD-385): all 10 agent
+# target rows are home-anchored (codex x5, opencode x5). They are verdicted by
+# symlink identity against the SHARED ~/.igris/loadout/, so BOTH worktrees
+# compute the SAME expected value — a DRIFTED there means a broken link, a
+# regular file in the link's place or a link that leaves the loadout. Every one
+# of those is a real correctness failure and none of them is per-checkout. So
+# "under $HOME" does not mean "varies per checkout".
 #
 # DESIGN REASONING, NOT MEASUREMENT: the rejected option — excuse DRIFTED by
 # path anchor ALONE, which has no condition-4 analogue — keys on WHERE the file
 # lives, and the census above measures that this property is not the one that
 # matters. HOW MANY rows it would actually disarm is NOT measured and is not
-# derivable from the 18: that count depends on how such a variant resolves an
+# derivable from that census: the count depends on how such a variant resolves an
 # agent block's path, and under THIS classifier an agent block resolves path=""
 # (agent verdicts print only `target :` / `expected :` / `symlink target:`,
 # none of which pathline_re matches), so a literal path-anchor variant of this
@@ -300,7 +295,7 @@ set -euo pipefail
 # CLAIM, both measured, both easy to over-read — and the second one leaves a
 # member of the exempted class covered by NEITHER surface:
 #   * CLAUDE-ONLY. `inspectMcpRegistration` performs exactly one config read —
-#     `opts?.claudeJsonPath ?? claudeJsonPath()` — and no gemini/codex/opencode/
+#     `opts?.claudeJsonPath ?? claudeJsonPath()` — and no codex/opencode/
 #     antigravity reader appears in it or in doctor's `mcp-unregistered` branch.
 #     For every OTHER harness that declares an `mcp` block in the descriptor,
 #     this case is visible in the WORKTREE NOTICE on every commit and is fatal
@@ -431,7 +426,7 @@ fi
 # fatal (with the ONE narrow TD-388 sibling-worktree exemption documented in
 # the MULTI-WORKTREE block above); MISSING is fatal ONLY for project-relative
 # targets (home/absolute-path targets are out of the gate's scope — see the
-# SCOPING block above); DRIFT-WARN, SCHEMA-INVALID and PARITY are always fatal;
+# SCOPING block above); PARITY is always fatal;
 # and the FAIL-CLOSED FLOOR makes any failure the guard counted but no verdict
 # line explains fatal too. This wrapper passes no --surface, so the
 # project-relative classification is done HERE, from the resolved paths in the
@@ -456,21 +451,19 @@ printf '%s\n' "$report"
 #   - DRIFTED (anything else)        -> always fatal.
 #   - MISSING, path under REPO_ROOT  -> fatal (you forgot to compile).
 #   - MISSING, home/absolute path    -> out-of-scope NOTICE (not fatal).
-#   - DRIFT-WARN / SCHEMA-INVALID / PARITY -> always fatal, named.
+#   - PARITY                         -> always fatal, named.
 #   - MATCH / NOTE / SKIP            -> no action (NOTE/SKIP end a block).
 #   - then the FAIL-CLOSED FLOOR reconciliation (header) -> `unattributed`.
-# OUTPUT PROTOCOL (TD-396) — the classifier prints SEVEN LINES:
-#   1. eight integers: <fatal_drifted> <fatal_missing> <fatal_driftwarn>
-#      <fatal_schema> <fatal_parity> <oos_missing> <oos_worktree> <unattributed>
+# OUTPUT PROTOCOL (TD-396) — the classifier prints FIVE LINES:
+#   1. six integers: <fatal_drifted> <fatal_missing> <fatal_parity>
+#      <oos_missing> <oos_worktree> <unattributed>
 #   2. `;`-joined config path(s) of the worktree-exempted blocks (may be empty)
 #   3. `;`-joined live SIBLING worktree paths (may be empty)
 #   4. the unattributed reason, one line (empty when unattributed = 0)
-#   5. `;`-joined DRIFT-WARN block names (e.g. `forger/gemini`)
-#   6. `;`-joined SCHEMA-INVALID block names
-#   7. `;`-joined PARITY block names (e.g. `mcp/<name>/<harness>`)
+#   5. `;`-joined PARITY block names (e.g. `mcp/<name>/<harness>`)
 # Lines 2-3 carry PATHS ONLY — never a key list, and never a config VALUE.
-# Lines 5-7 carry block NAMES only. The bash side validates line 1 as exactly
-# eight non-negative integers; anything else is a TD-188 FATAL, never a pass.
+# Line 5 carries block NAMES only. The bash side validates line 1 as exactly
+# six non-negative integers; anything else is a TD-188 FATAL, never a pass.
 # The classifier is written to a temp script and run as `python3 <file>` so the
 # heredoc (which contains parens and apostrophes) is NOT nested inside a `$(...)`
 # command substitution — bash's command-substitution tokenizer mis-parses such
@@ -496,7 +489,7 @@ strict_worktree = os.environ.get("IGRIS_DRIFT_STRICT_WORKTREE", "") != ""
 worktrees_raw = os.environ.get("IGRIS_DRIFT_WORKTREES", "")
 
 # The ONLY keys a worktree-exempt divergence may name. Both can carry a
-# build-artifact PATH: `args` in the claude/gemini/codex shape, `command` when
+# build-artifact PATH: `args` in the claude/codex shape, `command` when
 # an `add-mcp "node <path>"` registration fuses the path into it (opencode's
 # native shape does the same). Anything else — env.*, type, enabled, an
 # unlisted key — is a SHAPE divergence and stays fatal.
@@ -506,7 +499,7 @@ PATH_KEYS = frozenset(("args", "command"))
 # token missing here still fails closed through the floor, but unnamed.
 verdict_re = re.compile(
     r"^\s*\[(?P<name>[^\]]+)\]\s+"
-    r"(?P<verdict>MATCH|DRIFTED|MISSING|DRIFT-WARN|SCHEMA-INVALID|PARITY|NOTE|SKIP)\b"
+    r"(?P<verdict>MATCH|DRIFTED|MISSING|PARITY|NOTE|SKIP)\b"
     r"(?:\s+\S+\s+(?P<rest>.*))?$"
 )
 # TD-396: the guard's summary counters (printed after "  ----"). Matched on the
@@ -518,7 +511,6 @@ summary_re = re.compile(
     r"(?P<drift>[0-9]+) drifted/missing\s*$"
 )
 parity_count_re = re.compile(r"^\s*(?P<n>[0-9]+) parity violation\(s\)")
-schema_count_re = re.compile(r"^\s*(?P<n>[0-9]+) schema-invalid target\(s\)")
 # The one no-verdict-line failure the guard names on stderr (named in the
 # unattributed reason so the FATAL line points at it).
 delegate_fail_re = re.compile(r"^DRIFT skills \(delegate\)")
@@ -651,22 +643,17 @@ def extract_inline_path(rest):
 
 fatal_drifted = 0
 fatal_missing = 0
-fatal_driftwarn = 0
-fatal_schema = 0
 fatal_parity = 0
 oos_missing = 0
 oos_worktree = 0
 worktree_configs = []
-driftwarn_names = []
-schema_names = []
 parity_names = []
 
 # TD-396: the guard's own counters. They print after every block, so they are
-# read in a separate pass. Absent -> None (summary) / 0 (P and S only print
-# when non-zero).
+# read in a separate pass. Absent -> None (summary) / 0 (P only prints when
+# non-zero).
 summary_drift = None
 parity_total = 0
-schema_total = 0
 delegate_failures = 0
 for line in report:
     sm = summary_re.match(line)
@@ -675,9 +662,6 @@ for line in report:
     pm = parity_count_re.match(line)
     if pm:
         parity_total = int(pm.group("n"))
-    xm = schema_count_re.match(line)
-    if xm:
-        schema_total = int(xm.group("n"))
     if delegate_fail_re.match(line):
         delegate_failures += 1
 
@@ -694,7 +678,7 @@ while i < n:
     # Resolve this block's path: prefer an inline path in the verdict line,
     # else scan following indented path lines until the next verdict block.
     # The same scan captures the block's `reason` line (TD-388 condition 4).
-    # Since TD-396 a PARITY / NOTE / SKIP / DRIFT-WARN line also ENDS the
+    # Since TD-396 a PARITY / NOTE / SKIP line also ENDS the
     # previous block (they match verdict_re); a block keeps its FIRST reason,
     # so no later block's key clause can move into a DRIFTED block.
     path = extract_inline_path(rest)
@@ -731,13 +715,6 @@ while i < n:
             fatal_missing += 1
         else:
             oos_missing += 1
-    elif verdict == "DRIFT-WARN":
-        # A real-file copy of a hard-linked target: never downgraded.
-        fatal_driftwarn += 1
-        driftwarn_names.append(name)
-    elif verdict == "SCHEMA-INVALID":
-        fatal_schema += 1
-        schema_names.append(name)
     elif verdict == "PARITY":
         # TD-451: its OWN branch — it never reaches the DRIFTED branch, so the
         # TD-388 exemption is never consulted for it.
@@ -754,12 +731,11 @@ if guard_rc is None:
 else:
     rc_text = str(guard_rc)
 if summary_drift is not None:
-    attributed = (fatal_drifted + oos_worktree) + (fatal_missing + oos_missing) \
-        + fatal_driftwarn
+    attributed = (fatal_drifted + oos_worktree) + (fatal_missing + oos_missing)
     gap = max(0, summary_drift - attributed)
     if gap:
         unattributed += gap
-        why = f"{gap} drifted/missing count(s) with no DRIFTED, MISSING or DRIFT-WARN line"
+        why = f"{gap} drifted/missing count(s) with no DRIFTED or MISSING line"
         if delegate_failures:
             why += (f"; {delegate_failures} 'DRIFT skills (delegate)' re-check "
                     "failure(s) in the guard output")
@@ -768,10 +744,6 @@ if summary_drift is not None:
     if gap:
         unattributed += gap
         reasons.append(f"{gap} parity violation(s) with no PARITY line")
-    gap = max(0, schema_total - fatal_schema)
-    if gap:
-        unattributed += gap
-        reasons.append(f"{gap} schema-invalid target(s) with no SCHEMA-INVALID line")
 elif guard_rc != 0:
     unattributed += 1
     reasons.append(f"guard exited {rc_text} before rendering a summary")
@@ -780,20 +752,17 @@ if guard_rc is None or guard_rc not in (0, 1):
         unattributed = 1
     reasons.append(f"guard exit {rc_text} is not a verdict exit (0 or 1)")
 # Belt: a non-zero exit with nothing fatal and nothing downgraded.
-fatal_total = fatal_drifted + fatal_missing + fatal_driftwarn + fatal_schema \
-    + fatal_parity
+fatal_total = fatal_drifted + fatal_missing + fatal_parity
 if guard_rc != 0 and fatal_total == 0 and oos_missing + oos_worktree == 0 \
         and unattributed == 0:
     unattributed = 1
     reasons.append(f"guard exited {rc_text} with no failing verdict line")
 
-print(f"{fatal_drifted} {fatal_missing} {fatal_driftwarn} {fatal_schema} "
-      f"{fatal_parity} {oos_missing} {oos_worktree} {unattributed}")
+print(f"{fatal_drifted} {fatal_missing} {fatal_parity} "
+      f"{oos_missing} {oos_worktree} {unattributed}")
 print(";".join(worktree_configs))
 print(";".join(SIBLING_WORKTREES))
 print(" ".join("; ".join(reasons).split()))
-print(";".join(driftwarn_names))
-print(";".join(schema_names))
 print(";".join(parity_names))
 PY
 
@@ -816,43 +785,37 @@ classification="$(IGRIS_DRIFT_REPORT="$report" \
 }
 rm -f "$CLASSIFIER"
 trap - EXIT
-# Seven lines out — the OUTPUT PROTOCOL documented above the heredoc.
+# Five lines out — the OUTPUT PROTOCOL documented above the heredoc.
 # (bash 3.2 — no mapfile; a grouped read is the portable form.)
 counts_line=""
 worktree_configs=""
 worktree_siblings=""
 unattributed_reason=""
-driftwarn_names=""
-schema_names=""
 parity_names=""
 {
   IFS= read -r counts_line || true
   IFS= read -r worktree_configs || true
   IFS= read -r worktree_siblings || true
   IFS= read -r unattributed_reason || true
-  IFS= read -r driftwarn_names || true
-  IFS= read -r schema_names || true
   IFS= read -r parity_names || true
 } <<< "$classification"
 fatal_drifted=""
 fatal_missing=""
-fatal_driftwarn=""
-fatal_schema=""
 fatal_parity=""
 oos_missing=""
 oos_worktree=""
 unattributed=""
 counts_extra=""
-read -r fatal_drifted fatal_missing fatal_driftwarn fatal_schema fatal_parity \
+read -r fatal_drifted fatal_missing fatal_parity \
   oos_missing oos_worktree unattributed counts_extra <<< "$counts_line" || true
 
-# TD-188: exactly eight non-negative integers, or FATAL. Before this, an EMPTY
+# TD-188: exactly six non-negative integers, or FATAL. Before this, an EMPTY
 # classification (a classifier that exited 0 having printed nothing) reached
 # `[ "" -gt 0 ]`, which is false with an "integer expression expected"
 # message, so every section below was skipped and the gate exited 0.
 # bash 3.2: `case` globs, no `[[ =~ ]]` needed.
-for _count in "$fatal_drifted" "$fatal_missing" "$fatal_driftwarn" \
-    "$fatal_schema" "$fatal_parity" "$oos_missing" "$oos_worktree" \
+for _count in "$fatal_drifted" "$fatal_missing" \
+    "$fatal_parity" "$oos_missing" "$oos_worktree" \
     "$unattributed"; do
   case "$_count" in
     ''|*[!0-9]*)
@@ -885,11 +848,11 @@ print_named() {
 fatal_any=0
 
 if [ "$oos_missing" -gt 0 ]; then
-  # Home/absolute-path targets (e.g. the gemini skills ~/.gemini/commands
-  # surface) that are MISSING are out of the gate's scope — surface as a NOTICE
-  # so they are never silently forgotten, but do NOT block the commit.
+  # Home/absolute-path targets (e.g. the Codex agents in ~/.codex/agents) that
+  # are MISSING are out of the gate's scope — surface as a NOTICE so they are
+  # never silently forgotten, but do NOT block the commit.
   echo ""
-  echo "[harness-drift] NOTICE: $oos_missing out-of-scope (home/absolute-path) harness target(s) MISSING — not projected on this machine. These are excluded from the commit gate (e.g. the gemini ~/.gemini/commands skills surface)."
+  echo "[harness-drift] NOTICE: $oos_missing out-of-scope (home/absolute-path) harness target(s) MISSING — not projected on this machine. These are excluded from the commit gate (e.g. an agent file under ~/.codex/agents)."
 fi
 
 if [ "$oos_worktree" -gt 0 ]; then
@@ -908,50 +871,21 @@ if [ "$oos_worktree" -gt 0 ]; then
 fi
 
 if [ "$fatal_drifted" -gt 0 ]; then
-  # DRIFTED is always fatal — a harness exists but its body diverged.
+  # DRIFTED is always fatal — a target exists but fails its check.
   echo ""
-  echo "[harness-drift] FATAL: $fatal_drifted harness(es) DRIFTED from canonical."
-  echo "[harness-drift] A harness body diverged from its canonical prompt. Regenerate:"
+  echo "[harness-drift] FATAL: $fatal_drifted harness(es) DRIFTED."
+  echo "[harness-drift] A target or entry is not what compile writes; the blocks above give the reason. Use the fix that a block names, else regenerate:"
   echo "[harness-drift]   igris harness compile --project-root ."
   echo "[harness-drift]   (or bash core/scripts/cli-adapters/compile_harnesses.sh --project-root .), then re-stage."
   fatal_any=1
 fi
 
 if [ "$fatal_missing" -gt 0 ]; then
-  # FR-138: MISSING for a project-relative target is fatal again — codex is
-  # un-gated, so a missing .codex/agents/*.toml means you forgot to compile.
+  # FR-138: a MISSING project-relative target means you forgot to compile.
   echo ""
   echo "[harness-drift] FATAL: $fatal_missing project-relative harness(es) MISSING — you forgot to compile. Regenerate:"
   echo "[harness-drift]   igris harness compile --project-root ."
   echo "[harness-drift]   (or bash core/scripts/cli-adapters/compile_harnesses.sh --project-root .), then re-stage."
-  fatal_any=1
-fi
-
-if [ "$fatal_driftwarn" -gt 0 ]; then
-  # TD-396: a hard-linked harness target replaced by a real-file copy. The
-  # content matches the loadout TODAY, but the copy stops tracking it at the
-  # next re-vendor — never downgraded. The remedy re-links ONE target through
-  # the agents surface only; it touches no MCP, skills or hook config.
-  echo ""
-  echo "[harness-drift] FATAL: $fatal_driftwarn DRIFT-WARN — a hard-linked harness target is a real-file COPY (content matches the loadout, but it no longer tracks it)."
-  while IFS= read -r _nm; do
-    [ -n "$_nm" ] || continue
-    echo "[harness-drift]   [$_nm] DRIFT-WARN — re-link that target alone:"
-    case "$_nm" in
-      */*) echo "[harness-drift]     bash core/scripts/cli-adapters/compile_harnesses.sh --project-root . --surface agents --target ${_nm##*/} --filter ${_nm%/*}" ;;
-      *)   echo "[harness-drift]     (no <agent>/<harness> name to build a targeted command from; see the block above)" ;;
-    esac
-  done <<< "$(printf '%s' "$driftwarn_names" | tr ';' '\n')"
-  echo "[harness-drift] Do NOT run a full \`igris harness compile\` for this while a sibling worktree is live: it rewrites the SHARED home-anchored configs and moves the other session's MCP server (TD-388)."
-  fatal_any=1
-fi
-
-if [ "$fatal_schema" -gt 0 ]; then
-  # TD-396: present + drift-clean, but the target harness refuses to load it.
-  echo ""
-  echo "[harness-drift] FATAL: $fatal_schema SCHEMA-INVALID — a projected harness file its harness refuses to load:"
-  print_named "$schema_names" "SCHEMA-INVALID"
-  echo "[harness-drift] Fix what each block's reason names (its fix line gives the override), then re-stage."
   fatal_any=1
 fi
 

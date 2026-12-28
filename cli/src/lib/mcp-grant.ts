@@ -21,10 +21,8 @@
  *                  `mcp(igris-brain/<tool>)` — the wildcard is the single grant)
  *   codex        ~/.codex/config.toml   [projects."<folder>"] trust_level = "trusted"
  *                  (TOML; FOLDER-scoped — Codex's `[mcp_servers.igris-brain]`
- *                  table carries NO trust field; trust is per-project-folder,
- *                  exactly like Gemini-CLI. Live-verified.)
- *   gemini-cli   ~/.gemini/trustedFolders.json   { "<folder>": "TRUST_FOLDER" }
- *                  (JSON; FOLDER-scoped — the FR-184 exception. Live-verified.)
+ *                  table carries NO trust field; trust is per-project-folder.
+ *                  Live-verified.)
  *   opencode     (no file written here) — OpenCode's brain grant is the per-agent
  *                  frontmatter `permission: { "mcp__igris-brain__*": allow }`
  *                  emitted by the EXISTING agent/skills projection (FR-166 /
@@ -114,8 +112,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 // harness-manifest.json harnesses.<id>.grant and is read via grantGrammar()
 // (harness-descriptor.ts). The `kind` dispatch — json-array (append `token` to a
 // nested `permissions.allow[]`: claude, antigravity), toml-folder (upsert
-// `[projects."<cwd>"] trust_level="trusted"`: codex), json-folder (set
-// `{"<cwd>":"TRUST_FOLDER"}`: gemini-cli, FR-184), covered (grant rides another
+// `[projects."<cwd>"] trust_level="trusted"`: codex), covered (grant rides another
 // surface: opencode frontmatter, no file) — is unchanged in the writers below.
 
 // ---------------------------------------------------------------------------
@@ -215,72 +212,6 @@ function applyJsonArrayGrant(op: JsonGrantOp): GrantResult["outcome"] | { error:
   const nextRoot: Record<string, unknown> = { ...root, permissions: nextPerms };
 
   // --- 6. Backup-then-atomic-write. ---------------------------------------
-  const w = atomicWriteJson(targetPath, nextRoot, fileExisted, rawBytes);
-  if (w !== null) return { error: w };
-  return remove ? "revoked" : "granted";
-}
-
-// ---------------------------------------------------------------------------
-// JSON FOLDER-MAP writer (gemini-cli) — set `{ "<cwd>": "TRUST_FOLDER" }` at the
-// top level of trustedFolders.json, preserving every other folder entry.
-// ---------------------------------------------------------------------------
-
-interface FolderGrantOp {
-  targetPath: string;
-  folder: string;
-  remove?: boolean;
-}
-
-function applyJsonFolderGrant(op: FolderGrantOp): GrantResult["outcome"] | { error: string } {
-  const { targetPath, folder } = op;
-  const remove = op.remove ?? false;
-  const VALUE = "TRUST_FOLDER";
-
-  const fileExisted = existsSync(targetPath);
-  let rawBytes: Buffer | null = null;
-  if (fileExisted) {
-    try {
-      rawBytes = readFileSync(targetPath);
-    } catch (err) {
-      return { error: `could not read ${targetPath}: ${(err as Error).message}` };
-    }
-  }
-  if (!fileExisted && remove) return "unchanged";
-
-  let root: Record<string, unknown>;
-  if (rawBytes === null) {
-    root = {};
-  } else {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawBytes.toString("utf-8"));
-    } catch {
-      return {
-        error: `malformed ${targetPath} — refusing to write; fix or remove the file manually`,
-      };
-    }
-    if (!isPlainObject(parsed)) {
-      return {
-        error: `${targetPath} is not a JSON object — refusing to write; fix or remove the file manually`,
-      };
-    }
-    root = parsed;
-  }
-
-  const present = root[folder] === VALUE;
-  if (remove) {
-    if (!(folder in root)) return "unchanged";
-  } else {
-    if (present) return "unchanged";
-  }
-
-  const nextRoot: Record<string, unknown> = { ...root };
-  if (remove) {
-    delete nextRoot[folder];
-  } else {
-    nextRoot[folder] = VALUE;
-  }
-
   const w = atomicWriteJson(targetPath, nextRoot, fileExisted, rawBytes);
   if (w !== null) return { error: w };
   return remove ? "revoked" : "granted";
@@ -559,7 +490,7 @@ export interface GrantOptions {
   /** Per-harness config-path overrides (tests sandbox HOME and pass these). */
   configPaths?: Partial<Record<McpHarness, string>>;
   /**
-   * The FOLDER to trust for the folder-scoped harnesses (codex/gemini-cli).
+   * The FOLDER to trust for the folder-scoped harness (codex).
    * Defaults to `process.cwd()` (the project root the brain is reached from).
    */
   folder?: string;
@@ -601,9 +532,6 @@ export function writeBrainGrant(
     case "json-array":
       r = applyJsonArrayGrant({ targetPath: path, token: grammar.token! });
       break;
-    case "json-folder":
-      r = applyJsonFolderGrant({ targetPath: path, folder });
-      break;
     case "toml-folder":
       r = applyTomlFolderGrant({ targetPath: path, folder });
       break;
@@ -635,9 +563,6 @@ export function removeBrainGrant(
         token: grammar.token!,
         remove: true,
       });
-      break;
-    case "json-folder":
-      r = applyJsonFolderGrant({ targetPath: path, folder, remove: true });
       break;
     case "toml-folder":
       r = applyTomlFolderGrant({ targetPath: path, folder, remove: true });
@@ -714,10 +639,6 @@ export function verifyBrainGrant(
       if (!isPlainObject(perms)) return false;
       const allow = perms.allow;
       return Array.isArray(allow) && allow.includes(grammar.token!);
-    }
-    if (grammar.kind === "json-folder") {
-      const parsed = JSON.parse(text);
-      return isPlainObject(parsed) && parsed[folder] === "TRUST_FOLDER";
     }
     // toml-folder
     const parsed = TOML.parse(text);

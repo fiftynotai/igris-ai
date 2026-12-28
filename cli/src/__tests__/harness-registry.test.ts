@@ -476,9 +476,9 @@ describe("loadout add", () => {
   });
 
   // -------------------------------------------------------------------------
-  // FR-152: vendor-side α-assembly — produce `<vendoredDir>/harness.md` from
-  // the FR-151 frontmatter.md sidecar + the canonical body. Claude + gemini
-  // compile-time symlinks resolve to this ONE file. See L-519, FR-152.
+  // FR-152: vendor-side α-assembly — produce `<vendoredDir>/harness.claude.md`
+  // from the FR-151 frontmatter.md sidecar + the canonical body. The compile-time
+  // symlink resolves to this file. See L-519, FR-152.
   // -------------------------------------------------------------------------
 
   it("FR-152/FR-158: runAdd assembles harness.claude.md from frontmatter.claude.md + body", async () => {
@@ -637,268 +637,71 @@ describe("loadout add", () => {
     expect(afterHash).toBe(beforeHash);
   });
 
-  // ---------------------------------------------------------------------------
-  // FR-158: per-harness α-assembly — `assembleGeminiHarness` (auto-translate
-  // OR honor operator-authored `frontmatter.gemini.md`).
-  //
-  // Tests exercise the FOUR primary contract guarantees:
-  //   1. operator sidecar honored verbatim (no translation)
-  //   2. auto-translate Claude → Gemini (kind: local + tool-name map; string,
-  //      array, CSV `tools:` shapes)
-  //   3. body-exception applied IDENTICALLY to both outputs (FR-144 parity)
-  //   4. idempotency — re-add reproduces byte-identical `harness.gemini.md`
-  // ---------------------------------------------------------------------------
-  it("FR-158: runAdd assembles harness.gemini.md by auto-translating frontmatter.claude.md (string tools)", async () => {
-    mkdirSync(join(projectRoot, "vcanon"), { recursive: true });
-    writeFileSync(join(projectRoot, "vcanon", "system-prompt-v1.md"), "body line 1\nbody line 2\n");
-    writeFileSync(
-      join(projectRoot, "vcanon", "frontmatter.claude.md"),
-      "---\nname: gemstr\ndescription: gemini string-tools test\ntools: Read\n---\n",
-    );
-    await runLoadout(
-      addOpts({
-        name: "gemstr",
-        from: "vcanon",
-        versioned: true,
-        glob: "system-prompt-v*.md",
-        targets: ["gemini:.gemini/agents/gemstr.md"],
-      }),
-    );
-    const harnessPath = join(vendorDir("gemstr"), "harness.gemini.md");
-    expect(existsSync(harnessPath)).toBe(true);
-    const content = readFileSync(harnessPath, "utf-8");
-    // Auto-translated: name+description verbatim, Read → read_file (list), kind: local injected
-    expect(content).toContain("name: gemstr");
-    expect(content).toContain("description: gemini string-tools test");
-    expect(content).toContain("tools: [read_file]");
-    expect(content).toContain("kind: local");
-    expect(content).toContain("body line 1");
-  });
-
-  it("TD-229: auto-translate DROPS the Claude-only `memory` key (Gemini schema rejects it)", async () => {
-    // Loadout agents may carry `memory: project` in their canonical
-    // frontmatter (the core agents dropped it in TD-496 part 2). Gemini's
-    // strict subagent schema rejects unknown keys with
-    // "Unrecognized key(s) in object: 'memory'" → the agent fails to load
-    // entirely. The translator must drop `memory` alongside model/temperature/
-    // max_turns. Kept byte-for-byte in parity with the bash DROPS set.
-    mkdirSync(join(projectRoot, "vcanon"), { recursive: true });
-    writeFileSync(join(projectRoot, "vcanon", "system-prompt-v1.md"), "body\n");
-    writeFileSync(
-      join(projectRoot, "vcanon", "frontmatter.claude.md"),
-      "---\nname: gemmem\ndescription: gemini memory-drop test\ntools: Read\nmemory: project\n---\n",
-    );
-    await runLoadout(
-      addOpts({
-        name: "gemmem",
-        from: "vcanon",
-        versioned: true,
-        glob: "system-prompt-v*.md",
-        targets: ["gemini:.gemini/agents/gemmem.md"],
-      }),
-    );
-    const content = readFileSync(join(vendorDir("gemmem"), "harness.gemini.md"), "utf-8");
-    // `memory:` MUST NOT survive translation.
-    expect(content).not.toMatch(/^memory:/m);
-    // The rest of the frontmatter still translates correctly.
-    expect(content).toContain("name: gemmem");
-    expect(content).toContain("description: gemini memory-drop test");
-    expect(content).toContain("tools: [read_file]");
-    expect(content).toContain("kind: local");
-  });
-
-  it("TD-229: auto-translate maps Edit→replace and DROPS mcp__ tool tokens", async () => {
-    // Gemini's edit tool is `replace` (not `edit_file`), and Claude's
-    // `mcp__<server>__<tool>` token shape is rejected by Gemini's agent schema.
-    // Both blocked core agents (forger/sage via Edit, mender via the mcp token).
-    mkdirSync(join(projectRoot, "vcanon"), { recursive: true });
-    writeFileSync(join(projectRoot, "vcanon", "system-prompt-v1.md"), "body\n");
-    writeFileSync(
-      join(projectRoot, "vcanon", "frontmatter.claude.md"),
-      "---\nname: gemedit\ntools: Read, Edit, Bash, mcp__igris-brain__igris_error_lookup\n---\n",
-    );
-    await runLoadout(
-      addOpts({
-        name: "gemedit",
-        from: "vcanon",
-        versioned: true,
-        glob: "system-prompt-v*.md",
-        targets: ["gemini:.gemini/agents/gemedit.md"],
-      }),
-    );
-    const content = readFileSync(join(vendorDir("gemedit"), "harness.gemini.md"), "utf-8");
-    expect(content).toContain("tools: [read_file, replace, run_shell_command]");
-    expect(content).not.toContain("edit_file");
-    expect(content).not.toContain("mcp__");
-  });
-
-  it("FR-158: auto-translate handles CSV tools (Read, Grep, Bash) and unknown passthrough", async () => {
-    mkdirSync(join(projectRoot, "vcanon"), { recursive: true });
-    writeFileSync(join(projectRoot, "vcanon", "system-prompt-v1.md"), "body\n");
-    writeFileSync(
-      join(projectRoot, "vcanon", "frontmatter.claude.md"),
-      "---\nname: gemcsv\ntools: Read, Grep, Bash, FakeFutureTool\n---\n",
-    );
-    await runLoadout(
-      addOpts({
-        name: "gemcsv",
-        from: "vcanon",
-        versioned: true,
-        glob: "system-prompt-v*.md",
-        targets: ["gemini:.gemini/agents/gemcsv.md"],
-      }),
-    );
-    const content = readFileSync(join(vendorDir("gemcsv"), "harness.gemini.md"), "utf-8");
-    expect(content).toContain("tools: [read_file, grep_search, run_shell_command, FakeFutureTool]");
-    expect(content).toContain("kind: local");
-  });
-
-  it("FR-158: auto-translate handles YAML flow-list tools ([Read, Grep])", async () => {
-    mkdirSync(join(projectRoot, "vcanon"), { recursive: true });
-    writeFileSync(join(projectRoot, "vcanon", "system-prompt-v1.md"), "body\n");
-    writeFileSync(
-      join(projectRoot, "vcanon", "frontmatter.claude.md"),
-      "---\nname: gemarr\ntools: [Read, Grep]\n---\n",
-    );
-    await runLoadout(
-      addOpts({
-        name: "gemarr",
-        from: "vcanon",
-        versioned: true,
-        glob: "system-prompt-v*.md",
-        targets: ["gemini:.gemini/agents/gemarr.md"],
-      }),
-    );
-    const content = readFileSync(join(vendorDir("gemarr"), "harness.gemini.md"), "utf-8");
-    expect(content).toContain("tools: [read_file, grep_search]");
-    expect(content).toContain("kind: local");
-  });
-
-  it("FR-158: operator-authored frontmatter.gemini.md sidecar is honored verbatim (no translation)", async () => {
-    mkdirSync(join(projectRoot, "vcanon"), { recursive: true });
-    writeFileSync(join(projectRoot, "vcanon", "system-prompt-v1.md"), "body\n");
-    writeFileSync(
-      join(projectRoot, "vcanon", "frontmatter.claude.md"),
-      "---\nname: gemov\ntools: Read\n---\n",
-    );
-    // Operator override — completely different shape, MUST be honored verbatim.
-    writeFileSync(
-      join(projectRoot, "vcanon", "frontmatter.gemini.md"),
-      "---\nname: gemov-overridden\nkind: local\ntools: [read_file, web_search]\ncustom_field: special\n---\n",
-    );
-    await runLoadout(
-      addOpts({
-        name: "gemov",
-        from: "vcanon",
-        versioned: true,
-        glob: "system-prompt-v*.md",
-        targets: ["gemini:.gemini/agents/gemov.md"],
-      }),
-    );
-    const content = readFileSync(join(vendorDir("gemov"), "harness.gemini.md"), "utf-8");
-    // Operator-authored bytes preserved
-    expect(content).toContain("name: gemov-overridden");
-    expect(content).toContain("tools: [read_file, web_search]");
-    expect(content).toContain("custom_field: special");
-    // Crucially: the original Claude-shape (name: gemov + tools: Read) does NOT leak in
-    expect(content).not.toContain("name: gemov\n");
-    expect(content).not.toContain("tools: Read");
-  });
-
-  it("FR-158: assembleGeminiHarness no-ops when neither frontmatter sidecar is present (back-compat)", async () => {
-    mkdirSync(join(projectRoot, "vcanon"), { recursive: true });
-    writeFileSync(join(projectRoot, "vcanon", "x.md"), "body without any sidecar\n");
-    await runLoadout(
-      addOpts({
-        name: "gemnone",
-        from: "vcanon/x.md",
-        targets: ["claude:.claude/agents/gemnone.md"],
-      }),
-    );
-    // Neither claude nor gemini sidecar → neither output exists
-    expect(existsSync(join(vendorDir("gemnone"), "harness.claude.md"))).toBe(false);
-    expect(existsSync(join(vendorDir("gemnone"), "harness.gemini.md"))).toBe(false);
-  });
-
-  it("FR-158: idempotency — re-update produces byte-identical harness.gemini.md", async () => {
-    mkdirSync(join(projectRoot, "vcanon"), { recursive: true });
-    writeFileSync(join(projectRoot, "vcanon", "system-prompt-v1.md"), "body\n");
-    writeFileSync(
-      join(projectRoot, "vcanon", "frontmatter.claude.md"),
-      "---\nname: gemidem\ntools: Read\n---\n",
-    );
-    await runLoadout(
-      addOpts({
-        name: "gemidem",
-        from: "vcanon",
-        versioned: true,
-        glob: "system-prompt-v*.md",
-        targets: ["gemini:.gemini/agents/gemidem.md"],
-      }),
-    );
-    const harnessPath = join(vendorDir("gemidem"), "harness.gemini.md");
-    const first = readFileSync(harnessPath, "utf-8");
-    await runLoadout({
-      action: "update",
-      name: "gemidem",
-      projectRoot,
-      overlayPath,
-      originsPath,
-      vendorDir,
-    });
-    const second = readFileSync(harnessPath, "utf-8");
-    expect(second).toBe(first);
-  });
-
-  it("FR-158: both harness.claude.md and harness.gemini.md materialize in the same vendor", async () => {
-    mkdirSync(join(projectRoot, "vcanon"), { recursive: true });
-    writeFileSync(join(projectRoot, "vcanon", "system-prompt-v1.md"), "body\n");
-    writeFileSync(
-      join(projectRoot, "vcanon", "frontmatter.claude.md"),
-      "---\nname: gemboth\ntools: Read\n---\n",
-    );
-    await runLoadout(
-      addOpts({
-        name: "gemboth",
-        from: "vcanon",
-        versioned: true,
-        glob: "system-prompt-v*.md",
-        targets: [
-          "claude:.claude/agents/gemboth.md",
-          "gemini:.gemini/agents/gemboth.md",
+  /** A personal overlay from an older Igris: an agent and an MCP server that still name gemini. */
+  function writeRetiredOverlay(): string {
+    const text = `${JSON.stringify(
+      {
+        version: 1,
+        agents: [
+          {
+            name: "older",
+            layer: "personal",
+            canonical: { dir: "~/.igris/loadout/agents/older", file: "older.md", versioned: false },
+            targets: [
+              { type: "gemini", path: "~/.gemini/agents/older.md" },
+              { type: "claude", path: "~/.claude/agents/older.md" },
+            ],
+          },
         ],
-      }),
-    );
-    expect(existsSync(join(vendorDir("gemboth"), "harness.claude.md"))).toBe(true);
-    expect(existsSync(join(vendorDir("gemboth"), "harness.gemini.md"))).toBe(true);
-    const claude = readFileSync(join(vendorDir("gemboth"), "harness.claude.md"), "utf-8");
-    const gemini = readFileSync(join(vendorDir("gemboth"), "harness.gemini.md"), "utf-8");
-    // Same body, different frontmatter
-    expect(claude).toContain("tools: Read");
-    expect(claude).not.toContain("kind: local");
-    expect(gemini).toContain("tools: [read_file]");
-    expect(gemini).toContain("kind: local");
-  });
+        surfaces: {
+          mcp_servers: [
+            {
+              name: "older-mcp",
+              layer: "personal",
+              canonical: { command: "node" },
+              targets: [{ type: "gemini", method: "merge" }],
+            },
+          ],
+        },
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(overlayPath, text);
+    return text;
+  }
 
-  it("FR-152: gemini agent target is accepted via parseTarget (no schema regression)", async () => {
-    // A direct add with a gemini target succeeds and produces a valid overlay
-    // entry. FR-151 already extended the type enum to include gemini for agent
-    // targets; this exercises the path end-to-end.
+  it("TD-504: an overlay that still names gemini loads, and its entries survive an add", async () => {
+    const before = JSON.parse(writeRetiredOverlay()) as Record<string, unknown[]>;
     const code = await runLoadout(
-      addOpts({
-        name: "gem",
-        from: "canon/x.md",
-        targets: ["gemini:.gemini/agents/gem.md"],
-      }),
+      addOpts({ name: "newer", from: "canon/x.md", targets: ["claude:.claude/agents/newer.md"] }),
     );
     expect(code).toBe(0);
-    const overlay = readOverlayFile() as {
-      agents: { name: string; targets: { type: string; path: string }[] }[];
-    };
-    expect(overlay.agents[0].targets[0]).toEqual({
-      type: "gemini",
-      path: ".gemini/agents/gem.md",
-    });
+    const after = readOverlayFile() as unknown as { agents: unknown[]; surfaces: unknown };
+    expect(after.agents).toHaveLength(2);
+    expect(after.agents[0]).toEqual(before.agents[0]);
+    expect(after.surfaces).toEqual(before.surfaces);
+  });
+
+  it("TD-504: a new gemini target is refused, for an agent and for an MCP server", async () => {
+    const before = writeRetiredOverlay();
+    expect(
+      await runLoadout(
+        addOpts({ name: "gem", from: "canon/x.md", targets: ["gemini:.gemini/agents/gem.md"] }),
+      ),
+    ).toBe(2);
+    expect(
+      await runLoadout({
+        action: "add-mcp",
+        name: "gem-mcp",
+        command: "node",
+        targets: ["gemini:merge"],
+        projectRoot,
+        overlayPath,
+        originsPath,
+      }),
+    ).toBe(2);
+    expect(readFileSync(overlayPath, "utf-8")).toBe(before);
   });
 
   // ---------------------------------------------------------------------------
@@ -1056,7 +859,7 @@ describe("loadout add", () => {
     expect(afterHash).toBe(beforeHash);
   });
 
-  it("FR-159: all three harness.{claude,gemini,codex} materialize in the same vendor", async () => {
+  it("FR-159: harness.{claude,opencode}.md and harness.codex.toml materialize in the same vendor", async () => {
     mkdirSync(join(projectRoot, "vcanon"), { recursive: true });
     writeFileSync(join(projectRoot, "vcanon", "system-prompt-v1.md"), "body\n");
     writeFileSync(
@@ -1071,13 +874,13 @@ describe("loadout add", () => {
         glob: "system-prompt-v*.md",
         targets: [
           "claude:.claude/agents/triple.md",
-          "gemini:.gemini/agents/triple.md",
+          "opencode:~/.config/opencode/agent/triple.md",
           "codex:.codex/agents/triple.toml",
         ],
       }),
     );
     expect(existsSync(join(vendorDir("triple"), "harness.claude.md"))).toBe(true);
-    expect(existsSync(join(vendorDir("triple"), "harness.gemini.md"))).toBe(true);
+    expect(existsSync(join(vendorDir("triple"), "harness.opencode.md"))).toBe(true);
     expect(existsSync(join(vendorDir("triple"), "harness.codex.toml"))).toBe(true);
     const codex = readFileSync(join(vendorDir("triple"), "harness.codex.toml"), "utf-8");
     expect(codex).toContain('description = "triple-harness fixture"');
@@ -1439,7 +1242,7 @@ describe("loadout add — --target parsing", () => {
         from: "canon/x.md",
         targets: [
           "codex:.codex/agents/multi.toml",
-          "gemini:.gemini/agents/multi.toml",
+          "opencode:.opencode/agent/multi.md",
         ],
       }),
     );
@@ -1448,7 +1251,7 @@ describe("loadout add — --target parsing", () => {
     };
     expect(overlay.agents[0].targets).toEqual([
       { type: "codex", path: ".codex/agents/multi.toml" },
-      { type: "gemini", path: ".gemini/agents/multi.toml" },
+      { type: "opencode", path: ".opencode/agent/multi.md" },
     ]);
   });
 
@@ -1887,7 +1690,7 @@ describe("validateHookSurface — FR-180 (D7)", () => {
     ).toMatch(/unknown key 'extra'/);
   });
 
-  it("rejects a non-hook target type (codex/gemini are not hook targets)", () => {
+  it("rejects a non-hook target type (codex is not a hook target)", () => {
     expect(
       validateHookSurface({
         ...validBlock,
@@ -3284,7 +3087,7 @@ describe("loadout add-skill — type:method:path parsing", () => {
 
   it("FR-157: accepts agents:symlink:<path> (the live cross-CLI skill target)", async () => {
     // FR-157: `agents/symlink` projects into `~/.agents/skills/`, the cross-CLI
-    // shared standard codex+gemini both read natively — the surviving guarded
+    // shared standard codex reads natively — the surviving guarded
     // symlink target after FR-202 M1 retired the standalone codex/gemini ones.
     const code = await runLoadout(
       skillOpts({ targets: ["agents:symlink:.agents/skills"] }),
@@ -4643,8 +4446,8 @@ describe("loadout integration (real compile_harnesses.sh + validate_manifest)", 
         "---\nname: mine\ndescription: personal mine\n---\nMINE PERSONAL BODY\n",
       );
 
-      const coreOut = join(fixtureRoot, "gemini-core");
-      const personalOut = join(fixtureRoot, "gemini-personal");
+      const coreOut = join(fixtureRoot, "cli-core");
+      const personalOut = join(fixtureRoot, "cli-personal");
       writeFileSync(
         join(fixtureRoot, "harness-manifest.json"),
         JSON.stringify({
@@ -5217,7 +5020,7 @@ describe("FR-156: agent tree vendor + hash", () => {
   it("hash is deterministic + order-independent + harness.{claude,gemini}.md is excluded from basis", async () => {
     // Build a tree, hash twice through add+update — the update with no
     // mutation must report `unchanged` (proves the hash basis equals what
-    // assembleClaudeHarness/assembleGeminiHarness produced; both renamed
+    // assembleClaudeHarness produced; the generated
     // harness outputs must be excluded from the
     // basis or the assembly would advance the hash).
     const src = join(projectRoot, "stable_src");
@@ -5865,7 +5668,7 @@ describe("loadout add-mcp — happy path + origin record", () => {
         name: "brain-test",
         command: "node",
         args: ["/x/index.js"],
-        targets: ["claude:merge", "gemini:merge"],
+        targets: ["claude:merge", "opencode:merge"],
       }),
     );
     expect(code).toBe(0);
@@ -5880,7 +5683,7 @@ describe("loadout add-mcp — happy path + origin record", () => {
       canonical: { command: "node", args: ["/x/index.js"] },
       targets: [
         { type: "claude", method: "merge" },
-        { type: "gemini", method: "merge" },
+        { type: "opencode", method: "merge" },
       ],
     });
 
@@ -5955,14 +5758,14 @@ describe("loadout add-mcp — happy path + origin record", () => {
 
 describe("loadout add-mcp — same-name re-add union", () => {
   it("unions a new target type + inherits command/args (in-place, exit 0)", async () => {
-    // First registration: claude + gemini.
+    // First registration: claude + opencode.
     expect(
       await runLoadout(
         addMcpOpts({
           name: "brain-test",
           command: "node",
           args: ["/x/index.js"],
-          targets: ["claude:merge", "gemini:merge"],
+          targets: ["claude:merge", "opencode:merge"],
         }),
       ),
     ).toBe(0);
@@ -5985,7 +5788,7 @@ describe("loadout add-mcp — same-name re-add union", () => {
     // command/args inherited.
     expect(canonical.command).toBe("node");
     expect(canonical.args).toEqual(["/x/index.js"]);
-    // 3 targets now (claude + gemini + codex).
+    // 3 targets now (claude + opencode + codex).
     const targets = blocks[0].targets as Record<string, unknown>[];
     expect(targets).toHaveLength(3);
     expect(targets[2]).toEqual({
@@ -6026,8 +5829,8 @@ describe("loadout add-mcp — same-name re-add union", () => {
 });
 
 // ---------------------------------------------------------------------------
-// FR-277: model tiers. The TS translators drop `effort` with `model` (Gemini,
-// OpenCode) in lockstep with compile_harnesses.sh (TD1, TD2 + its mutation);
+// FR-277: model tiers. The TS OpenCode translator drops `effort` with
+// `model` in lockstep with compile_harnesses.sh (TD1, TD2 + its mutation);
 // no TS path reads `model_tiers`, so a map change moves no TS-produced target
 // (TD4, a pin), and the TS descriptor reader ignores the new top-level key
 // (TD5, a pin). The tier emitter itself is bash-only (D7).
@@ -6057,7 +5860,7 @@ describe("FR-277 — model tiers on the TS side", () => {
     };
   }
 
-  it("TD1: the TS Gemini and OpenCode translators drop effort (and model)", async () => {
+  it("TD1: the TS OpenCode translator drops effort (and model)", async () => {
     stageSource("tcanon");
     const code = await runLoadout(
       addOpts({
@@ -6065,16 +5868,14 @@ describe("FR-277 — model tiers on the TS side", () => {
         from: "tcanon",
         versioned: true,
         glob: "system-prompt-v*.md",
-        targets: ["gemini:.gemini/agents/tiered.md", "opencode:~/.config/opencode/agent/tiered.md"],
+        targets: ["opencode:~/.config/opencode/agent/tiered.md"],
       }),
     );
     expect(code).toBe(0);
-    for (const f of ["harness.gemini.md", "harness.opencode.md"]) {
-      const text = readFileSync(join(vendorDir("tiered"), f), "utf-8");
-      expect(text).not.toMatch(/^effort\s*:/m);
-      expect(text).not.toMatch(/^model\s*:/m);
-      expect(text).toContain("name: tiered");
-    }
+    const text = readFileSync(join(vendorDir("tiered"), "harness.opencode.md"), "utf-8");
+    expect(text).not.toMatch(/^effort\s*:/m);
+    expect(text).not.toMatch(/^model\s*:/m);
+    expect(text).toContain("name: tiered");
   });
 
   /** Run the bash compiler (optionally a mutated copy) over the same source. */
@@ -6095,7 +5896,6 @@ describe("FR-277 — model tiers on the TS side", () => {
             layer: "personal",
             canonical: { dir: agentDir, versioned: true, glob: "system-prompt-v*.md" },
             targets: [
-              { type: "gemini", path: join(proj, ".gemini/agents/tiered.md") },
               { type: "opencode", path: join(proj, ".opencode/agent/tiered.md") },
             ],
           },
@@ -6108,7 +5908,6 @@ describe("FR-277 — model tiers on the TS side", () => {
       { timeout: HR_SPAWN_TIMEOUT_MS, encoding: "utf-8", env: { ...process.env, IGRIS_BRAIN_DIR: brainDir, HOME: join(tmpRoot, "home") } },
     );
     return {
-      gemini: readFileSync(join(agentDir, "harness.gemini.md"), "utf-8"),
       opencode: readFileSync(join(agentDir, "harness.opencode.md"), "utf-8"),
     };
   }
@@ -6124,7 +5923,7 @@ describe("FR-277 — model tiers on the TS side", () => {
           from: "pcanon",
           versioned: true,
           glob: "system-prompt-v*.md",
-          targets: ["gemini:.gemini/agents/tiered.md", "opencode:~/.config/opencode/agent/tiered.md"],
+          targets: ["opencode:~/.config/opencode/agent/tiered.md"],
         }),
       );
       expect(code).toBe(0);
@@ -6132,7 +5931,6 @@ describe("FR-277 — model tiers on the TS side", () => {
       if (savedBrain !== undefined) process.env.IGRIS_BRAIN_DIR = savedBrain;
     }
     return {
-      gemini: readFileSync(join(vendorDir("tiered"), "harness.gemini.md"), "utf-8"),
       opencode: readFileSync(join(vendorDir("tiered"), "harness.opencode.md"), "utf-8"),
     };
   }
@@ -6141,14 +5939,13 @@ describe("FR-277 — model tiers on the TS side", () => {
     if (!toolingAvailable()) return;
     const bash = bashHarnesses(COMPILE_SH, join(tmpRoot, "brain-bash"));
     const ts = await tsHarnesses();
-    expect(ts.gemini).toBe(bash.gemini);
     expect(ts.opencode).toBe(bash.opencode);
   });
 
   it("TD2 mutation: a bash compiler that stops dropping effort breaks the parity", async () => {
     if (!toolingAvailable()) return;
     // A copy of the adapter dir (repo layout, so the descriptor resolves) whose
-    // Gemini and OpenCode DROPS no longer name `effort`.
+    // OpenCode DROPS no longer names `effort`.
     const mutRoot = join(tmpRoot, "mut");
     const mutAdapters = join(mutRoot, "core", "scripts", "cli-adapters");
     mkdirSync(mutAdapters, { recursive: true });
@@ -6164,21 +5961,19 @@ describe("FR-277 — model tiers on the TS side", () => {
     writeFileSync(mutSh, after);
     const bash = bashHarnesses(mutSh, join(tmpRoot, "brain-mut"));
     const ts = await tsHarnesses();
-    expect(bash.gemini).toMatch(/^effort: high$/m);
-    expect(ts.gemini).not.toBe(bash.gemini);
+    expect(bash.opencode).toMatch(/^effort: high$/m);
     expect(ts.opencode).not.toBe(bash.opencode);
   });
 
-  it("TD4 (AC4, TS leg — pin): changing every tier in the base map moves none of the 4 TS-assembled files", async () => {
+  it("TD4 (AC4, TS leg — pin): changing every tier in the base map moves none of the 3 TS-assembled files", async () => {
     stageSource("vcanon");
     const manifestPath = join(projectRoot, "harness-manifest.json");
     const targets = [
       "claude:.claude/agents/tiered.md",
       "codex:.codex/agents/tiered.toml",
-      "gemini:.gemini/agents/tiered.md",
       "opencode:~/.config/opencode/agent/tiered.md",
     ];
-    const files = ["harness.claude.md", "harness.codex.toml", "harness.gemini.md", "harness.opencode.md"];
+    const files = ["harness.claude.md", "harness.codex.toml", "harness.opencode.md"];
     const vendor = async (seed: string): Promise<string[]> => {
       writeFileSync(manifestPath, JSON.stringify({ version: 1, model_tiers: fullMap(seed), agents: [] }));
       const code = await runLoadout(
@@ -6200,7 +5995,7 @@ describe("FR-277 — model tiers on the TS side", () => {
     __resetHarnessDescriptorCacheForTests();
     const real = join(REPO_ROOT, "harness-manifest.json");
     const ids = [...loadHarnessDescriptor({ manifestPath: real }).order];
-    expect(ids).toEqual(["claude", "codex", "gemini", "opencode", "antigravity", "cursor"]);
+    expect(ids).toEqual(["claude", "codex", "opencode", "antigravity", "cursor"]);
     const raw = JSON.parse(readFileSync(real, "utf-8")) as Record<string, unknown>;
     const withMap = join(tmpRoot, "with-map.json");
     const withoutMap = join(tmpRoot, "without-map.json");

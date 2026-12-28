@@ -591,7 +591,7 @@ FATAL section after the guard's report on most failing runs, so the last line
 is rarely the summary. The wrapper checks every agent the repo-root harness
 manifest declares, merged with the personal overlay (FR-136). The guard's
 summary line reads `N targets — M in sync, K drifted/missing`; each gate FATAL
-line names its class (DRIFTED, MISSING, DRIFT-WARN, SCHEMA-INVALID, PARITY, or
+line names its class (DRIFTED, MISSING, PARITY, or
 "not attributable to a verdict line").
 
 #### Render
@@ -615,7 +615,7 @@ When the gate exit is non-zero, append the classes named by its FATAL lines
 (a line with no class word reads as `unattributed`):
 ```
 ### Harness Drift
-N agent targets — M in sync, K drifted/missing — gate: FATAL (DRIFTED, DRIFT-WARN)
+N agent targets — M in sync, K drifted/missing — gate: FATAL (DRIFTED, PARITY)
 ```
 A NOTICE-only run exits 0 and adds nothing.
 

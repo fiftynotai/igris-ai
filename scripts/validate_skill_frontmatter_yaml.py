@@ -3,7 +3,7 @@
 validate_skill_frontmatter_yaml.py
 
 Validates that every SKILL.md frontmatter block parses under a STRICT YAML
-parser (PyYAML's `yaml.safe_load`). Lenient harnesses (Claude, Gemini)
+parser (PyYAML's `yaml.safe_load`). Lenient harnesses (Claude)
 tolerate an unquoted mid-scalar `: ` (e.g. `description: Foo - usage: /bar`),
 but strict parsers (Codex) read the second `: ` as a nested mapping and
 reject the file — SILENTLY SKIPPING the skill. This guard is the recurrence

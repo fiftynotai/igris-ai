@@ -166,7 +166,6 @@ import {
   claudeUserSettingsPath,
   codexConfigTomlPath,
   configJsonPath,
-  geminiSettingsPath,
   opencodeConfigPath,
   loadoutOverlayPath,
   secretsEnvPath,
@@ -1189,7 +1188,6 @@ function detectSecretFilePerms(): DriftRow[] {
   // chmod). See secret-perms.ts "Files in scope".
   const harnessOwned = [
     claudeJsonPath(),
-    geminiSettingsPath(),
     codexConfigTomlPath(),
     opencodeConfigPath(),
   ];
@@ -1577,8 +1575,8 @@ function samePath(a: string, b: string): boolean {
 /**
  * FR-165: read-only WARNING path for MCP env-var indirection refs that resolve
  * NOWHERE — i.e. a `${VAR}` in some `surfaces.mcp_servers[*].canonical.env`
- * that is absent from BOTH `~/.igris/secrets.env` AND `process.env`. claude /
- * gemini / opencode resolve the ref + inherit exported env at launch, and the
+ * that is absent from BOTH `~/.igris/secrets.env` AND `process.env`. Every
+ * harness but Codex resolves the ref + inherits exported env at launch, and the
  * Codex compile (FR-164) reads `secrets.env` for the literal — so an unresolved
  * VAR means that server will launch with an empty/missing value on at least one
  * harness.
@@ -1646,7 +1644,7 @@ function detectMissingSecrets(): void {
           `MCP secret '${varName}' (server '${serverName}') is not set in ` +
             `~/.igris/secrets.env or the environment. Add 'export ${varName}=...' ` +
             `to ~/.igris/secrets.env (chmod 600) so Codex can resolve it and ` +
-            `claude/gemini/opencode inherit it at launch.`,
+            `the other harnesses inherit it at launch.`,
         );
       }
     }

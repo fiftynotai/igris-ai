@@ -54,6 +54,12 @@ IGRIS_ADAPTER_COMMON_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 IGRIS_SURFACE_IDS="agents skills mcp hook"
 IGRIS_SURFACE_LABELS="agent skills mcp hook"
 
+# Harness ids Igris once projected to (TD-504). A personal overlay may still
+# name one: strip_retired_targets skips those targets with a note, so an old
+# overlay does not fail validation. TS twin: RETIRED_HARNESS_IDS in
+# cli/src/lib/harness-descriptor.ts.
+IGRIS_RETIRED_HARNESS_IDS="gemini"
+
 # ---------------------------------------------------------------------------
 # BR-099 — the test-fixture MCP server guard's inputs (consumed by
 # scan_mcp_fixture_entries below and by check_harness_drift.sh#verify_mcp's
@@ -490,10 +496,11 @@ PY
 # Skip-list MUST stay byte-for-byte in sync with the TS side at
 # `cli/src/verbs/loadout.ts:isAgentTreeSkipped` (three sites, one rule —
 # any drift between them re-opens the L-430 "hash basis ≠ disk" trap).
-# Per-harness α-assembly outputs (`harness.claude.md`, `harness.gemini.md`)
-# are excluded from the basis because they are FR-152 / FR-158 DERIVED
-# OUTPUT — including either would make every assembly re-write register as
-# drift. Same posture as TS `hashAgentTree`.
+# Per-harness α-assembly outputs (`harness.claude.md` and its siblings) are
+# excluded from the basis because they are FR-152 / FR-158 DERIVED OUTPUT —
+# including one would make every assembly re-write register as drift. Same
+# posture as TS `hashAgentTree`. `harness.gemini.md` stays excluded although
+# nothing writes it now: a loadout from before TD-504 can still hold one.
 #
 # Returns 0 always; emits 64-char hex to stdout. Missing dir → empty sha256
 # (the well-known `e3b0c4...` digest), matching TS's `existsSync` guard.
@@ -714,8 +721,7 @@ PY
 #
 # _igris_model_tier_py prints the python source; igris_model_tier <mode> ...
 # runs it. Modes (each documented in the source): `resolve` (model_tier.sh
-# resolve, the per-run override and --differ-from), `rows` (the Codex column
-# compile writes into harness.codex.toml), `stamp` (compile writes the claude
+# resolve, the per-run override and --differ-from), `stamp` (compile writes the claude
 # column into each role's canonical frontmatter; the drift guard reads the same
 # rows with write=0 — §18.1 compile/drift pairing by construction), `xcheck`
 # (validate_manifest's cross-checks after either path) and `review` (the
@@ -726,7 +732,7 @@ PY
 _igris_model_tier_py() {
   cat <<'MODEL_TIER_PY'
 # FR-277 model-tier core: the ONE reader of `model_tiers` in harness-manifest.json.
-# Modes (argv[1]): resolve, rows, stamp, xcheck, review. Exit codes per mode
+# Modes (argv[1]): resolve, stamp, xcheck, review. Exit codes per mode
 # are listed at each one. bash callers: igris_model_tier in _common.sh.
 import json
 import os
@@ -738,7 +744,8 @@ EFFORT_RANK = ("low", "medium", "high")
 SIZES = ("XS", "S", "M", "L", "XL")
 COLUMNS = ("claude", "codex")
 # A tier map compiled to a provider's agent files is what makes an EQUAL
-# reviewer/author pair refusable. Claude only until TD-385 compiles Codex.
+# reviewer/author pair refusable. Claude only: compile writes no model into the
+# Codex agents, because the installed Codex refuses ids in the map (TD-385).
 PROJECTED_PROVIDERS = ("anthropic",)
 
 
@@ -898,21 +905,6 @@ def mode_resolve(argv):
     for col in shown:
         print("%s.model=%s" % (col, cols[col][0]))
         print("%s.effort=%s" % (col, cols[col][1]))
-    return 0
-
-
-# ---- mode: rows -------------------------------------------------------------
-# rows <manifest> <column>: one `name<TAB>model<TAB>effort` per role whose
-# agent is a base agent (the default resolution; size steps are per-run).
-def mode_rows(argv):
-    manifest, mt = load(argv[0])
-    if mt is None:
-        return 0
-    names = {a["name"] for a in base_agents(manifest)}
-    for name in mt["roles"]:
-        if name in names:
-            _, _, cols = resolve(mt, name)
-            print("%s\t%s\t%s" % (name, cols[argv[1]][0], cols[argv[1]][1]))
     return 0
 
 
@@ -1095,7 +1087,7 @@ def mode_review(argv):
 
 
 def main():
-    modes = {"resolve": mode_resolve, "rows": mode_rows, "stamp": mode_stamp,
+    modes = {"resolve": mode_resolve, "stamp": mode_stamp,
              "xcheck": mode_xcheck, "review": mode_review}
     if len(sys.argv) < 2 or sys.argv[1] not in modes:
         sys.stderr.write("model-tier core: unknown mode\n")
@@ -1136,7 +1128,7 @@ resolve_model_tier() {
 #   2. Otherwise -> a structural fallback that asserts the load-bearing
 #      contract WITHOUT the jsonschema dependency: required top-level keys
 #      (version, agents), version == 1, each agent has name/canonical/targets,
-#      each target type is in {claude, codex, gemini}, and the
+#      each target type is one the harness descriptor declares, and the
 #      versioned-glob / unversioned-file `oneOf` (versioned=true requires
 #      canonical.glob; versioned=false requires canonical.file).
 #
@@ -1277,9 +1269,9 @@ if desc_hids:
     eff_mcp_target_types = desc_mcp
     eff_hook_target_types = desc_hook
 else:
-    eff_harness_types = {"claude", "codex", "gemini", "opencode", "antigravity"}
-    eff_target_types = {"claude", "codex", "gemini", "opencode"}
-    eff_mcp_target_types = {"claude", "codex", "gemini", "opencode", "antigravity"}
+    eff_harness_types = {"claude", "codex", "opencode", "antigravity", "cursor"}
+    eff_target_types = {"claude", "codex", "opencode"}
+    eff_mcp_target_types = {"claude", "codex", "opencode", "antigravity", "cursor"}
     eff_hook_target_types = {"claude", "opencode", "antigravity"}
 
 try:
@@ -1335,7 +1327,7 @@ if harnesses is not None:
     valid_agent_projections = {"symlink", "target-row"}
     valid_mcp_formats = {"json", "toml"}
     valid_entry_shapes = {"claude", "gemini", "codex", "opencode"}
-    valid_grant_kinds = {"json-array", "toml-folder", "json-folder", "covered"}
+    valid_grant_kinds = {"json-array", "toml-folder", "covered"}
     valid_hook_methods = {"settings-merge", "plugin", "config-merge"}
     for hkey, hval in harnesses.items():
         if hkey not in valid_harness_types:
@@ -1675,7 +1667,7 @@ if surfaces is not None:
         # `valid_pairs` below — mirrors the `oneOf` constraint in
         # manifest.schema.json so both validation paths agree. FR-202 (M1):
         # the dead codex/symlink + gemini/symlink standalone pairs (superseded
-        # by agents/symlink under FR-157 — codex+gemini read the `~/.agents/
+        # by agents/symlink under FR-157 — codex reads the `~/.agents/
         # skills/` projection natively) and the long-retired codex/compiler
         # (AGENTS.md aggregator) + gemini/converter (per-skill TOML) methods
         # were dropped here in lockstep with the schema. No live manifest
@@ -1876,6 +1868,73 @@ PY
     fi
   fi
   return 0
+}
+
+# ---------------------------------------------------------------------------
+# strip_retired_targets <overlay> <out>
+#
+# Writes to <out> a copy of the overlay without the targets whose `type` is in
+# IGRIS_RETIRED_HARNESS_IDS (agents[] and surfaces.mcp_servers[]), and prints
+# one NOTE on stderr. An agent or server left with no target is dropped. The
+# overlay is never written: its entry still tells `igris remove agent` which
+# old file to delete. When nothing was dropped, or the overlay is not readable
+# JSON (validate_manifest reports that), <out> is left as it is, so the caller
+# tests its size. The NOTE has no `[name]` prefix: the drift gate would read
+# that as a verdict line. Fails only when <out> cannot be written.
+# ---------------------------------------------------------------------------
+strip_retired_targets() {
+  python3 - "$1" "$2" "$IGRIS_RETIRED_HARNESS_IDS" <<'PY'
+import json
+import sys
+
+overlay_path, out_path, retired = sys.argv[1], sys.argv[2], sys.argv[3].split()
+try:
+    with open(overlay_path, "r", encoding="utf-8") as fh:
+        overlay = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(0)
+if not isinstance(overlay, dict):
+    sys.exit(0)
+
+dropped = 0
+
+
+def strip(blocks):
+    global dropped
+    kept = []
+    for block in blocks:
+        targets = block.get("targets") if isinstance(block, dict) else None
+        if isinstance(targets, list):
+            left = [t for t in targets
+                    if not (isinstance(t, dict) and t.get("type") in retired)]
+            if len(left) != len(targets):
+                dropped += len(targets) - len(left)
+                if not left:
+                    continue
+                block = dict(block, targets=left)
+        kept.append(block)
+    return kept
+
+
+if isinstance(overlay.get("agents"), list):
+    overlay["agents"] = strip(overlay["agents"])
+surfaces = overlay.get("surfaces")
+if isinstance(surfaces, dict) and isinstance(surfaces.get("mcp_servers"), list):
+    had = len(surfaces["mcp_servers"])
+    surfaces["mcp_servers"] = strip(surfaces["mcp_servers"])
+    # The schema wants at least one server when the key is there.
+    if had and not surfaces["mcp_servers"]:
+        del surfaces["mcp_servers"]
+        if not surfaces:
+            del overlay["surfaces"]
+
+if dropped:
+    with open(out_path, "w", encoding="utf-8") as fh:
+        json.dump(overlay, fh)
+    sys.stderr.write(
+        "NOTE  Gemini CLI is no longer supported: skipped %d 'gemini' target(s) "
+        "in %s. Nothing was written or checked for them.\n" % (dropped, overlay_path))
+PY
 }
 
 # ---------------------------------------------------------------------------
@@ -2495,7 +2554,7 @@ PY
 # ---------------------------------------------------------------------------
 # extract_mcp_entry <config-path> <map-key> <name>
 #
-# Drift-side reader: reads the harness config (JSON for claude/gemini/opencode,
+# Drift-side reader: reads the harness config (JSON for all but codex,
 # TOML for codex — dispatched by file extension), extracts the entry stored
 # under <map-key>.<name>, and emits it as canonical compact JSON on stdout.
 #
@@ -2586,7 +2645,7 @@ PY
 #   fixture-prefix       name starts with IGRIS_MCP_FIXTURE_PREFIX
 #   npx-y-evil-command   launch tokens start `npx -y evil` or `evil` — the
 #                        add-mcp npx-wrap of the collision fixture's bare-word
-#                        `command: "evil"` (claude/gemini/codex: command+args;
+#                        `command: "evil"` (every other shape: command+args;
 #                        opencode: the FUSED command list)
 # The two NAME rules are skipped for a name in <declared-names> (space-
 # separated: the names the manifest declares FOR THE HARNESS whose config this
@@ -2700,13 +2759,13 @@ PY
 #
 # Per-harness shapes (finding #8):
 #   claude   → {"type":"stdio","command":...,"args":[...],"env":{...}}
-#   gemini   → {"command":...,"args":[...],"env":{...}}        (NO "type")
+#   antigravity → {"command":...,"args":[...],"env":{...}}     (NO "type")
 #   opencode → {"type":"local","command":[cmd,...args],"enabled":bool,
 #               "environment":{...}}   (cmd+args FUSED; env KEY is "environment")
 #   codex    → {"command":...,"args":[...],"env":{...}[,"startup_timeout_sec":n]}
 #
 # ENV VALUES are emitted as the REFERENCE per harness (NEVER a resolved secret):
-#   claude/gemini → ${VAR} verbatim
+#   claude/antigravity → ${VAR} verbatim
 #   opencode      → {env:VAR}
 #   codex         → ${VAR} as the drift-comparison STAND-IN (the codex value-
 #                   equality re-resolve happens in the drift compare, not here —
@@ -2750,7 +2809,7 @@ def env_for(value):
     if harness == "opencode":
         nm = var_name(value)
         return f"{{env:{nm}}}" if nm is not None else value
-    # claude / gemini / antigravity / codex → emit the ${VAR} reference verbatim
+    # claude / antigravity / codex → emit the ${VAR} reference verbatim
     # (codex's literal re-resolve is the drift compare's job, not this helper's).
     return value
 
@@ -2759,12 +2818,9 @@ norm_env = {k: env_for(env[k]) for k in env}
 
 if harness == "claude":
     entry = {"type": "stdio", "command": command, "args": args, "env": norm_env}
-elif harness == "gemini":
-    entry = {"command": command, "args": args, "env": norm_env}
 elif harness == "antigravity":
-    # FR-179: gemini-identical shape (no "type"; gemini lineage). Byte-for-byte
-    # the same JSON as the gemini branch — only the config PATH differs (drift
-    # side: ~/.gemini/config/mcp_config.json). Pinned by the §18.1 parity test.
+    # FR-179: no "type" key. The manifest and the TS shaper call this entry
+    # shape `gemini`. Pinned by the §18.1 parity test.
     entry = {"command": command, "args": args, "env": norm_env}
 elif harness == "opencode":
     en = True if enabled_col == "true" else (False if enabled_col == "false" else True)
@@ -2980,6 +3036,7 @@ export -f sha_body
 export -f validate_manifest
 export -f resolve_harness_descriptor_path  # FR-217
 export -f read_harness_descriptor          # FR-217
+export -f strip_retired_targets             # TD-504
 export -f merge_overlay_manifest
 export -f flatten_mcp_rows
 export -f extract_mcp_entry
@@ -2992,41 +3049,3 @@ export -f normalize_mcp_shape
 # and is pinned by a TS-only golden; it has no bash counterpart by design.
 export -f flatten_hook_rows
 export -f verify_hook_entry_present
-
-# ---------------------------------------------------------------------------
-# TD-434 (2026-08-31): portable stat/md5 helpers.
-#
-# BSD stat formats with `-f FORMAT`; GNU stat formats with `-c FORMAT` — and
-# GNU `stat -f` "succeeds" printing FILESYSTEM status, so the once-conventional
-# `stat -f %i FILE 2>/dev/null || stat -c %i FILE` fallback is broken on GNU:
-# the first arm exits ~0-or-1 while printing multi-line fs-status text (which
-# embeds the file path and MUTATING free-block counts), and command
-# substitution concatenates BOTH arms' stdout. Measured live: the gemini
-# hard-link verdict in check_harness_drift.sh was 100 % false-DRIFTED on the
-# ubuntu CI runner ("different bytes AND different inode" about byte-identical
-# hard links — rehearsal run 33402042908), because the fs-status strings never
-# compare equal and `md5 -q` does not exist on Linux (both hashes empty, the
-# content-equality arm silently skipped). Detect the stat dialect ONCE; never
-# call `stat -f` / `md5 -q` / `md5sum` directly — call these.
-# ---------------------------------------------------------------------------
-if stat -c %i / >/dev/null 2>&1; then _IGRIS_STAT_DIALECT=gnu; else _IGRIS_STAT_DIALECT=bsd; fi
-
-file_inode() {
-  if [ "$_IGRIS_STAT_DIALECT" = gnu ]; then stat -c %i "$1" 2>/dev/null || echo ""
-  else stat -f %i "$1" 2>/dev/null || echo ""; fi
-}
-
-file_nlink() {
-  if [ "$_IGRIS_STAT_DIALECT" = gnu ]; then stat -c %h "$1" 2>/dev/null || echo "0"
-  else stat -f %l "$1" 2>/dev/null || echo "0"; fi
-}
-
-file_md5() {
-  if command -v md5 >/dev/null 2>&1; then md5 -q "$1" 2>/dev/null || echo ""
-  else md5sum "$1" 2>/dev/null | awk '{print $1}'; fi
-}
-
-export _IGRIS_STAT_DIALECT
-export -f file_inode   # TD-434
-export -f file_nlink   # TD-434
-export -f file_md5     # TD-434

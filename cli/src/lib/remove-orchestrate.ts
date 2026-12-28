@@ -86,7 +86,7 @@ export interface UnprojectAndVerifyOptions {
    * removes leave this false.
    */
   expectCore?: boolean;
-  /** Restrict to one target type (claude|codex|gemini|opencode|antigravity|cursor). */
+  /** Restrict to one target type (claude|codex|opencode|antigravity|cursor). */
   target?: string;
   /** Explicit overlay-manifest override (personal path). */
   overlay?: string;

@@ -146,14 +146,12 @@ export interface CanonicalHooks {
 export type Channel = "release" | "main" | "tag" | "branch";
 
 /**
- * Per-CLI bridge target. Phase 2 supports four CLIs natively; bridges
- * are emitted for any subset. Auto-detection (cli-detect.ts) returns
+ * Per-CLI bridge target. Bridges are emitted for any subset. Auto-detection (cli-detect.ts) returns
  * a Set of these values.
  */
 export type CLITarget =
   | "claude"
   | "codex"
-  | "gemini"
   | "opencode"
   | "antigravity"
   | "cursor";
@@ -262,7 +260,7 @@ export type ProjectIdentitySource = "marker" | "registry" | "git-main" | "basena
  * (`boot-sync`, M3) are skipped but local verbs still run.
  */
 export interface DetectResult {
-  harness: "claude" | "codex" | "gemini" | "opencode" | "antigravity" | "cursor" | "unknown";
+  harness: "claude" | "codex" | "opencode" | "antigravity" | "cursor" | "unknown";
   /**
    * Default project slug for Mount verbs: the project the process cwd resolves
    * to through the TD-359 chain (marker → registry walk on the

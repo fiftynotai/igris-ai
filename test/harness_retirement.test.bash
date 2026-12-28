@@ -5,8 +5,8 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #
 # FR-152 retires the legacy `sync_claude_agents.sh` body-refresh adapter (the
 # script that powered FR-149's Case C real-file claude back-compat path). Post-
-# FR-152, claude + gemini agent targets are atomic symlinks that resolve to a
-# single loadout-resident harness.md, assembled at compile/vendor time.
+# FR-152, agent targets are atomic symlinks that resolve to a
+# loadout-resident harness file, assembled at compile/vendor time.
 #
 # FR-159 retires the legacy `sync_codex_agents.sh` codex TOML converter — the
 # emit moves to TS `assembleCodexHarness` (vendor-side) + bash

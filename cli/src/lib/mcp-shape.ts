@@ -19,6 +19,7 @@
  */
 
 import { normalizeEnvForHarness, type McpHarness } from "./mcp-env-normalize.js";
+import type { EntryShape } from "./harness-descriptor.js";
 import type { SecretsMap } from "./secrets.js";
 import type { TomlMcpEntry } from "./mcp-register.js";
 
@@ -39,7 +40,7 @@ export interface McpShapeCanonical {
 
 /**
  * Result of `buildHarnessMcpEntry`. `entry` is the native per-harness object
- * (a JSON object for claude/gemini/opencode, a `TomlMcpEntry` for codex). When
+ * (a `TomlMcpEntry` for codex, a JSON object for every other harness). When
  * `missing` is set (codex only — a `${VAR}` whose secret is absent), the caller
  * MUST fail BEFORE writing: `entry` is a PARTIAL with the missing key OMITTED,
  * never carrying an empty/placeholder literal that could leak a value shape.
@@ -61,9 +62,10 @@ export interface HarnessMcpEntryResult {
  *   - claude   → { type:"stdio", command, args, env }            (carries `type`)
  *   - cursor   → the claude arm, byte-for-byte (FR-192; claude lineage — only
  *                  the config PATH differs, ~/.cursor/mcp.json)
- *   - gemini   → { command, args, env }                          (NO `type`)
- *   - antigravity → { command, args, env }                       (NO `type`;
- *                  gemini-identical bytes — only the config PATH differs)
+ *   - gemini, antigravity → { command, args, env }               (NO `type`).
+ *                  `gemini` is the entry-shape NAME Antigravity declares in the
+ *                  manifest, not a harness id; the brain registration calls this
+ *                  function with that name.
  *   - opencode → { type:"local", command:[cmd, ...args],
  *                  enabled, environment }                        (cmd+args FUSED;
  *                  env KEY is `environment`; values are `{env:VAR}`)
@@ -86,14 +88,15 @@ export interface HarnessMcpEntryResult {
  * of `env` is preserved verbatim from the canonical input.
  *
  * @param canonical  The loadout canonical launch spec.
- * @param harness    Which harness shape to build.
+ * @param harness    Which shape to build: a harness id, or the manifest's
+ *                   `mcp.entry_shape` name.
  * @param enabled    Per-target `enabled` flag (opencode only; defaults true).
  * @param secrets    Codex secret map (from `parseSecretsEnv`). Unused for every
  *                   other harness.
  */
 export function buildHarnessMcpEntry(
   canonical: McpShapeCanonical,
-  harness: McpHarness,
+  harness: McpHarness | EntryShape,
   enabled: boolean | undefined,
   secrets?: SecretsMap,
 ): HarnessMcpEntryResult {
@@ -102,7 +105,7 @@ export function buildHarnessMcpEntry(
   const canonicalEnv = canonical.env ?? {};
 
   // Translate each env value per harness. On the FIRST codex miss, record it and
-  // OMIT that key (never a partial literal). claude/gemini/opencode never miss.
+  // OMIT that key (never a partial literal). No other harness can miss.
   const normalizedEnv: Record<string, string> = {};
   let missing: string | undefined;
   for (const key of Object.keys(canonicalEnv)) {
@@ -120,7 +123,7 @@ export function buildHarnessMcpEntry(
       }
       continue;
     }
-    // `value` is non-null for claude/gemini/opencode and for a resolved codex
+    // `value` is non-null for every harness but codex, and for a resolved codex
     // ref. The `m === undefined` branch guarantees non-null.
     normalizedEnv[key] = value as string;
   }
@@ -142,19 +145,11 @@ export function buildHarnessMcpEntry(
       };
       return { entry };
     }
-    case "gemini": {
-      const entry: Record<string, unknown> = {
-        command,
-        args,
-        env: normalizedEnv,
-      };
-      return { entry };
-    }
+    // `gemini` is the entry-shape name in the manifest's antigravity block, so
+    // both labels build Antigravity's entry (NO `type` key, FR-179). Pinned
+    // against bash `normalize_mcp_shape` + the golden fixture (§18.1).
+    case "gemini":
     case "antigravity": {
-      // FR-179: gemini-identical shape (NO `type` key — gemini lineage). The
-      // entry is byte-for-byte the same as the gemini branch; only the config
-      // PATH differs (~/.gemini/config/mcp_config.json — antigravityMcpConfigPath).
-      // Pinned against bash `normalize_mcp_shape` + the golden fixture (§18.1).
       const entry: Record<string, unknown> = {
         command,
         args,

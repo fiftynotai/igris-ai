@@ -36,7 +36,7 @@ IGRIS is the workbench around the model. it makes the brief the contract, makes 
 | Portable across machines and people | The brain syncs to a central store so your work follows you between machines, and `/handoff` exports a project slice as a portable bundle a colleague imports into their own install. |
 | Reuse before rewrite | A catalog of proven modules and templates (`/reuse`, `/harvest`) so the agent reaches for an existing block before rebuilding one. |
 
-First-class harnesses — the gates run natively there: Claude Code, OpenCode, Antigravity. Bridge harnesses — brain, skills and MCP reach them, and agents too where the harness has a static-agent surface (Cursor has none; it reads the canonical agent files in-process instead); only the gates soften to advisories: Codex, Gemini CLI, Cursor. What decides a tier, and the manifest property it derives from: [docs/multi-cli.md — Harness tiers](docs/multi-cli.md#harness-tiers).
+First-class harnesses — the gates run natively there: Claude Code, OpenCode, Antigravity. Bridge harnesses — brain, skills and MCP reach them, and agents too where the harness has a static-agent surface (Cursor has none; it reads the canonical agent files in-process instead); only the gates soften to advisories: Codex, Cursor. What decides a tier, and the manifest property it derives from: [docs/multi-cli.md — Harness tiers](docs/multi-cli.md#harness-tiers).
 
 ## the idea.
 
@@ -54,7 +54,7 @@ the storyboard below is exactly that: Claude stops at its limit right after sett
 
 ![Claude stops at its usage limit; Codex boots and recommends the exact next task](docs/images/launch/fr175-cross-harness-storyboard.gif)
 
-that works because IGRIS never hands off a conversation. it hands off your work state — the task, where it sits in the workflow, and the code already in progress — so whichever harness you open next continues instead of restarting. the same handoff has been proven end-to-end across four tools: Claude, OpenCode, Codex, and Antigravity.
+that works because IGRIS never hands off a conversation. it hands off your work state — the task, where it sits in the workflow, and the code already in progress — so whichever harness you open next continues instead of restarting. the same handoff has been proven end-to-end across four tools: Claude, OpenCode, Codex, and also Antigravity.
 
 ## the lifecycle.
 
@@ -62,7 +62,7 @@ every session starts with `/boot` and ends with `/rest`. in between, the agent i
 
 `/boot` runs the boot sequence:
 
-- **detect** — the harness (Claude, OpenCode, Antigravity, Codex, Gemini, Cursor) and its capabilities.
+- **detect** — the harness (Claude, OpenCode, Antigravity, Codex, Cursor) and its capabilities.
 - **boot** — load the OS: who the agent is, how it must operate, what it can do.
 - **login** — load who you are and how you work.
 - **mount** — pull the brain, restore session state, surface where your work stands: active brief, phase, blockers, what's next.
@@ -168,7 +168,7 @@ IGRIS runs the same brain, briefs, and lifecycle across every harness it support
 the OS core is harness-agnostic; each harness gets a thin adapter that maps the OS onto what that harness actually exposes:
 
 - **skills and MCP** project to every supported harness — write a skill once, they all get it. **agents** project as files to every harness with a static-agent surface; Antigravity and Cursor have none, so they pick the same roles up through their delegation recipe (next bullet) rather than as projected files.
-- **enforcement gates are hooks**, so they need a hook API — and that is exactly what sorts a harness into first-class or bridge. Claude Code and OpenCode run the full portable set (brief-first, phase guard, commit + secret scans); Antigravity runs its `PreToolUse`/`PostToolUse` bash bridge. Codex has only the session-level `session_end` wrapper, and Gemini CLI and Cursor expose no hook API Igris projects to, so for those three the gates soften to advisories — the workflow still runs, the blocking doesn't ([harness tiers](docs/multi-cli.md#harness-tiers)).
+- **enforcement gates are hooks**, so they need a hook API — and that is exactly what sorts a harness into first-class or bridge. Claude Code and OpenCode run the full portable set (brief-first, phase guard, commit + secret scans); Antigravity runs its `PreToolUse`/`PostToolUse` bash bridge. Codex has only the session-level `session_end` wrapper, and Cursor exposes no hook API Igris projects to, so for those two the gates soften to advisories — the workflow still runs, the blocking doesn't ([harness tiers](docs/multi-cli.md#harness-tiers)).
 - **delegation adapts.** a harness with native subagents uses them; one that defines its agents at runtime gets a per-harness recipe (its `harness-specific` file) so "delegate to the reviewer" resolves the same way everywhere — the skill never knows the difference.
 
 onboarding a new harness is declarative: describe it once in the manifest — agents, MCP, hooks, delegation model — and `/onboard-harness` projects every surface it can support and wires the adapter for the rest. a new harness is a descriptor, not a fork.

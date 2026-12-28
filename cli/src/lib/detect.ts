@@ -51,8 +51,9 @@ import type { DetectResult, ProjectIdentitySource } from "../types.js";
 /**
  * The harness-marker table: ordered [env-var markers, harness] pairs. FIRST
  * match wins, so the order encodes precedence:
- *   - Antigravity (agy) is a gemini-family harness but sets its OWN marker, so
- *     it is checked BEFORE gemini (the more-specific marker wins).
+ *   - Antigravity (agy) sets its OWN marker. A session that carries only the
+ *     Gemini CLI markers resolves to `unknown`: Igris does not support that
+ *     harness, and `unknown` degrades nothing.
  *   - Cursor (FR-192): cursor-agent sets CURSOR_AGENT=1 in every tool/shell
  *     subprocess it spawns (verified `env:{CURSOR_AGENT:"1"}`); the launcher
  *     wrapper additionally exports CURSOR_INVOKED_AS.
@@ -66,7 +67,6 @@ const HARNESS_MARKER_TABLE: ReadonlyArray<
 > = [
   [["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"], "claude"],
   [["ANTIGRAVITY", "AGY_SESSION"], "antigravity"],
-  [["GEMINI_CLI", "GEMINI_SESSION"], "gemini"],
   [["CODEX_SESSION", "CODEX_HOME"], "codex"],
   [["OPENCODE", "OPENCODE_SESSION"], "opencode"],
   [["CURSOR_AGENT", "CURSOR_INVOKED_AS"], "cursor"],
@@ -99,7 +99,6 @@ export const HARNESS_ENV_MARKERS: readonly string[] =
  * |--------------|----------------------------|-------------------------------|-------------|
  * | claude       | Mach-O executable          | `claude`                      | YES — the ancestor chain was walked from a live tool shell: `zsh` → `claude` → login `zsh`. |
  * | codex        | `#!/usr/bin/env node`      | `node`                        | no — `node` is the igris CLI's OWN comm; the matcher would be ambiguous with every other node process. |
- * | gemini       | `#!/usr/bin/env node`      | `node` (sampled `/usr/bin/env` mid-exec) | no — same ambiguity as codex. |
  * | opencode     | Mach-O executable          | `/opt/homebrew/bin/opencode`  | no — the comm is distinctive, but its ancestry over a tool shell was NOT observed from inside the harness. |
  * | cursor-agent | `#!/usr/bin/env bash` wrapper | `/usr/bin/env` (sampled mid-exec) | no — the wrapper re-execs; the final comm and the ancestry were not observed. |
  * | antigravity  | Mach-O executable (`agy`)  | `/opt/homebrew/bin/agy`       | no — same as opencode: name observed, ancestry not. |

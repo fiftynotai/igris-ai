@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# fr212-smoke.sh — FR-212d Phase 1: the 5-harness DELEGATE smoke gate.
+# fr212-smoke.sh — FR-212d Phase 1: the 4-harness DELEGATE smoke gate.
 #
 # THE #832 CHOKEPOINT. This gate decides whether the custom skills/MCP placement
 # engines may be RETIRED in favour of the pinned external `skills` + `add-mcp`
 # delegates. It runs the delegate path (IGRIS_SKILLS_ENGINE=delegate +
 # IGRIS_MCP_ENGINE=delegate) against a FRESH sandbox HOME + a fresh non-igris-ai
-# project, forcing ALL 5 harness targets explicitly (no auto-detect), and asserts
+# project, forcing ALL 4 harness targets explicitly (no auto-detect), and asserts
 # real per-harness coverage for:
 #
 #   1. Skills placed + discoverable   (per harness)
@@ -21,7 +21,7 @@
 # work around.
 #
 # Harnesses (skills agent id / Igris McpHarness id):
-#   claude-code/claude · codex/codex · gemini-cli/gemini · opencode/opencode · antigravity/antigravity
+#   claude-code/claude · codex/codex · opencode/opencode · antigravity/antigravity
 #
 # Usage:  bash cli/tests/integration/fr212-smoke.sh
 # Exit:   0 = gate fully green (safe to retire custom); 1 = a gap (STOP).
@@ -50,14 +50,14 @@ BRAIN_BASENAME="$(basename "$BRAIN_ENTRY")"
 
 REAL_HOME="$HOME"
 
-# The 5 harnesses (skills/add-mcp agent ids).
-HARNESSES="claude-code codex gemini-cli opencode antigravity"
+# The 4 harnesses (skills/add-mcp agent ids).
+HARNESSES="claude-code codex opencode antigravity"
 
 # Per-harness lookups (bash-3.2: case fns, not associative arrays).
 # skills-agent-id -> igris McpHarness id.
 mcp_id() {
   case "$1" in
-    claude-code) echo claude ;; codex) echo codex ;; gemini-cli) echo gemini ;;
+    claude-code) echo claude ;; codex) echo codex ;;
     opencode) echo opencode ;; antigravity) echo antigravity ;;
   esac
 }
@@ -70,7 +70,6 @@ mcp_entry_spec() {
   local home="$1" mh="$2"
   case "$mh" in
     claude)      echo "$home/.claude.json|mcpServers|0" ;;
-    gemini)      echo "$home/.gemini/settings.json|mcpServers|0" ;;
     opencode)    echo "$home/.config/opencode/opencode.json|mcp|0" ;;
     codex)       echo "$home/.codex/config.toml|mcp_servers|1" ;;
     antigravity) echo "$home/.gemini/config/mcp_config.json|mcpServers|0" ;;
@@ -257,7 +256,7 @@ check3_remove() {
   HOME="$home" node "$CLI" loadout unproject-skills --name boot 2>&1 \
     | sed "s#$home#\$HOME#g" | grep -vE '^[[:space:]]*$' | head -12
 
-  echo "--- delegate MCP un-registration + grant revoke (all 5, production-symmetric) ---"
+  echo "--- delegate MCP un-registration + grant revoke (all 4, production-symmetric) ---"
   # FR-212d: drive the SAME production removal path the verb uses
   # (unregisterBrainAcrossHarnesses) with the DEFAULT engine (no override) — it
   # carves out antigravity to the custom un-merger (add-mcp remove targets the
@@ -265,7 +264,7 @@ check3_remove() {
   # removed, not orphaned.
   HOME="$home" node --input-type=module -e "
 import { unregisterBrainAcrossHarnesses } from '$REPO_ROOT/cli/dist/lib/mcp-register.js';
-const res = unregisterBrainAcrossHarnesses({ harnesses: ['claude','gemini','codex','opencode','antigravity'], folder: '$proj' });
+const res = unregisterBrainAcrossHarnesses({ harnesses: ['claude','codex','opencode','antigravity'], folder: '$proj' });
 for (const r of res) {
   console.log('unregister', r.harness, r.result.outcome, '| revoke', r.grant ? r.grant.outcome : 'none');
 }
@@ -421,7 +420,7 @@ report() {
   gaps_trimmed="$(printf '%s' "$GAPS" | grep -vE '^[[:space:]]*$' | wc -l | tr -d '[:space:]')"
   [ -n "$gaps_trimmed" ] || gaps_trimmed=0
   if [ "$gaps_trimmed" = 0 ]; then
-    echo "VERDICT: GATE FULLY GREEN across all 5 harnesses + hook-gate."
+    echo "VERDICT: GATE FULLY GREEN across all 4 harnesses + hook-gate."
     echo "         -> safe to retire the custom skills/MCP engines (FR-212d Phase 2)."
     return 0
   else
@@ -434,7 +433,7 @@ report() {
 
 # ---------------------------------------------------------------------------
 main() {
-  echo "FR-212d 5-harness DELEGATE smoke gate"
+  echo "FR-212d 4-harness DELEGATE smoke gate"
   echo "repo: $REPO_ROOT"
   echo "bash: $BASH_VERSION"
   preflight

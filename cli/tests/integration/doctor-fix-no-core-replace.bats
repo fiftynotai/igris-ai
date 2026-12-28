@@ -96,7 +96,7 @@ CFG
 # next pass, so the second-pass exit code reads only the classes under test.
 harden_harness_configs() {
   local p
-  for p in "$HOME/.claude.json" "$HOME/.gemini/settings.json" \
+  for p in "$HOME/.claude.json" \
            "$HOME/.codex/config.toml" "$HOME/.config/opencode/opencode.json" \
            "$HOME/.cursor/mcp.json" "$HOME/.gemini/config/mcp_config.json"; do
     [ -f "$p" ] && chmod 600 "$p"

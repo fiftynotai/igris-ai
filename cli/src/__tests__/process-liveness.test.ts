@@ -181,7 +181,6 @@ describe("resolveOwnerProcess — tier selection", () => {
     const measured = new Set<string>(HARNESS_PROCESS_TABLE.map(([id]) => id));
     const unmeasured: Array<[string, string]> = [
       ["CODEX_SESSION", "codex"],
-      ["GEMINI_CLI", "gemini"],
       ["OPENCODE", "opencode"],
       ["ANTIGRAVITY", "antigravity"],
       ["CURSOR_AGENT", "cursor"],

@@ -23,10 +23,10 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 # DRIFTED is always fatal (exit 1); MISSING is fatal for PROJECT-RELATIVE
 # targets (FR-138 flipped this back from the FR-135 STOPGAP, now that codex is
 # un-gated and compiled), but a MISSING home/absolute-path target (e.g. the
-# gemini ~/.gemini/commands skills surface) is an out-of-scope NOTICE (exit 0).
+# core agent at ~/.codex/agents) is an out-of-scope NOTICE (exit 0).
 # The wrapper-level tests below build a synthetic git repo whose manifest uses a
 # core-agent name (`forger`) with a project-relative claude target, plus one
-# test that injects a home-path gemini skills target to exercise the scoping.
+# test that injects a home-path agent target to exercise the scoping.
 
 load test_helper
 
@@ -163,7 +163,7 @@ teardown() {
 # harness-manifest.json (FR-136 retired the FR-135 CORE_AGENTS stopgap loop)
 # and classifies each verdict block by class and by its RESOLVED path (FR-138:
 # a project-relative MISSING is FATAL, a home-path one is a NOTICE; TD-396:
-# DRIFT-WARN / SCHEMA-INVALID / PARITY and any failure no verdict line explains
+# PARITY and any failure no verdict line explains
 # are FATAL). To exercise that in isolation we build a synthetic git repo: copy
 # the real cli-adapters in (so the guard + _common.sh resolve), drop in a
 # manifest declaring ONE agent (`forger`) with a self-contained CLAUDE target,
@@ -277,7 +277,7 @@ EOF
 
 @test "wrapper: home-path MISSING target does NOT hard-fail the gate (FR-138 scoping)" {
   # The dominant FR-138 risk: the guard checks every declared target, and
-  # home-anchored targets (e.g. ~/.gemini/agents/*.md) are MISSING on any
+  # home-anchored targets (e.g. ~/.codex/agents/*.toml) are MISSING on any
   # machine that never projected them; that must NOT hard-fail the commit
   # gate — it is out of the gate's scope. Build a repo whose project-relative
   # agent is in sync (MATCH) and whose ONLY MISSING verdict is a home-path
@@ -304,7 +304,7 @@ path = sys.argv[1]
 with open(path, "r", encoding="utf-8") as fh:
     m = json.load(fh)
 m["agents"][0]["targets"].append(
-    {"type": "gemini", "path": "~/.gemini/agents/forger.md"}
+    {"type": "codex", "path": "~/.codex/agents/forger.toml"}
 )
 with open(path, "w", encoding="utf-8") as fh:
     json.dump(m, fh, indent=2)
@@ -316,8 +316,8 @@ PY
   echo "status=$status output: $output" >&2
   [ "$status" -eq 0 ] || return 1
   [[ "$output" == *"[forger/claude] MATCH"* ]] || return 1
-  # The home-path gemini agent target is reported MISSING by the guard...
-  [[ "$output" == *"[forger/gemini] MISSING"* ]] || return 1
+  # The home-path codex agent target is reported MISSING by the guard...
+  [[ "$output" == *"[forger/codex] MISSING"* ]] || return 1
   # ...but the wrapper classifies it OUT OF SCOPE: NOTICE, never FATAL.
   [[ "$output" == *"NOTICE:"* ]] || return 1
   [[ "$output" == *"out-of-scope"* ]] || return 1
@@ -719,13 +719,12 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# FR-152: agent harness unification — claude direct symlink, gemini first-class,
-# codex signature refactor. Both claude + gemini symlinks resolve to the SAME
-# loadout-resident `<BRAIN_DIR>/loadout/agents/<name>/harness.claude.md` assembled
-# from frontmatter + body at compile/vendor time. See L-519 §18.1 pairing.
+# FR-152: agent harness unification — each target type gets its own
+# loadout-resident file `<BRAIN_DIR>/loadout/agents/<name>/harness.<label>.<ext>`,
+# assembled from frontmatter + body at compile/vendor time. See L-519 §18.1.
 # ---------------------------------------------------------------------------
 
-# build_fr152_agent_project <name> <ttype>  where ttype ∈ claude|gemini|codex.
+# build_fr152_agent_project <name> <ttype>  where ttype ∈ claude|codex.
 # Seeds a project with FR-151-shape vendored frontmatter.claude.md + system-prompt-v1.md
 # at $IGRIS_BRAIN_DIR/loadout/agents/<name>/ and a manifest declaring the
 # requested target type. Mirrors build_fr149_agent_project but addresses the
@@ -738,7 +737,6 @@ build_fr152_agent_project() {
   local target_dir target_path
   case "$ttype" in
     claude) target_dir="$root/.claude/agents"; target_path=".claude/agents/$name.md" ;;
-    gemini) target_dir="$root/.gemini/agents"; target_path=".gemini/agents/$name.md" ;;
     codex)  target_dir="$root/.codex/agents";  target_path=".codex/agents/$name.toml" ;;
     *) echo "unknown ttype: $ttype" >&2; return 1 ;;
   esac
@@ -798,109 +796,12 @@ EOF
   [[ "$output" == *"loadout-anchored"* ]]
 }
 
-# TD-208 helper: assert that $target is a hard link sharing an inode with
-# $source AND that nlink on $source is >= 2 (defensive — same-inode on a
-# single-link file would be a kernel inconsistency). Used by every TD-208
-# bats test below.
-# Usage: assert_gemini_hardlink <target_abs> <loadout_source_abs>
-assert_gemini_hardlink() {
-  local target="$1" source="$2"
-  [ -f "$target" ]
-  [ ! -L "$target" ]
-  local tgt_inode src_inode src_nlink
-  tgt_inode=$(file_inode "$target")
-  src_inode=$(file_inode "$source")
-  src_nlink=$(file_nlink "$source")
-  [ "$tgt_inode" = "$src_inode" ]
-  [ "$src_nlink" -ge 2 ]
-}
-
-@test "TD-208: gemini AGENT cold compile creates hard link to loadout harness.gemini.md" {
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json" --target gemini
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"creating gemini hard link"* ]]
-  # TD-208: target is a regular file (NOT a symlink) that shares an inode
-  # with the loadout harness.gemini.md.
-  assert_gemini_hardlink "$root/.gemini/agents/demo.md" \
-                         "$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-  run bash "$GUARD" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"[demo/gemini] MATCH"* ]]
-  [[ "$output" == *"hard link"* ]]
-}
-
-@test "TD-230: gemini AGENT re-added memory: key is caught as SCHEMA-INVALID (drift stays MATCH)" {
-  # TD-230 / GAP-2: a present + drift-clean harness.gemini.md can still be
-  # REFUSED by Gemini's loader (unknown key `memory` — the TD-229 blind spot).
-  # After a clean compile (drift MATCH), re-inject the Claude-only `memory:` key
-  # by an IN-PLACE truncating `>` rewrite of the LOADOUT harness.gemini.md. The
-  # `>` preserves the inode, so the hard link + drift MATCH stay intact —
-  # ISOLATING the new SCHEMA-INVALID verdict (gemini drift is inode-based, not
-  # content-based, so the bytes change does not co-emit a drift verdict).
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json" --target gemini
-  [ "$status" -eq 0 ]
-  local loadout_gemini="$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-  # In-place truncating rewrite (preserves inode → hard link + drift MATCH hold).
-  cat > "$loadout_gemini" <<'EOF'
----
-name: demo
-description: FR-152 split-shape canonical for gemini
-kind: local
-memory: project
----
-
-# demo AGENT
-
-FR-152 body from the FR-151 split-shape sidecar.
-EOF
-  # The hard link still shares the inode (drift MATCH unaffected).
-  assert_gemini_hardlink "$root/.gemini/agents/demo.md" "$loadout_gemini"
-  run bash "$GUARD" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json"
-  # SCHEMA-INVALID drives exit 1; the drift verdict is still MATCH (isolated).
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"[demo/gemini] SCHEMA-INVALID"* ]]
-  [[ "$output" == *"unrecognized key(s): memory"* ]]
-  [[ "$output" == *"schema-invalid target(s)"* ]]
-  # The drift verdict itself remained MATCH (verdict is orthogonal).
-  [[ "$output" == *"[demo/gemini] MATCH"* ]]
-}
-
-@test "TD-230: freshly compiled clean gemini agent stays green (no false SCHEMA-INVALID)" {
-  # No-false-positive guard: a real translated gemini agent (kind: local
-  # injected, no Claude-only keys, no invalid tools) must NOT trip the new
-  # SCHEMA-INVALID verdict. Proves the current clean tree + the conservative
-  # allow-list stay green (§18.1 3-way sync sanity: the allow-list does not
-  # reject a legitimately-projected shape).
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json" --target gemini
-  [ "$status" -eq 0 ]
-  run bash "$GUARD" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"[demo/gemini] MATCH"* ]]
-  [[ "$output" != *"SCHEMA-INVALID"* ]]
-}
-
-@test "FR-152/FR-158/TD-208: claude symlink + gemini hard link resolve to DIFFERENT per-harness files" {
-  # FR-158 supersedes FR-152's "shared harness.md" with per-harness derived
-  # outputs (claude → harness.claude.md, gemini → harness.gemini.md, BOTH
-  # loadout-resident in the SAME agent dir). TD-208 furthers this: claude
-  # PATH uses a SYMLINK (realpath returns the loadout file) while gemini
-  # PATH uses a HARD LINK (realpath returns the target's own path — its
-  # own inode IS the loadout inode).
+@test "FR-152/FR-158: claude and opencode symlinks resolve to DIFFERENT per-harness files" {
+  # FR-158: one derived file per harness (claude → harness.claude.md, opencode →
+  # harness.opencode.md), both loadout-resident in the SAME agent dir.
   local root="$TEST_TEMP_DIR/fr152_both_$BATS_TEST_NUMBER"
   local loadout_dir="$IGRIS_BRAIN_DIR/loadout/agents/twin"
-  mkdir -p "$root/.claude/agents" "$root/.gemini/agents" "$loadout_dir"
+  mkdir -p "$root/.claude/agents" "$root/.opencode/agent" "$loadout_dir"
   cat > "$loadout_dir/frontmatter.claude.md" <<'EOF'
 ---
 name: twin
@@ -910,7 +811,7 @@ EOF
   cat > "$loadout_dir/system-prompt-v1.0.md" <<'EOF'
 # TWIN AGENT
 
-Shared body across claude + gemini consumers.
+Shared body across claude + opencode consumers.
 EOF
   cat > "$root/harness-manifest.json" <<EOF
 { "version": 1, "agents": [ {
@@ -918,7 +819,7 @@ EOF
   "canonical": { "dir": "$loadout_dir", "versioned": true, "glob": "system-prompt-v*.md" },
   "targets": [
     { "type": "claude", "path": ".claude/agents/twin.md" },
-    { "type": "gemini", "path": ".gemini/agents/twin.md" }
+    { "type": "opencode", "path": ".opencode/agent/twin.md" }
   ] } ] }
 EOF
   run bash "$COMPILE" --project-root "$root" \
@@ -929,170 +830,15 @@ EOF
   local c_resolved
   c_resolved="$(realpath "$root/.claude/agents/twin.md")"
   [[ "$c_resolved" == *"/harness.claude.md" ]]
-  # Gemini side — TD-208 hard link. realpath on a hard link returns its OWN
-  # path, but inode equality with harness.gemini.md is the contract.
-  assert_gemini_hardlink "$root/.gemini/agents/twin.md" \
-                         "$loadout_dir/harness.gemini.md"
+  [ -L "$root/.opencode/agent/twin.md" ] || return 1
+  local o_resolved
+  o_resolved="$(realpath "$root/.opencode/agent/twin.md")"
+  [[ "$o_resolved" == *"/harness.opencode.md" ]] || return 1
   # Both loadout-resident files live in the SAME agent dir.
-  local c_dir g_dir
+  local c_dir o_dir
   c_dir="$(dirname "$c_resolved")"
-  g_dir="$(realpath "$loadout_dir")"
-  [ "$c_dir" = "$g_dir" ]
-}
-
-@test "TD-208: gemini AGENT legacy symlink is auto-migrated to hard link" {
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  # Pre-create a symlink pointing OUTSIDE the loadout — simulates pre-TD-208
-  # state (where gemini was projected via symlink).
-  mkdir -p "$root/consumer-side"
-  echo "stale gemini body" > "$root/consumer-side/demo.md"
-  ln -s "$root/consumer-side/demo.md" "$root/.gemini/agents/demo.md"
-
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json" --target gemini
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"migrating legacy gemini symlink to hard link"* ]]
-  # TD-208: after migration, target is a hard link (not a symlink) sharing
-  # inode with harness.gemini.md.
-  assert_gemini_hardlink "$root/.gemini/agents/demo.md" \
-                         "$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-}
-
-@test "TD-208: gemini AGENT drift DRIFTED (legacy symlink — any symlink is drift under hard-link primitive)" {
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  # TD-434 (2026-08-31): compile FIRST so the loadout harness.gemini.md
-  # exists. Without it the guard early-returns on the absent-loadout branch
-  # ("[absent in loadout]") and the symlink branch under test is UNREACHABLE —
-  # this test asserted that branch's text vacuously for its whole life
-  # (non-final bare [[ ]], TD-341's class; armed ubuntu bats 1.10 failed it,
-  # run 33404539413). Hence the `|| return 1` arms below.
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json" --target gemini
-  [ "$status" -eq 0 ] || return 1
-  # Now replace the compiled hard link with a symlink pointing OUTSIDE the
-  # loadout — simulates pre-TD-208 legacy state. Under TD-208, ANY symbolic
-  # link at the gemini target is DRIFTED (the primitive is hard link; Gemini
-  # loader does not follow symlinks). The non-loadout-anchored detail is
-  # irrelevant — even a loadout-anchored symlink would be drift.
-  mkdir -p "$root/consumer-side"
-  echo "stale" > "$root/consumer-side/demo.md"
-  rm "$root/.gemini/agents/demo.md"
-  ln -s "$root/consumer-side/demo.md" "$root/.gemini/agents/demo.md"
-
-  run bash "$GUARD" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json"
-  echo "status=$status output: $output" >&2
-  [ "$status" -eq 1 ] || return 1
-  [[ "$output" == *"[demo/gemini] DRIFTED"* ]] || return 1
-  [[ "$output" == *"symbolic link"* ]] || return 1
-  [[ "$output" == *"legacy pre-TD-208 emit"* ]] || return 1
-  [[ "$output" == *"igris harness compile"* ]] || return 1
-}
-
-# TD-208 supersedes the FR-152 "gemini real-file target refuses-to-clobber"
-# contract. Under TD-208 the gemini emit primitive IS a hard link (a real
-# non-symlink file), so refusing to clobber any real file at $target would
-# make Gemini refuse to overwrite its own output. The new contract: the
-# compile pipeline OWNS the gemini target path; re-emit is idempotent.
-# Operator-replaced state is surfaced at drift-check time via the DRIFT-WARN
-# verdict (see TD-208 drift tests below).
-
-@test "TD-208: atomic re-vendor + recompile re-establishes the gemini hard link" {
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json" --target gemini
-  [ "$status" -eq 0 ]
-  local loadout_path="$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-  local first_inode
-  first_inode=$(file_inode "$loadout_path")
-  # Hard link established after first compile.
-  assert_gemini_hardlink "$root/.gemini/agents/demo.md" "$loadout_path"
-
-  # Simulate atomic re-vendor by rewriting the canonical body. This forces
-  # assemble_agent_harness_into_loadout to mv-replace the harness.gemini.md
-  # with a NEW inode at the next compile — the OLD hard link in
-  # ~/.gemini/agents/ now points at the orphaned old inode and must be
-  # re-emitted against the new one.
-  cat > "$IGRIS_BRAIN_DIR/loadout/agents/demo/system-prompt-v1.0.md" <<'EOF'
-# demo AGENT (re-vendored body)
-
-Modified body to force a new inode at next compile.
-EOF
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json" --target gemini
-  [ "$status" -eq 0 ]
-  local second_inode
-  second_inode=$(file_inode "$loadout_path")
-  [ "$first_inode" != "$second_inode" ]
-  # Hard link re-established against the new inode.
-  assert_gemini_hardlink "$root/.gemini/agents/demo.md" "$loadout_path"
-}
-
-@test "TD-208: drift verifier MATCH for hard-linked gemini target" {
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  bash "$COMPILE" --project-root "$root" \
-                  --manifest "$root/harness-manifest.json" --target gemini
-
-  run bash "$GUARD" --project-root "$root" \
-                    --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"[demo/gemini] MATCH"* ]]
-  [[ "$output" == *"hard link"* ]]
-  [[ "$output" == *"nlink"* ]]
-}
-
-@test "TD-208: drift verifier DRIFT-WARN when hard link replaced by cp copy" {
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  bash "$COMPILE" --project-root "$root" \
-                  --manifest "$root/harness-manifest.json" --target gemini
-  local target="$root/.gemini/agents/demo.md"
-  local loadout_path="$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-  # Replace hard link with a real-file copy (operator manually `cp`'d).
-  rm "$target"
-  cp "$loadout_path" "$target"
-  # Sanity: byte content matches but inodes diverge.
-  [ "$(file_md5 "$target")" = "$(file_md5 "$loadout_path")" ]
-  [ "$(file_inode "$target")" != "$(file_inode "$loadout_path")" ]
-
-  run bash "$GUARD" --project-root "$root" \
-                    --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"[demo/gemini] DRIFT-WARN"* ]]
-  [[ "$output" == *"real-file copy"* ]]
-  [[ "$output" == *"igris harness compile"* ]]
-}
-
-@test "TD-208: drift verifier DRIFTED when content differs AND inode mismatches" {
-  # L-29 coverage guard: pin the hard-DRIFTED verdict path (verdict #5 in
-  # verify_gemini_agent_hardlink_drift) — operator both replaced the hard
-  # link with a copy AND modified the content. Distinct from the DRIFT-WARN
-  # path which requires byte-equality.
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  bash "$COMPILE" --project-root "$root" \
-                  --manifest "$root/harness-manifest.json" --target gemini
-  local target="$root/.gemini/agents/demo.md"
-  local loadout_path="$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-  # Replace hard link with a different-content real file.
-  rm "$target"
-  cat > "$target" <<'EOF'
-# DEMO (operator hand-edited; content diverged from loadout)
-EOF
-  # Sanity: content differs AND inodes diverge.
-  [ "$(file_md5 "$target")" != "$(file_md5 "$loadout_path")" ]
-  [ "$(file_inode "$target")" != "$(file_inode "$loadout_path")" ]
-
-  run bash "$GUARD" --project-root "$root" \
-                    --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"[demo/gemini] DRIFTED"* ]]
-  [[ "$output" == *"content differs"* ]]
-  [[ "$output" == *"igris harness compile"* ]]
+  o_dir="$(dirname "$o_resolved")"
+  [ "$c_dir" = "$o_dir" ]
 }
 
 @test "FR-159: codex AGENT compile via TS assembleCodexHarness path emits 3-key TOML + drift MATCH" {
@@ -1229,219 +975,12 @@ EOF
   [ "$first_resolved" = "$second_resolved" ]
 }
 
-@test "FR-158/TD-208: gemini AGENT compile produces own harness.gemini.md (auto-translate path)" {
-  # FR-158 retry 1: a gemini target compiles against a frontmatter.claude.md
-  # sidecar (no frontmatter.gemini.md). The bash compile-side fallback
-  # auto-translates Claude-shape → Gemini-shape (mirror of TS
-  # `assembleGeminiHarness`): `kind: local` is injected and Claude tool names
-  # are translated via the 9-mapping table. TD-208: gemini target is a HARD
-  # LINK to the gemini-shape file (inode equality instead of realpath).
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json" --target gemini
-  [ "$status" -eq 0 ]
-  # The new per-harness derived output exists.
-  [ -f "$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md" ]
-  # TD-208: target is a hard link to the gemini-shape file.
-  assert_gemini_hardlink "$root/.gemini/agents/demo.md" \
-                         "$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-  # FR-158 retry 1: the bash compile auto-translates — `kind: local` is now
-  # injected even when only `frontmatter.claude.md` exists. This is the
-  # post-fix shape (pre-fix had verbatim Claude-shape with no `kind`).
-  grep -q "kind: local" "$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-  # Drift verdict MATCH against the new expected.
-  run bash "$GUARD" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"[demo/gemini] MATCH"* ]]
-}
-
-@test "FR-158: gemini AGENT compile uses frontmatter.gemini.md override when present" {
-  # FR-158 operator override: a frontmatter.gemini.md sidecar is honored
-  # verbatim (no auto-translate). The bash compile-side picks it up via the
-  # primary_sidecar lookup at $loadout_dir/frontmatter.gemini.md.
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  # Author an operator override at the loadout-side path the bash compile
-  # uses (build_fr152_agent_project seeds the loadout dir with the sidecar +
-  # body — we add the gemini override alongside).
-  cat > "$IGRIS_BRAIN_DIR/loadout/agents/demo/frontmatter.gemini.md" <<'EOF'
----
-name: demo
-kind: local
-tools: [web_search]
-custom_gemini_marker: present
----
-EOF
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json" --target gemini
-  [ "$status" -eq 0 ]
-  # The Gemini harness reflects the operator override.
-  grep -q "kind: local" "$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-  grep -q "custom_gemini_marker: present" "$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-  grep -q "tools: \[web_search\]" "$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-}
-
-@test "FR-158 retry 1: bash compile auto-translates Claude-shape tools to Gemini-shape" {
-  # FR-158 retry 1 regression guard. Operator flow scenario:
-  #   1. Vendor an agent with `frontmatter.claude.md` carrying Claude-shape
-  #      `tools: Read` (no `kind:` field — the typical case for personal
-  #      agents authored against Claude semantics).
-  #   2. `igris harness compile` regenerates `harness.gemini.md`.
-  #   3. Post-compile, harness.gemini.md MUST carry Gemini-shape:
-  #        - `kind: local` injected (closes "Subagent not found" rejection)
-  #        - `tools: [read_file]` translated via CLAUDE_TO_GEMINI_TOOLS
-  # The pre-fix behavior (verbatim Claude-shape passthrough) silently
-  # clobbered the TS-produced Gemini harness back to broken-on-Gemini state
-  # after every `igris harness compile`. The live-machine evidence: the
-  # 3 content-pipeline agents in Gemini-shape after `igris loadout update`
-  # were re-broken on the next harness compile cycle.
-  local root="$TEST_TEMP_DIR/fr158_retry_xlate_$BATS_TEST_NUMBER"
-  local loadout_dir="$IGRIS_BRAIN_DIR/loadout/agents/xlate"
-  mkdir -p "$root/.gemini/agents" "$loadout_dir"
-  # Author a Claude-shape frontmatter sidecar with multiple tools shapes
-  # exercised (string, multiple tools — we use CSV here; flow-list path is
-  # covered by the operator-override test). model: must be DROPPED.
-  cat > "$loadout_dir/frontmatter.claude.md" <<'EOF'
----
-name: xlate
-description: FR-158 retry 1 — bash auto-translate guard
-tools: Read, Grep, Bash
-model: sonnet
-effort: high
-memory: project
----
-EOF
-  cat > "$loadout_dir/system-prompt-v1.0.md" <<'EOF'
-# XLATE
-
-Body for the bash auto-translate guard.
-EOF
-  cat > "$root/harness-manifest.json" <<EOF
-{ "version": 1, "agents": [ {
-  "name": "xlate", "layer": "personal",
-  "canonical": { "dir": "$loadout_dir", "versioned": true, "glob": "system-prompt-v*.md" },
-  "targets": [
-    { "type": "gemini", "path": ".gemini/agents/xlate.md" }
-  ] } ] }
-EOF
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 0 ]
-  # POST-FIX (FR-158 retry 1) — these assertions WOULD HAVE FAILED before
-  # the fix: bash compile was emitting verbatim Claude-shape frontmatter to
-  # harness.gemini.md, silently regressing Gemini's `invoke_agent`.
-  local gemini_harness="$IGRIS_BRAIN_DIR/loadout/agents/xlate/harness.gemini.md"
-  [ -f "$gemini_harness" ]
-  # 1. kind: local must be injected.
-  grep -q "^kind: local$" "$gemini_harness"
-  # 2. tools translated: Read → read_file, Grep → grep_search, Bash → run_shell_command.
-  grep -q "tools: \[read_file, grep_search, run_shell_command\]" "$gemini_harness"
-  # 3. model: dropped (Gemini uses defaults).
-  ! grep -q "^model:" "$gemini_harness"
-  # 3b. memory: dropped (TD-229 — Claude-only key; Gemini's strict subagent
-  #     schema rejects it with "Unrecognized key(s) in object: 'memory'",
-  #     which made the 7 core agents fail to load entirely on Gemini).
-  ! grep -q "^memory:" "$gemini_harness"
-  # 3c. effort: dropped (FR-277 — the tier map stamps `effort:` into the
-  #     Claude canonical; Gemini's strict schema would refuse the key).
-  ! grep -q "^effort:" "$gemini_harness" || return 1
-  # 4. description: + name: pass through verbatim.
-  grep -q "^name: xlate$" "$gemini_harness"
-  grep -q "^description: " "$gemini_harness"
-  # 5. The Claude-shape `tools: Read, Grep, Bash` MUST NOT survive — the
-  #    pre-fix bug was passthrough of this exact string.
-  ! grep -q "^tools: Read, Grep, Bash$" "$gemini_harness"
-  # Idempotency: re-running compile must NOT flip the shape.
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 0 ]
-  grep -q "^kind: local$" "$gemini_harness"
-  grep -q "tools: \[read_file, grep_search, run_shell_command\]" "$gemini_harness"
-}
-
-@test "TD-229: bash compile maps Edit→replace and DROPS mcp__ tool tokens (Gemini schema)" {
-  # TD-229 regression guard. The 7 core agents declare Claude tools that the
-  # FR-158 map either mis-translated or passed through verbatim, both of which
-  # Gemini rejects with "tools.N: Invalid tool name":
-  #   - `Edit` mapped to `edit_file` (not a Gemini built-in; the real tool is
-  #     `replace`). Blocked forger + sage from loading.
-  #   - `mcp__igris-brain__igris_error_lookup` passed through verbatim; Gemini's
-  #     schema rejects the double-underscore Claude MCP shape. Blocked mender.
-  # Post-fix: Edit → replace, and mcp__ tokens are dropped (MCP tools reach
-  # Gemini agents via mcp_servers, not the tools array).
-  local root="$TEST_TEMP_DIR/td229_xlate_$BATS_TEST_NUMBER"
-  local loadout_dir="$IGRIS_BRAIN_DIR/loadout/agents/td229"
-  mkdir -p "$root/.gemini/agents" "$loadout_dir"
-  cat > "$loadout_dir/frontmatter.claude.md" <<'EOF'
----
-name: td229
-description: TD-229 Edit-map + mcp-drop guard
-tools: Read, Edit, Bash, mcp__igris-brain__igris_error_lookup
----
-EOF
-  cat > "$loadout_dir/system-prompt-v1.0.md" <<'EOF'
-# TD229
-Body for the TD-229 guard.
-EOF
-  cat > "$root/harness-manifest.json" <<EOF
-{ "version": 1, "agents": [ {
-  "name": "td229", "layer": "personal",
-  "canonical": { "dir": "$loadout_dir", "versioned": true, "glob": "system-prompt-v*.md" },
-  "targets": [ { "type": "gemini", "path": ".gemini/agents/td229.md" } ] } ] }
-EOF
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 0 ]
-  local gemini_harness="$IGRIS_BRAIN_DIR/loadout/agents/td229/harness.gemini.md"
-  [ -f "$gemini_harness" ]
-  # Edit → replace (NOT edit_file); Read → read_file; Bash → run_shell_command;
-  # the mcp__ token is dropped entirely.
-  grep -q "tools: \[read_file, replace, run_shell_command\]" "$gemini_harness"
-  ! grep -q "edit_file" "$gemini_harness"
-  ! grep -q "mcp__" "$gemini_harness"
-}
-
-@test "FR-158 retry 1: bash compile respects operator-provided kind: in claude sidecar (no double-inject)" {
-  # Edge case — a Claude sidecar that ALREADY has `kind: local` (e.g., a
-  # cross-CLI author who put it there for any reason). The translator must
-  # not double-inject; the operator-provided line passes through.
-  local root="$TEST_TEMP_DIR/fr158_retry_kind_$BATS_TEST_NUMBER"
-  local loadout_dir="$IGRIS_BRAIN_DIR/loadout/agents/kindops"
-  mkdir -p "$root/.gemini/agents" "$loadout_dir"
-  cat > "$loadout_dir/frontmatter.claude.md" <<'EOF'
----
-name: kindops
-kind: local
-tools: Read
----
-EOF
-  cat > "$loadout_dir/system-prompt-v1.0.md" <<'EOF'
-# KINDOPS body
-EOF
-  cat > "$root/harness-manifest.json" <<EOF
-{ "version": 1, "agents": [ {
-  "name": "kindops", "layer": "personal",
-  "canonical": { "dir": "$loadout_dir", "versioned": true, "glob": "system-prompt-v*.md" },
-  "targets": [ { "type": "gemini", "path": ".gemini/agents/kindops.md" } ] } ] }
-EOF
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 0 ]
-  local gemini_harness="$IGRIS_BRAIN_DIR/loadout/agents/kindops/harness.gemini.md"
-  # `kind: local` appears EXACTLY ONCE.
-  local kind_count
-  kind_count=$(grep -c "^kind: local$" "$gemini_harness" || true)
-  [ "$kind_count" -eq 1 ]
-}
-
-@test "FR-158: drift on harness.claude.md does NOT flag harness.gemini.md (independent verdicts)" {
+@test "FR-158: drift on harness.claude.md does NOT flag harness.opencode.md (independent verdicts)" {
   # Per-harness derived outputs mean per-harness drift verdicts. Corrupt one;
   # the other stays MATCH.
   local root="$TEST_TEMP_DIR/fr158_indep_$BATS_TEST_NUMBER"
   local loadout_dir="$IGRIS_BRAIN_DIR/loadout/agents/indep"
-  mkdir -p "$root/.claude/agents" "$root/.gemini/agents" "$loadout_dir"
+  mkdir -p "$root/.claude/agents" "$root/.opencode/agent" "$loadout_dir"
   cat > "$loadout_dir/frontmatter.claude.md" <<'EOF'
 ---
 name: indep
@@ -1459,7 +998,7 @@ EOF
   "canonical": { "dir": "$loadout_dir", "versioned": true, "glob": "system-prompt-v*.md" },
   "targets": [
     { "type": "claude", "path": ".claude/agents/indep.md" },
-    { "type": "gemini", "path": ".gemini/agents/indep.md" }
+    { "type": "opencode", "path": ".opencode/agent/indep.md" }
   ] } ] }
 EOF
   run bash "$COMPILE" --project-root "$root" \
@@ -1474,7 +1013,7 @@ EOF
                       --manifest "$root/harness-manifest.json"
   [ "$status" -eq 1 ]
   [[ "$output" == *"[indep/claude] DRIFTED"* ]]
-  [[ "$output" == *"[indep/gemini] MATCH"* ]]
+  [[ "$output" == *"[indep/opencode] MATCH"* ]]
 }
 
 # ---------------------------------------------------------------------------
@@ -2466,11 +2005,11 @@ td389_run_hook() {
 #
 # Until TD-396 scripts/validate_harness_drift.sh discarded the guard's exit
 # status and classified only `MATCH|DRIFTED|MISSING` lines, so a guard that
-# exited 1 on DRIFT-WARN, SCHEMA-INVALID, PARITY — or on a failure with no
+# exited 1 on PARITY — or on a failure with no
 # verdict line at all — passed the commit gate. Every test below:
 #   * builds its repo through build_wrapper_repo / build_mcp_repo, which copy
 #     "${TD388_WRAPPER_SRC:-$WRAPPER}" (the red-first seam: point it at a
-#     frozen pre-fix wrapper and R1..R4, R1b, P1, C1, C2 go RED);
+#     frozen pre-fix wrapper and R3, R4, P1, C1, C2 go RED);
 #   * ARM-CHECKS the guard first (same fence, rc 1 + the class line), so the
 #     wrapper assertion is about the wrapper, on a MEASURED fixture shape;
 #   * runs through run_gate: HOME is ALWAYS an explicit sandbox (BR-106
@@ -2504,13 +2043,11 @@ gate_home() {
   echo "$home"
 }
 
-# add_home_gemini_target <root> <sandbox_home> [compile]
-# Declares forger -> gemini at the HOME-anchored ~/.gemini/agents/forger.md.
-# With `compile`, projects ONLY that target (agents surface, gemini) under the
-# sandbox HOME, so the hard link lands in the sandbox, never the real HOME.
-add_home_gemini_target() {
-  local root="$1" home="$2" mode="${3:-}"
-  python3 - "$root/harness-manifest.json" <<'PY'
+# add_home_codex_target <root>
+# Declares forger -> codex at the HOME-anchored ~/.codex/agents/forger.toml,
+# the shape of every core Codex agent target.
+add_home_codex_target() {
+  python3 - "$1/harness-manifest.json" <<'PY'
 import json
 import sys
 
@@ -2518,130 +2055,20 @@ path = sys.argv[1]
 with open(path, "r", encoding="utf-8") as fh:
     m = json.load(fh)
 m["agents"][0]["targets"].append(
-    {"type": "gemini", "path": "~/.gemini/agents/forger.md"}
+    {"type": "codex", "path": "~/.codex/agents/forger.toml"}
 )
 with open(path, "w", encoding="utf-8") as fh:
     json.dump(m, fh, indent=2)
 PY
-  if [ "$mode" = "compile" ]; then
-    env HOME="$home" IGRIS_BRAIN_DIR="$ISOLATED_BRAIN" IGRIS_CLI=false \
-      bash "$root/core/scripts/cli-adapters/compile_harnesses.sh" \
-        --project-root "$root" --manifest "$root/harness-manifest.json" \
-        --surface agents --target gemini >/dev/null || return 1
-    [ -f "$home/.gemini/agents/forger.md" ] || return 1
-  fi
-  return 0
 }
 
-# gemini_real_file_copy <home> — the live DRIFT-WARN shape: the hard link
-# replaced by a real-file copy of its loadout source (the TD-208 idiom).
-gemini_real_file_copy() {
-  local home="$1"
-  local target="$home/.gemini/agents/forger.md"
-  local loadout="$ISOLATED_BRAIN/loadout/agents/forger/harness.gemini.md"
-  rm "$target" || return 1
-  cp "$loadout" "$target" || return 1
-  [ "$(file_md5 "$target")" = "$(file_md5 "$loadout")" ] || return 1
-  [ "$(file_inode "$target")" != "$(file_inode "$loadout")" ] || return 1
-}
-
-@test "TD-396 R1: a home-path gemini DRIFT-WARN (real-file copy) is FATAL at the gate" {
-  local root home
-  root="$(build_wrapper_repo match)"
-  home="$(gate_home)"
-  [ -d "$home" ] || return 1
-  add_home_gemini_target "$root" "$home" compile || return 1
-  gemini_real_file_copy "$home" || return 1
-
-  # Arm check: the guard fails on exactly this class.
-  run_gate_guard "$root" "$home"
-  echo "guard status=$status" >&2; echo "$output" >&2
-  [ "$status" -eq 1 ] || return 1
-  [[ "$output" == *"[forger/gemini] DRIFT-WARN"* ]] || return 1
-  [[ "$output" == *"2 targets — 1 in sync, 1 drifted/missing"* ]] || return 1
-
-  run_gate "$root" "$home"
-  echo "wrapper status=$status" >&2; echo "$output" >&2
-  [ "$status" -eq 1 ] || return 1
-  [[ "$output" == *"[harness-drift] FATAL: 1 DRIFT-WARN"* ]] || return 1
-  printf '%s\n' "$output" | grep -F '[harness-drift]   [forger/gemini] DRIFT-WARN' >/dev/null || return 1
-  # Never downgraded: no NOTICE line of any kind.
-  if printf '%s\n' "$output" | grep 'NOTICE' >/dev/null; then return 1; fi
-}
-
-@test "TD-396 R1b: the DRIFT-WARN remedy the wrapper prints re-links that target alone" {
-  local root home remedy n
-  root="$(build_wrapper_repo match)"
-  home="$(gate_home)"
-  [ -d "$home" ] || return 1
-  add_home_gemini_target "$root" "$home" compile || return 1
-  gemini_real_file_copy "$home" || return 1
-
-  run_gate "$root" "$home"
-  echo "wrapper status=$status" >&2; echo "$output" >&2
-  [ "$status" -eq 1 ] || return 1
-  n="$(printf '%s\n' "$output" | grep -cF 'compile_harnesses.sh --project-root . --surface agents' || true)"
-  [ "$n" = "1" ] || { echo "expected ONE remedy line, got $n" >&2; return 1; }
-  remedy="$(printf '%s\n' "$output" | grep -F 'compile_harnesses.sh --project-root . --surface agents' \
-    | sed 's/^.*\(bash core\/scripts\/cli-adapters\/compile_harnesses\.sh .*\)$/\1/')"
-  echo "remedy: $remedy" >&2
-  [[ "$remedy" == "bash core/scripts/cli-adapters/compile_harnesses.sh "* ]] || return 1
-  [[ "$remedy" == *" --surface agents "* ]] || return 1
-  [[ "$remedy" == *" --target gemini "* ]] || return 1
-  [[ "$remedy" == *" --filter forger" ]] || return 1
-  # The wrapper also warns against the destructive full compile (TD-388).
-  [[ "$output" == *"Do NOT run a full \`igris harness compile\`"* ]] || return 1
-
-  # Run the printed command VERBATIM from the repo root, in the same fence.
-  run env HOME="$home" IGRIS_BRAIN_DIR="$ISOLATED_BRAIN" IGRIS_CLI=false \
-    bash -c "cd '$root' && $remedy"
-  echo "remedy status=$status" >&2; echo "$output" >&2
-  [ "$status" -eq 0 ] || return 1
-
-  run_gate_guard "$root" "$home"
-  [ "$status" -eq 0 ] || return 1
-  [[ "$output" == *"[forger/gemini] MATCH"* ]] || return 1
-  run_gate "$root" "$home"
-  [ "$status" -eq 0 ] || return 1
-  if printf '%s\n' "$output" | grep 'FATAL' >/dev/null; then return 1; fi
-}
-
-@test "TD-396 R2: a SCHEMA-INVALID gemini agent is FATAL at the gate" {
-  local root home loadout ino
-  root="$(build_wrapper_repo match)"
-  home="$(gate_home)"
-  [ -d "$home" ] || return 1
-  add_home_gemini_target "$root" "$home" compile || return 1
-  loadout="$ISOLATED_BRAIN/loadout/agents/forger/harness.gemini.md"
-  ino="$(file_inode "$loadout")"
-  # In-place truncating `>` rewrite (the TD-230 idiom): the inode is kept, so
-  # the hard link and the drift verdict stay MATCH and only the schema fails.
-  cat > "$loadout" <<'GEM'
----
-name: forger
-description: synthetic canonical for the wrapper test
-kind: local
-memory: project
----
-
-# FORGER (synthetic)
-
-Canonical body the harness must match.
-GEM
-  [ "$(file_inode "$loadout")" = "$ino" ] || return 1
-
-  run_gate_guard "$root" "$home"
-  echo "guard status=$status" >&2; echo "$output" >&2
-  [ "$status" -eq 1 ] || return 1
-  [[ "$output" == *"[forger/gemini] MATCH"* ]] || return 1
-  [[ "$output" == *"[forger/gemini] SCHEMA-INVALID"* ]] || return 1
-  [[ "$output" == *"1 schema-invalid target(s)"* ]] || return 1
-
-  run_gate "$root" "$home"
-  echo "wrapper status=$status" >&2; echo "$output" >&2
-  [ "$status" -eq 1 ] || return 1
-  [[ "$output" == *"[harness-drift] FATAL: 1 SCHEMA-INVALID"* ]] || return 1
-  printf '%s\n' "$output" | grep -F '[harness-drift]   [forger/gemini] SCHEMA-INVALID' >/dev/null || return 1
+# compile_home_codex <root> <sandbox_home> — projects ONLY the codex agent
+# target under the sandbox HOME, so the link never lands in the real HOME.
+compile_home_codex() {
+  env HOME="$2" IGRIS_BRAIN_DIR="$ISOLATED_BRAIN" IGRIS_CLI=false \
+    bash "$1/core/scripts/cli-adapters/compile_harnesses.sh" \
+      --project-root "$1" --manifest "$1/harness-manifest.json" \
+      --surface agents --target codex
 }
 
 @test "TD-396 R3: a guard failure with no verdict line (schema-invalid manifest) is FATAL" {
@@ -2682,9 +2109,9 @@ PY
   root="$(build_wrapper_repo match)"
   home="$(gate_home)"
   [ -d "$home" ] || return 1
-  # (1) The NOTICE shape of the FR-138 scoping test: a home-anchored gemini
+  # (1) The NOTICE shape of the FR-138 scoping test: a home-anchored codex
   #     target never projected into the sandbox HOME -> MISSING -> NOTICE.
-  add_home_gemini_target "$root" "$home" || return 1
+  add_home_codex_target "$root" || return 1
   # (2) A failure with NO verdict line: the skills-delegate re-check. The
   #     copied-adapters repo cannot reach that arm (measured: no core skills
   #     block without surfaces-manifest.json), so the core surfaces file is
@@ -2696,7 +2123,7 @@ PY
   run_gate_guard "$root" "$home"
   echo "guard status=$status" >&2; echo "$output" >&2
   [ "$status" -eq 1 ] || return 1
-  [[ "$output" == *"[forger/gemini] MISSING"* ]] || return 1
+  [[ "$output" == *"[forger/codex] MISSING"* ]] || return 1
   [[ "$output" == *"DRIFT skills (delegate)"*"failed (exit 1)"* ]] || return 1
   [[ "$output" == *"2 drifted/missing"* ]] || return 1
 
@@ -2711,14 +2138,14 @@ PY
 }
 
 # build_parity_repo <slug> — build_mcp_repo plus a `harnesses` block (claude +
-# gemini, both mcp.projected, NO `grant` so the grant arm stays out) and a
+# opencode, both mcp.projected, NO `grant` so the grant arm stays out) and a
 # second MCP block `td451-extra` targeting claude only: the FR-217 M4 parity
-# arm flags `[mcp/td451-extra/gemini] PARITY`. A non-fixture name, so BR-099's
+# arm flags `[mcp/td451-extra/opencode] PARITY`. A non-fixture name, so BR-099's
 # fixture arm stays out of it. The fixture manifest IS the descriptor here
 # (resolve_harness_descriptor_path finds <root>/harness-manifest.json).
-# Sets TD451_ROOT, TD451_CCFG, TD451_GCFG.
+# Sets TD451_ROOT, TD451_CCFG, TD451_OCFG.
 build_parity_repo() {
-  local root ccfg gcfg
+  local root ccfg ocfg
   root="$(build_mcp_repo "$1")"
   [ -d "$root" ] || return 1
   python3 - "$root/harness-manifest.json" <<'PY'
@@ -2732,13 +2159,13 @@ m["harnesses"] = {
     "claude": {"mcp": {"projected": True, "config_path": "~/.claude.json",
                        "format": "json", "map_key": "mcpServers",
                        "entry_shape": "claude"}},
-    "gemini": {"mcp": {"projected": True, "config_path": "~/.gemini/settings.json",
-                       "format": "json", "map_key": "mcpServers",
-                       "entry_shape": "gemini"}},
+    "opencode": {"mcp": {"projected": True, "config_path": "~/.config/opencode/opencode.json",
+                         "format": "json", "map_key": "mcp",
+                         "entry_shape": "opencode"}},
 }
 servers = m["surfaces"]["mcp_servers"]
 servers[0]["targets"] = [{"type": "claude", "method": "merge"},
-                         {"type": "gemini", "method": "merge"}]
+                         {"type": "opencode", "method": "merge"}]
 servers.append({
     "name": "td451-extra",
     "canonical": {"command": "node", "args": ["/td451/extra.js"], "env": {}},
@@ -2748,26 +2175,26 @@ with open(path, "w", encoding="utf-8") as fh:
     json.dump(m, fh, indent=2)
 PY
   ccfg="$TEST_TEMP_DIR/td451_claude_$BATS_TEST_NUMBER.json"
-  gcfg="$TEST_TEMP_DIR/td451_gemini_$BATS_TEST_NUMBER.json"
+  ocfg="$TEST_TEMP_DIR/td451_opencode_$BATS_TEST_NUMBER.json"
   write_mcp_config "$ccfg" "$TD388_CANON_ARG"
-  python3 - "$ccfg" "$gcfg" "$TD388_CANON_ARG" <<'PY'
+  python3 - "$ccfg" "$ocfg" "$TD388_CANON_ARG" <<'PY'
 import json
 import sys
 
-ccfg, gcfg, canon = sys.argv[1], sys.argv[2], sys.argv[3]
+ccfg, ocfg, canon = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(ccfg, "r", encoding="utf-8") as fh:
     c = json.load(fh)
 c["mcpServers"]["td451-extra"] = {"type": "stdio", "command": "node",
                                   "args": ["/td451/extra.js"], "env": {}}
 with open(ccfg, "w", encoding="utf-8") as fh:
     json.dump(c, fh)
-with open(gcfg, "w", encoding="utf-8") as fh:
-    json.dump({"mcpServers": {"igris-brain": {"command": "node",
-                                              "args": [canon], "env": {}}}}, fh)
+with open(ocfg, "w", encoding="utf-8") as fh:
+    json.dump({"mcp": {"igris-brain": {"type": "local", "command": ["node", canon],
+                                       "enabled": True, "environment": {}}}}, fh)
 PY
   TD451_ROOT="$root"
   TD451_CCFG="$ccfg"
-  TD451_GCFG="$gcfg"
+  TD451_OCFG="$ocfg"
   return 0
 }
 
@@ -2781,20 +2208,20 @@ PY
   [ -d "$home" ] || return 1
 
   run_gate_guard "$root" "$home" \
-    IGRIS_MCP_CLAUDE_CONFIG="$TD451_CCFG" IGRIS_MCP_GEMINI_CONFIG="$TD451_GCFG"
+    IGRIS_MCP_CLAUDE_CONFIG="$TD451_CCFG" IGRIS_MCP_OPENCODE_CONFIG="$TD451_OCFG"
   echo "guard status=$status" >&2; echo "$output" >&2
   [ "$status" -eq 1 ] || return 1
-  [[ "$output" == *"[mcp/igris-brain/gemini] MATCH"* ]] || return 1
-  [[ "$output" == *"[mcp/td451-extra/gemini] PARITY"* ]] || return 1
+  [[ "$output" == *"[mcp/igris-brain/opencode] MATCH"* ]] || return 1
+  [[ "$output" == *"[mcp/td451-extra/opencode] PARITY"* ]] || return 1
   [[ "$output" == *"1 parity violation(s)"* ]] || return 1
   [[ "$output" == *" 0 drifted/missing"* ]] || return 1
 
   run_gate "$root" "$home" \
-    IGRIS_MCP_CLAUDE_CONFIG="$TD451_CCFG" IGRIS_MCP_GEMINI_CONFIG="$TD451_GCFG"
+    IGRIS_MCP_CLAUDE_CONFIG="$TD451_CCFG" IGRIS_MCP_OPENCODE_CONFIG="$TD451_OCFG"
   echo "wrapper status=$status" >&2; echo "$output" >&2
   [ "$status" -eq 1 ] || return 1
   [[ "$output" == *"[harness-drift] FATAL: 1 PARITY"* ]] || return 1
-  printf '%s\n' "$output" | grep -F '[harness-drift]   [mcp/td451-extra/gemini] PARITY' >/dev/null || return 1
+  printf '%s\n' "$output" | grep -F '[harness-drift]   [mcp/td451-extra/opencode] PARITY' >/dev/null || return 1
   # Never routed through the TD-388 exemption (line-scoped).
   if printf '%s\n' "$output" | grep 'WORKTREE NOTICE' >/dev/null; then return 1; fi
   # The premise held for the whole run: the sibling was live.
@@ -2847,51 +2274,10 @@ td188_mutant() {
 }
 
 # ---------------------------------------------------------------------------
-# FR-277: model tiers. TD3 — Gemini drops the `effort` key the tier map stamps
-# into a Claude canonical (no SCHEMA-INVALID on a fresh compile), and an
-# in-place re-add of `effort:` to the loadout file IS SCHEMA-INVALID. The
-# wrapper pin — a hand-edited stamped `model:` line is `[forger/model-tier]
-# DRIFTED`, which the commit-gate wrapper treats as FATAL (exit 1); the
-# all-MATCH twin exits 0.
+# FR-277: model tiers. The wrapper pin — a hand-edited stamped `model:` line is
+# `[forger/model-tier] DRIFTED`, which the commit-gate wrapper treats as FATAL
+# (exit 1); the all-MATCH twin exits 0.
 # ---------------------------------------------------------------------------
-
-@test "FR-277 TD3: gemini drops a canonical's effort: key; an in-place effort: re-add is SCHEMA-INVALID" {
-  local root
-  root="$(build_fr152_agent_project demo gemini)"
-  cat > "$IGRIS_BRAIN_DIR/loadout/agents/demo/frontmatter.claude.md" <<'EOF2'
----
-name: demo
-description: FR-152 split-shape canonical for gemini
-model: sonnet
-effort: high
----
-EOF2
-  run bash "$COMPILE" --project-root "$root" \
-                      --manifest "$root/harness-manifest.json" --target gemini
-  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  local loadout_gemini="$IGRIS_BRAIN_DIR/loadout/agents/demo/harness.gemini.md"
-  ! grep -qE '^(effort|model):' "$loadout_gemini" || { cat "$loadout_gemini"; return 1; }
-  run bash "$GUARD" --project-root "$root" --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [[ "$output" != *"SCHEMA-INVALID"* ]] || { echo "$output"; return 1; }
-  # Planted: an in-place (inode-preserving) re-add of the key.
-  cat > "$loadout_gemini" <<'EOF2'
----
-name: demo
-description: FR-152 split-shape canonical for gemini
-effort: high
-kind: local
----
-
-# demo AGENT
-
-FR-152 body from the FR-151 split-shape sidecar.
-EOF2
-  run bash "$GUARD" --project-root "$root" --manifest "$root/harness-manifest.json"
-  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
-  [[ "$output" == *"[demo/gemini] SCHEMA-INVALID"* ]] || { echo "$output"; return 1; }
-  [[ "$output" == *"unrecognized key(s): effort"* ]] || { echo "$output"; return 1; }
-}
 
 # fr277_tier_wrapper_repo — build_wrapper_repo match plus a model tier map
 # giving forger a role, compiled so the canonical carries the stamp.
@@ -2934,4 +2320,108 @@ PY
   [ "$status" -eq 1 ] || { echo "$output"; return 1; }
   [[ "$output" == *"[forger/model-tier] DRIFTED"* ]] || { echo "$output"; return 1; }
   [[ "$output" == *"FATAL"* ]] || { echo "$output"; return 1; }
+}
+
+# ---------------------------------------------------------------------------
+# TD-504: a personal overlay from an older Igris may still name gemini. Compile
+# and check skip those targets with one NOTE, and never write the overlay.
+# ---------------------------------------------------------------------------
+
+@test "TD-504 T4: gemini targets in a personal overlay are skipped with one NOTE by compile and by check" {
+  local root home overlay before script
+  root="$(build_wrapper_repo match)"
+  home="$(gate_home)"
+  overlay="$ISOLATED_BRAIN/loadout/harness-manifest.personal.json"
+  mkdir -p "$ISOLATED_BRAIN/loadout/agents/older" "$BATS_TEST_TMPDIR/tmp"
+  printf -- '---\nname: older\ndescription: d\n---\nbody\n' > "$ISOLATED_BRAIN/loadout/agents/older/older.md"
+  cat > "$overlay" <<EOF
+{ "version": 1,
+  "agents": [ { "name": "older", "layer": "personal",
+    "canonical": { "dir": "$ISOLATED_BRAIN/loadout/agents/older", "file": "older.md", "versioned": false },
+    "targets": [ { "type": "gemini", "path": "~/.gemini/agents/older.md" },
+                 { "type": "claude", "path": "~/.claude/agents/older.md" } ] },
+              { "name": "retired-only", "layer": "personal",
+    "canonical": { "dir": "$ISOLATED_BRAIN/loadout/agents/older", "file": "older.md", "versioned": false },
+    "targets": [ { "type": "gemini", "path": "~/.gemini/agents/retired-only.md" } ] } ],
+  "surfaces": { "mcp_servers": [ { "name": "older-mcp", "layer": "personal",
+    "canonical": { "command": "node" },
+    "targets": [ { "type": "gemini", "method": "merge" } ] } ] } }
+EOF
+  before="$(file_md5 "$overlay")"
+  [ -n "$before" ] || return 1
+  for script in compile_harnesses.sh check_harness_drift.sh; do
+    run env HOME="$home" IGRIS_BRAIN_DIR="$ISOLATED_BRAIN" IGRIS_CLI=false TMPDIR="$BATS_TEST_TMPDIR/tmp" \
+      bash "$root/core/scripts/cli-adapters/$script" --project-root "$root"
+    echo "$script status=$status output: $output" >&2
+    [ "$status" -eq 0 ] || return 1
+    [ "$(printf '%s\n' "$output" | grep -c '^NOTE  Gemini CLI is no longer supported')" -eq 1 ] || return 1
+    [[ "$output" == *"skipped 3 'gemini' target(s) in $overlay"* ]] || return 1
+    [[ "$output" != *"retired-only"* ]] || return 1
+    # The stripped copy of the overlay is gone.
+    [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmp")" ] || { ls -A "$BATS_TEST_TMPDIR/tmp" >&2; return 1; }
+    [ "$(printf '%s\n' "$output" | grep -c 'gemini')" -eq 1 ] || return 1
+  done
+  # The other target of the same agent is still projected.
+  [ -L "$home/.claude/agents/older.md" ] || return 1
+  [ ! -e "$home/.gemini" ] || return 1
+  [ "$(file_md5 "$overlay")" = "$before" ] || return 1
+}
+
+# ---------------------------------------------------------------------------
+# TD-385: the core Codex agents are HOME-anchored, and the check compares only
+# the link.
+# ---------------------------------------------------------------------------
+
+@test "TD-385 T10: a regular file at a home codex path is refused; moved away it is a NOTICE; compiled it is a MATCH" {
+  local root home target
+  root="$(build_wrapper_repo match)"
+  home="$(gate_home)"
+  add_home_codex_target "$root" || return 1
+  target="$home/.codex/agents/forger.toml"
+  mkdir -p "$home/.codex/agents"
+  echo 'name = "my own file"' > "$target"
+
+  run_gate "$root" "$home"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"[forger/codex] DRIFTED"* ]] || { echo "$output"; return 1; }
+  run compile_home_codex "$root" "$home"
+  [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+  [ ! -L "$target" ] || return 1
+  [ "$(cat "$target")" = 'name = "my own file"' ] || return 1
+
+  mv "$target" "$home/moved.toml"
+  run_gate "$root" "$home"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"[forger/codex] MISSING"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"NOTICE: 1 out-of-scope"* ]] || { echo "$output"; return 1; }
+
+  run compile_home_codex "$root" "$home"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run_gate "$root" "$home"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"[forger/codex] MATCH"* ]] || { echo "$output"; return 1; }
+}
+
+@test "TD-385 T11: an edited canonical is still MATCH, and the command in harness-drift.md reports it stale" {
+  local root home cmd
+  root="$(build_wrapper_repo match)"
+  home="$(gate_home)"
+  add_home_codex_target "$root" || return 1
+  # The documented command reads ~/.igris, so the loadout must be there.
+  ISOLATED_BRAIN="$home/.igris"
+  mkdir -p "$ISOLATED_BRAIN"
+  compile_home_codex "$root" "$home" || return 1
+  # The command under test is the one the doc prints.
+  cmd="$TEST_TEMP_DIR/measure_$BATS_TEST_NUMBER.sh"
+  sed -n '/^t="$(mktemp -d)"$/,/^done$/p' "$IGRIS_ROOT/core/enforcement/harness-drift.md" > "$cmd"
+  [ "$(grep -c 'cmp -s' "$cmd")" -eq 1 ] || { cat "$cmd"; return 1; }
+
+  run env HOME="$home" TMPDIR="$TEST_TEMP_DIR" bash -c "cd '$root' && bash '$cmd'"
+  [[ "$output" == *"forger current"* ]] || { echo "$output"; return 1; }
+
+  echo 'one more rule' >> "$root/canon/forger.md"
+  run_gate_guard "$root" "$home"
+  [[ "$output" == *"[forger/codex] MATCH"* ]] || { echo "$output"; return 1; }
+  run env HOME="$home" TMPDIR="$TEST_TEMP_DIR" bash -c "cd '$root' && bash '$cmd'"
+  [[ "$output" == *"forger stale"* ]] || { echo "$output"; return 1; }
 }

@@ -20,12 +20,12 @@
  *     that reaches it must set `IGRIS_BRAIN_DIR` **or** move `HOME` (moving
  *     HOME relocates the fallback too, so it is strictly stronger).
  *
- *   Tier H (home).   Twelve builders are `homedir()`-only and NO env var
- *     reaches them — `claudeJsonPath`, `geminiSettingsPath`,
+ *   Tier H (home).   Ten builders are `homedir()`-only and NO env var
+ *     reaches them — `claudeJsonPath`,
  *     `geminiMcpConfigPath`, `geminiHooksPath`, `antigravitySkillsDir`,
  *     `agentsSkillsDir`, `codexConfigPath`, `opencodeConfigPath`,
  *     `claudeSettingsPath`, `antigravitySettingsPath`,
- *     `geminiTrustedFoldersPath`, `expandTilde`. A test that reaches one of
+ *     `expandTilde`. A test that reaches one of
  *     these MUST move `HOME`. This tier is why a file can carry a healthy
  *     `IGRIS_BRAIN_DIR` count and still be exposed — TD-456's finding,
  *     restated for vitest.

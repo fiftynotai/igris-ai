@@ -82,7 +82,6 @@ import {
   claudeUserSettingsPath,
   codexConfigTomlPath,
   configJsonPath,
-  geminiSettingsPath,
   installSourcePath,
   opencodeConfigPath,
   secretsEnvPath,
@@ -824,7 +823,6 @@ export async function runInit(opts: InitOptions): Promise<number> {
       "merge canonical Igris hooks block + attribution default (global)",
     );
     dry.wouldWriteFile(claudeJsonPath(), "register igris-brain MCP (Claude)");
-    dry.wouldWriteFile(geminiSettingsPath(), "register igris-brain MCP (Gemini)");
     dry.wouldWriteFile(codexConfigTomlPath(), "register igris-brain MCP (Codex)");
     dry.wouldWriteFile(opencodeConfigPath(), "register igris-brain MCP (OpenCode)");
     dry.wouldWriteFile(
@@ -917,7 +915,7 @@ export async function runInit(opts: InitOptions): Promise<number> {
 
       // --- 13c. Antigravity brief-first hooks (FR-181) ------------------
       // Config-merge the PreToolUse + PostToolUse groups into
-      // ~/.gemini/config/hooks.json (the gemini-cli trigger path) → the
+      // ~/.gemini/config/hooks.json (its trigger path) → the
       // bridge scripts. Preserves any pre-existing hooks; never throws.
       const hooks = installAntigravityHooks();
       if (hooks.outcome === "failed") {

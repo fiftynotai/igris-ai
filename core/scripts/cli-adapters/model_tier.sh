@@ -31,15 +31,16 @@
 # Limits, named:
 #   - Jev's one-step escalation rule is FR-281's, not this script's: an
 #     override may name any heavier tier.
-#   - Best-effort harnesses (OpenCode, Antigravity, Cursor, Gemini) have no
+#   - Best-effort harnesses (OpenCode, Antigravity, Cursor) have no
 #     tier column: --harness <one of them> is a usage error (exit 2).
 #
 # Exit codes:
 #   resolve: 0 ok; 1 REFUSED (stderr); 2 usage, or an unknown agent, tier,
 #            effort or harness; 3 no map, or an invalid map.
 #   review:  0 PASS; 1 EQUAL (on a provider whose tiers compile projects —
-#            anthropic until TD-385); 2 usage; 3 UNKNOWN (never a pass);
-#            4 NO_REVIEW; 5 unreadable DB; 6 EQUAL_UNPROJECTED.
+#            anthropic); 2 usage; 3 UNKNOWN (never a pass);
+#            4 NO_REVIEW; 5 unreadable DB; 6 EQUAL_UNPROJECTED (equal, but
+#            Igris writes no model into this provider's agent files).
 #
 # Dependencies: python3, _common.sh beside this file. bash 3.2 (commit-msg
 #   runs it under /bin/bash).

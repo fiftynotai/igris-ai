@@ -371,7 +371,7 @@ set -e
 #      The contiguous-run variant is the interesting one, and it is the one that
 #      cannot ship. Its 9 false positives are not noise that a tighter regex
 #      removes: the stale roster and the CORRECT roster are THE SAME FOUR TOKENS.
-#      `{claude,codex,gemini,opencode}` is a stale `mcpTargetTypes()` (six) in
+#      `{claude,codex,gemini,opencode}` was a stale `mcpTargetTypes()` (six) in
 #      loadout.ts and a correct `agentTargetTypes()` (four) in harness.ts,
 #      index.ts, add.ts, add-orchestrate.ts and the compile adapter's README —
 #      whose valid set compile_harnesses.sh already DERIVES from
@@ -395,6 +395,10 @@ set -e
 #      allowlist, and flag the paragraph explaining why it was declined. Arm 2's
 #      wrapper unit reports 0 over the same repaired tree. That is what decided
 #      it.
+#
+#      RE-MEASURED at TD-504, over 232 files, after `gemini` left the roster:
+#      N=4 reports 0 and N=3 reports 2, both the correct hook-surface trio. The
+#      threshold stays 4, which is now the roster minus one.
 #
 #      So these remain invisible, and were fixed BY HAND in round 6 rather than
 #      by a pattern: init.ts's "ALL supported harnesses (Claude, Gemini, Codex,
@@ -534,6 +538,15 @@ set -e
 #      `cursor` appears ZERO times in that bash adapter and a cursor column would
 #      make the table false.
 #
+#      RE-MEASURED AT TD-504: THE THRESHOLD IS NOW 4. The roster has five
+#      members, so a run of five omits nobody and N=5 could never report. The
+#      numbers above are the six-member measurement, kept as history. Over 232
+#      files, N=4 reported ONE line: README.md's "proven end-to-end across four
+#      tools", a correct evidence claim. It now reads "and also Antigravity",
+#      which breaks the run, and N=4 reports 0. N=3 reports 21 lines, most of
+#      them correct per-surface subsets. The declared subsets are now 3, 3, 3, 4
+#      and 5 in the table's order, so 4 still sits ON `mcp.projected`.
+#
 #  11. THE ANAPHORIC COUNT — A NOTATION NO ARM CAN SEE, MEASURED AND DECLINED,
 #      WITH ALL THREE OF ITS LIVE INSTANCES FIXED BY HAND. The count is written
 #      but the NOUN IS ELIDED, referred back to instead: "the other <N>", "the
@@ -667,14 +680,9 @@ set -e
 #                     bats twin proves the arm is a CHOICE and not an accident.
 #   TIER_DISPLAY_MIN  ARM 3's threshold: the minimum number of DISTINCT harness
 #                     DISPLAY NAMES a contiguous prose run must name before it is
-#                     reported (default: 5 — see limit #10, which MEASURES it:
-#                     N=5 reports 0 over this corpus and N=4 reports 5, all five
-#                     of them correct. The ground is EMPIRICAL, not structural.
-#                     For a round this line said that 4
-#                     "collides with correct per-surface prose by construction",
-#                     the claim limit #10 refutes — quoted on ONE line so the
-#                     concept sweep finds this site and reads it as a
-#                     RETRACTION rather than missing it on a wrap).
+#                     reported (default: 4 — see limit #10, which MEASURES it:
+#                     with a five-member roster N=5 can never report; N=4
+#                     reports 0 over this corpus. It was 5 until TD-504.)
 #                     `0` turns arm 3 off entirely, same posture as arm 2.
 # Exit codes:
 #   0 - NO arm reported: no hand-written harness count, no hardcoded roster
@@ -789,7 +797,7 @@ COUNT_PATTERN="(^|[^[:alnum:]])($COUNT_WORDS)$COUNT_TAIL|(^|[^[:alnum:]-])[0-9]+
 # --- ARM 2: the ROSTER GRAMMAR pattern ----------------------------------------
 # A NUMERAL-FREE sub-class no count pattern can ever reach: a value grammar that
 # spells the roster out — `--harness <claude|codex|gemini|opencode>` — while the
-# validator four lines below it accepts mcpTargetTypes(), which is six. There is
+# validator four lines below it accepted mcpTargetTypes(), then six. There is
 # no number on the line, so arm 1 is structurally blind to it.
 #
 # The unit is a CLI VALUE-GRAMMAR WRAPPER (`<a|b|c|d>` or `{a,b,c,d}`) and NOT
@@ -811,14 +819,12 @@ TIER_ROSTER_MIN="${TIER_ROSTER_MIN-4}"
 # so neither arm can see it BY CONSTRUCTION, however either is tuned.
 #
 # The unit is a CONTIGUOUS DELIMITED RUN of display names, and the threshold is
-# 5 rather than arm 2's 4. Both were measured over the real corpus before being
-# chosen; limit #10 carries the table and the MEASUREMENT that justifies the
-# threshold — N=5 reports 0 hits over this corpus, N=4 reports 5 and all five are
-# correct. THE GROUND IS EMPIRICAL. This line asserted for a round that it was
-# "a property of the descriptor rather than a number that happened to work",
-# which limit #10 retracts: five sits ON a declared subset (`mcp.projected`, the
-# roster minus antigravity), not above one.
-TIER_DISPLAY_MIN="${TIER_DISPLAY_MIN-5}"
+# 4, one less than the roster (it was 5 until TD-504, when the roster had six
+# members). Both were measured over the real corpus; limit #10 carries the
+# numbers. THE GROUND IS EMPIRICAL: four sits ON a declared subset
+# (`mcp.projected`, the roster minus antigravity), not above one. Re-measure when
+# the roster changes: a threshold equal to the roster can never report.
+TIER_DISPLAY_MIN="${TIER_DISPLAY_MIN-4}"
 
 # --- Read the declared ROSTER (fail-open, loudly) -----------------------------
 # The IDS, not merely the length: arms 2 and 3 build their alternations from
@@ -828,9 +834,8 @@ TIER_DISPLAY_MIN="${TIER_DISPLAY_MIN-5}"
 #
 # READ AS `<id> <agent_id>` PAIRS, in ONE reader call, because arm 3 needs the
 # agent_id and a SECOND read is a second thing that can disagree with the first.
-# The agent_id is what makes the display name derivable: `claude-code` and
-# `gemini-cli` are the spellings prose renders as "Claude Code" and "Gemini
-# CLI", and no `display_name` field exists in the descriptor to read instead.
+# The agent_id is what makes the display name derivable: `claude-code` is
+# the spelling prose renders as "Claude Code", and no `display_name` field exists in the descriptor to read instead.
 # See limit #10.
 declared_pairs=""
 if command -v jq >/dev/null 2>&1; then
@@ -990,7 +995,7 @@ BEGIN {
   n = split(roster, ids, " ")
   alt = ""
   for (i = 1; i <= n; i++) alt = alt (alt == "" ? "" : "|") ids[i]
-  # An element may be quoted (a TS union type spells "claude" | "gemini") or
+  # An element may be quoted (a TS union type spells "claude" | "codex") or
   # backticked (markdown). Interval quantifiers are NOT used: the awk that ships
   # with macOS does not implement them, so the repetition is written out.
   el = "[\"`]?(" alt ")[\"`]?"
@@ -1037,7 +1042,7 @@ if [ "$TIER_DISPLAY_MIN" -gt 0 ] 2>/dev/null; then
 BEGIN {
   # Build ONE pattern per harness that matches EITHER of its two derived
   # spellings — the manifest id ("opencode", "cursor") and the agent_id
-  # ("claude-code", "gemini-cli"), which is the token prose renders as a display
+  # ("claude-code"), which is the token prose renders as a display
   # name. A HYPHEN in either is relaxed to an optional space-or-hyphen, so
   # "Claude Code", "claude-code" and "claudecode" are one spelling of one
   # notation rather than three vocabulary entries. Case is folded on the line,

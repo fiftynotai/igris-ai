@@ -835,3 +835,32 @@ PY
   run fr277_rejects "$PROJ/mt.json" "model_tiers/tiers/fast/claude/provider" "/model_tiers/tiers/fast/claude/provider const"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+# TD-504: a BASE manifest that names gemini is refused, on both validator
+# paths. Only a personal overlay is forgiven, before it reaches the validator
+# (T4 in harness_drift_gate.test.bash).
+@test "TD-504 T2: a base manifest with a gemini agent target, MCP target or harness is refused" {
+  local kind want
+  for kind in none agent mcp harness; do
+    python3 - "$IGRIS_ROOT/harness-manifest.json" "$PROJ/gem-$kind.json" "$kind" <<'PY'
+import json, sys
+src, out, kind = sys.argv[1:4]
+m = json.load(open(src, encoding="utf-8"))
+m["surfaces"] = {"mcp_servers": [{"name": "m", "canonical": {"command": "node"},
+                                  "targets": [{"type": "claude", "method": "merge"}]}]}
+if kind == "agent":
+    m["agents"][0]["targets"].append({"type": "gemini", "path": "~/.gemini/agents/a.md"})
+elif kind == "mcp":
+    m["surfaces"]["mcp_servers"][0]["targets"].append({"type": "gemini", "method": "merge"})
+elif kind == "harness":
+    m["harnesses"]["gemini"] = m["harnesses"]["cursor"]
+json.dump(m, open(out, "w", encoding="utf-8"))
+PY
+    run fr277_paths "$PROJ/gem-$kind.json"
+    [ "$(printf '%s\n' "$output" | grep -c '^rc=')" -eq 2 ] || { echo "$kind: $output"; return 1; }
+    want=0
+    [ "$kind" = none ] && want=2
+    [ "$(printf '%s\n' "$output" | grep -c '^rc=0$')" -eq "$want" ] || { echo "$kind: $output"; return 1; }
+    [ "$kind" = none ] || [[ "$output" == *"gemini"* ]] || { echo "$kind: $output"; return 1; }
+  done
+}

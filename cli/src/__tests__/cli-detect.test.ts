@@ -92,7 +92,6 @@ describe("cli-detect — multi-CLI detection", () => {
     const r = detectInstalledCLIs();
     expect(r.detected.has("claude")).toBe(true);
     expect(r.detected.has("codex")).toBe(true);
-    expect(r.detected.has("gemini")).toBe(false);
     expect(r.detected.has("opencode")).toBe(false);
   });
 
@@ -121,13 +120,13 @@ describe("cli-detect — multi-dir PATH", () => {
     const altBin = join(workDir, "altbin");
     mkdirSync(altBin, { recursive: true });
     process.env.PATH = `${pathOverride}${delimiter}${altBin}`;
-    const fileAlt = join(altBin, "gemini");
+    const fileAlt = join(altBin, "codex");
     writeFileSync(fileAlt, "#!/bin/sh\nexit 0\n");
     chmodSync(fileAlt, 0o755);
-    stageConfigDir(".gemini");
+    stageConfigDir(".codex");
     const r = detectInstalledCLIs();
-    expect(r.detected.has("gemini")).toBe(true);
-    expect(r.detail.gemini.pathHit).toBe(fileAlt);
+    expect(r.detected.has("codex")).toBe(true);
+    expect(r.detail.codex.pathHit).toBe(fileAlt);
   });
 });
 
@@ -144,7 +143,7 @@ describe("cli-detect — applyBridgeOverride", () => {
   });
 
   it("'claude,codex' returns exactly those two", () => {
-    const detected = new Set(["gemini" as const]);
+    const detected = new Set(["opencode" as const]);
     const out = applyBridgeOverride(detected, "claude,codex");
     expect([...out].sort()).toEqual(["claude", "codex"]);
   });
@@ -162,12 +161,11 @@ describe("cli-detect — applyBridgeOverride", () => {
 });
 
 describe("cli-detect — utility surface", () => {
-  it("knownCLITargets returns all 6 catalog entries", () => {
+  it("knownCLITargets returns all 5 catalog entries", () => {
     const known = knownCLITargets();
-    expect(known.length).toBe(6);
+    expect(known.length).toBe(5);
     expect(known).toContain("claude");
     expect(known).toContain("codex");
-    expect(known).toContain("gemini");
     expect(known).toContain("opencode");
     expect(known).toContain("antigravity");
     expect(known).toContain("cursor");
@@ -192,14 +190,13 @@ describe("cli-detect — antigravity (FR-179)", () => {
     expect(r.detail.antigravity.configDir).toBe(false);
   });
 
-  it("antigravity shares ~/.gemini config dir but needs its own `agy` binary", () => {
-    // `~/.gemini` present (gemini config) + `gemini` binary but NO `agy`:
-    // gemini detects, antigravity does NOT (the two-signal requirement keys
-    // antigravity off the `agy` binary, not the shared config dir).
+  it("a Gemini CLI install alone detects nothing: antigravity needs its own `agy` binary", () => {
+    // `~/.gemini` and a `gemini` binary, but no `agy` (TD-504: Gemini CLI itself
+    // is not a target any more).
     stagePathBinary("gemini");
     stageConfigDir(".gemini");
     const r = detectInstalledCLIs();
-    expect(r.detected.has("gemini")).toBe(true);
+    expect(r.detected.size).toBe(0);
     expect(r.detected.has("antigravity")).toBe(false);
     expect(r.detail.antigravity.configDir).toBe(true);
     expect(r.detail.antigravity.onPath).toBe(false);

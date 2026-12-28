@@ -35,7 +35,7 @@ For any specific subsystem, read its per-feature doc directly. These are the sou
 ## Adjacent reference docs
 
 - [`docs/HOOK_EVENT_SCHEMA.md`](../HOOK_EVENT_SCHEMA.md) — Hook event JSON contract used by all CLI bridges.
-- [`docs/multi-cli.md`](../multi-cli.md) — Cross-CLI adapters (Codex, Gemini, OpenCode).
+- [`docs/multi-cli.md`](../multi-cli.md) — Cross-CLI adapters (Codex, OpenCode, Antigravity, Cursor).
 - [`docs/visualization.md`](../visualization.md) — `/visualize` skill internals (brief-graph mermaid renders).
 - [`docs/operations/cli_lifecycle.md`](../operations/cli_lifecycle.md) — `igris init` / `refresh` / `install` / `update` / `doctor` lifecycle.
 - [`docs/operations/perception-dedup-tuning.md`](../operations/perception-dedup-tuning.md) — Perception dedup parameters.

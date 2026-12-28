@@ -276,7 +276,7 @@ PY
   [[ "$output" == *"[skills/agents] DRIFTED"* ]]
 
   # Recompile the whole skills surface (the `--target` flag only accepts the
-  # AGENT-harness names claude|codex|gemini|opencode, NOT the skill TARGET TYPE
+  # AGENT-harness names claude|codex|opencode, NOT the skill TARGET TYPE
   # `agents` — different axis; so we recompile all skill targets here).
   run bash "$COMPILE" --project-root "$PROJ" --surface skills
   [ "$status" -eq 0 ]

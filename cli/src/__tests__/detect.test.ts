@@ -236,17 +236,17 @@ describe("detect — harness inference", () => {
     expect(m.detectCapabilities().harness).toBe("claude");
   });
 
-  it("antigravity marker wins over gemini-family", async () => {
+  it("antigravity marker wins when GEMINI_CLI is also set", async () => {
     process.env.ANTIGRAVITY = "1";
     process.env.GEMINI_CLI = "1";
     const m = await getModule();
     expect(m.detectCapabilities().harness).toBe("antigravity");
   });
 
-  it("gemini from GEMINI_CLI", async () => {
+  it("GEMINI_CLI alone gives unknown: Gemini CLI is not a harness (TD-504)", async () => {
     process.env.GEMINI_CLI = "1";
     const m = await getModule();
-    expect(m.detectCapabilities().harness).toBe("gemini");
+    expect(m.detectCapabilities().harness).toBe("unknown");
   });
 
   it("codex from CODEX_SESSION", async () => {

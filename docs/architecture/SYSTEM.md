@@ -214,7 +214,7 @@ flowchart TB
 
 ### 5.4 Cross-CLI hook bridges
 
-Adapters under `core/hooks/bridges/` let non-Claude CLIs (OpenCode, Codex, Gemini) emit Igris-compatible events. Configuration: `~/.igris/config.json:cli_targets.*.hooks`. See [`docs/multi-cli.md`](../multi-cli.md) for the dispatcher contract ([`docs/HOOK_EVENT_SCHEMA.md`](../HOOK_EVENT_SCHEMA.md) is a RETIRED stub since FR-267 — the HTTP hook-event receiver it described is deleted).
+Adapters under `core/hooks/bridges/` let non-Claude CLIs (OpenCode, Codex, Antigravity) emit Igris-compatible events. Configuration: `~/.igris/config.json:cli_targets.*.hooks`. See [`docs/multi-cli.md`](../multi-cli.md) for the dispatcher contract ([`docs/HOOK_EVENT_SCHEMA.md`](../HOOK_EVENT_SCHEMA.md) is a RETIRED stub since FR-267 — the HTTP hook-event receiver it described is deleted).
 
 ---
 
@@ -388,7 +388,7 @@ Agent registration:
 2. Add role/tier metadata to `core/agents/manifest.yaml`.
 3. Add per-harness projection targets to the repo-root `harness-manifest.json`.
 4. Run `core/scripts/gen_os_index.sh` so `core/os/INDEX.md` discovers the agent roster from frontmatter.
-5. Run the harness compile/drift path so Codex, Gemini, and OpenCode projections match the canonical prompt.
+5. Run `igris harness compile --surface agents` in the checkout so the Codex and OpenCode projections match the canonical prompt; the drift check does not compare them.
 
 The **live** agent roster is discovered from each agent's own frontmatter (`name`/`description` in `core/agents/<name>.md`) into the `core/os/INDEX.md` "Agent roster" by `core/scripts/gen_os_index.sh` (FR-187 Phase 2b). `core/agents/manifest.yaml` supplies role/tier metadata and is retained for that; the retired routing-tree agent map is gone.
 

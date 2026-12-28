@@ -2,7 +2,7 @@
 source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" || exit 2
 # harness_opencode.test.bash — FR-171 OpenCode first-class distribution.
 #
-# OpenCode joins claude/codex/gemini as a first-class harness for BOTH agents
+# OpenCode joins claude/codex as a first-class harness for BOTH agents
 # (loadout-anchored symlink → harness.opencode.md; OpenCode's agent loader
 # follows symlinks, verified live opencode 1.14.22) and skills (thin @file
 # command wrappers). These tests are end-to-end against the bash adapters

@@ -8,7 +8,7 @@
  *
  * Files in scope: `~/.igris/config.json`, `~/.igris/secrets.env` (Igris-owned,
  * proactively tightened) and the secret-bearing harness configs `~/.claude.json`,
- * `~/.gemini/settings.json`, `~/.codex/config.toml`,
+ * `~/.codex/config.toml`,
  * `~/.config/opencode/opencode.json` (harness-owned, warn/`--fix`-only).
  *
  * TD-283: antigravity (`~/.gemini/config/mcp_config.json`) and cursor

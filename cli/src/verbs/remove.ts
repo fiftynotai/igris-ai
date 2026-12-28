@@ -7,7 +7,7 @@
  *      per-surface predicate `add` projects by, never the whole roster: skills
  *      and MCP from every harness with an `agent_id`, agents from the entry's
  *      own `targets[]`, hooks from every harness with `hooks.supported` true
- *      (delete the skill copies or the compiled agent files; un-merge the named
+ *      (delete the skill copies or the agent links; un-merge the named
  *      native-config block). With `--harness` only that one, and skill copies
  *      stay (BR-126). Then
  *   2. de-materializes it from the loadout/overlay (personal) OR deletes the
@@ -53,12 +53,13 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import {
+  loadoutAgentDirPath,
   loadoutOverlayPath,
   coreSurfacesManifestPath,
   antigravityMcpConfigPath,
   antigravityHooksConfigPath,
 } from "../lib/paths.js";
-import { info, error as logError } from "../lib/log.js";
+import { info, notice, error as logError } from "../lib/log.js";
 import {
   personalHookCommandPath,
   hookCommandPresent,
@@ -156,7 +157,7 @@ export interface RemoveOptions {
   event?: string;
   /** Root the auto-detect + un-project + verify resolve against. Defaults to cwd. */
   projectRoot?: string;
-  /** Restrict un-projection to one harness (claude|codex|gemini|opencode|antigravity|cursor). */
+  /** Restrict un-projection to one harness (claude|codex|opencode|antigravity|cursor). */
   target?: string;
   /** Skip the destructive confirmation prompt (scripted / round-trip use). */
   yes?: boolean;
@@ -269,8 +270,9 @@ function readAgentEntries(path: string): Array<{
 // ---------------------------------------------------------------------------
 
 /**
- * Resolve the agent un-project targets — the per-harness compiled agent files
- * (codex .toml symlink, gemini hardlink, opencode .md). Reads the agent entry's
+ * Resolve the agent un-project targets — the per-harness agent links
+ * (codex .toml, opencode .md, and the Gemini file of an entry written before
+ * that harness was dropped). Reads the agent entry's
  * `targets[].path` from the base manifest (core) or the overlay (personal),
  * resolves each via the FR-154 3-case, and emits a delete-file UnprojectTarget.
  */
@@ -290,17 +292,25 @@ function agentUnprojectTargets(
   for (const t of entry?.targets ?? []) {
     if (typeof t.path !== "string" || typeof t.type !== "string") continue;
     const fileAbs = resolveTargetPath(t.path, projectRoot);
+    // Read now: the store step deletes this file before `run` is called.
+    const linked =
+      t.type === "gemini"
+        ? fileId(join(loadoutAgentDirPath(name), "harness.gemini.md"))
+        : undefined;
+    const stays = isOwnLink(fileAbs, linked) === false;
     targets.push({
       harness: t.type,
-      label: `${t.type}:${fileAbs}`,
-      run: () => deleteLink(fileAbs),
+      label: `${t.type}:${fileAbs}${stays ? " (stays: not a link from Igris)" : ""}`,
+      run: () => deleteLink(fileAbs, linked),
     });
   }
   return targets;
 }
 
 /**
- * Delete a projected symlink/hardlink/file. Returns true iff it existed.
+ * Delete the link at a target path. Returns true iff it did. Any other file
+ * stays and is named: a stored path is no proof that Igris wrote what is there.
+ * The rule is in `isOwnLink`.
  *
  * Uses `lstatSync` (NOT `existsSync`, which follows symlinks and misses a
  * DANGLING link) to probe the link itself, then `unlinkSync` (NOT `rmSync`) to
@@ -310,14 +320,43 @@ function agentUnprojectTargets(
  * tree first, the symlink IS dangling by the time we get here, so
  * `unlinkSync` (which operates on the link, never its target) is required.
  */
-function deleteLink(path: string): boolean {
-  try {
-    lstatSync(path); // throws ENOENT only when the link itself is absent
-  } catch {
+function deleteLink(path: string, linked: string | undefined): boolean {
+  const own = isOwnLink(path, linked);
+  if (own === undefined) return false;
+  if (!own) {
+    notice(
+      `Left in place: ${path} is not a link from Igris, so it can be your own file. ` +
+        "Delete it yourself if you do not need it.",
+    );
     return false;
   }
   unlinkSync(path);
   return true;
+}
+
+/**
+ * True for any symbolic link, and for the hard link that Igris made for Gemini
+ * CLI until TD-504: `linked` is the identity of the loadout file it shared.
+ * Undefined when nothing is at the path.
+ */
+function isOwnLink(path: string, linked: string | undefined): boolean | undefined {
+  let st;
+  try {
+    st = lstatSync(path);
+  } catch {
+    return undefined;
+  }
+  return st.isSymbolicLink() || (linked !== undefined && fileId(path) === linked);
+}
+
+/** Device and inode of a regular file; two hard links have the same. */
+function fileId(path: string): string | undefined {
+  try {
+    const st = lstatSync(path, { bigint: true });
+    return st.isFile() ? `${st.dev}:${st.ino}` : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -637,7 +676,7 @@ function removeMcpViaDelegate(
   // `--target antigravity`) — there is nothing for add-mcp to remove.
   if (toolHarnesses.length > 0) {
     // FR-217: map loadout ids → add-mcp agent ids via the descriptor
-    // (claude→claude-code, gemini→gemini-cli, the rest identity). Only reached
+    // (claude→claude-code, the rest identity). Only reached
     // when the store block was present (no loud-fail); a bad `--harness` already
     // throws downstream at the grant revoke (`grantGrammar`), so no guard here.
     const agentIds = toolHarnesses.map((h) => agentId(h as HarnessId));

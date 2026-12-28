@@ -133,7 +133,7 @@ build_personal_agent_tree() {
   local name="$1"
   local source_dir="$2"  # operator's source dir
   local target_path="$3" # e.g. .claude/agents/<name>.md
-  local target_kind="$4" # claude|gemini|codex
+  local target_kind="$4" # claude|codex
 
   local loadout_dir="$IGRIS_BRAIN_DIR/loadout/agents/$name"
   mkdir -p "$loadout_dir"
@@ -188,7 +188,6 @@ EOF
   # the FR-152 verdict are orthogonal; we want both to fire MATCH).
   case "$target_kind" in
     claude) mkdir -p "$PROJ/.claude/agents" ;;
-    gemini) mkdir -p "$PROJ/.gemini/agents" ;;
     codex)  mkdir -p "$PROJ/.codex/agents" ;;
   esac
   bash "$COMPILE" --project-root "$PROJ" --manifest "$manifest" --target "$target_kind" >/dev/null
@@ -307,17 +306,17 @@ PY
       },
       "targets": [
         { "type": "claude", "path": ".claude/agents/multi.md" },
-        { "type": "gemini", "path": ".gemini/agents/multi.md" },
+        { "type": "opencode", "path": ".opencode/agent/multi.md" },
         { "type": "codex",  "path": ".codex/agents/multi.toml" }
       ]
     }
   ]
 }
 EOF
-  mkdir -p "$PROJ/.claude/agents" "$PROJ/.gemini/agents" "$PROJ/.codex/agents"
+  mkdir -p "$PROJ/.claude/agents" "$PROJ/.opencode/agent" "$PROJ/.codex/agents"
   # Compile each so the per-target verdicts succeed (focus is on tree-verdict count).
   bash "$COMPILE" --project-root "$PROJ" --manifest "$PROJ/harness-manifest.json" --target claude >/dev/null
-  bash "$COMPILE" --project-root "$PROJ" --manifest "$PROJ/harness-manifest.json" --target gemini >/dev/null
+  bash "$COMPILE" --project-root "$PROJ" --manifest "$PROJ/harness-manifest.json" --target opencode >/dev/null
   bash "$COMPILE" --project-root "$PROJ" --manifest "$PROJ/harness-manifest.json" --target codex  >/dev/null
 
   run bash "$GUARD" --project-root "$PROJ" --manifest "$PROJ/harness-manifest.json"
@@ -333,7 +332,7 @@ EOF
   [ "$tree_count" -eq 1 ]
   # All three per-target verdicts still fire (orthogonal to the tree check).
   [[ "$output" == *"[multi/claude]"* ]]
-  [[ "$output" == *"[multi/gemini]"* ]]
+  [[ "$output" == *"[multi/opencode]"* ]]
   [[ "$output" == *"[multi/codex]"* ]]
 }
 

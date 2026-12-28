@@ -145,8 +145,8 @@ export function loadoutAgentDirPath(name: string): string {
  * Absolute path to the vendored-tree directory for a loadout SKILL:
  * `~/.igris/loadout/skills/<name>/`. Mirrors `loadoutAgentDirPath` under
  * the L-517 typed-subfolder layout; the FR-143/TD-191 `add-skill` writer
- * vendors `<src>/<name>/SKILL.md` into here so the codex compiler + gemini
- * converter's `find -mindepth 2` walks still resolve. See L-517.
+ * vendors `<src>/<name>/SKILL.md` into here so the skills
+ * projection's `find -mindepth 2` walks still resolve. See L-517.
  */
 export function loadoutSkillDirPath(name: string): string {
   return join(loadoutDirPath(), "skills", name);
@@ -304,7 +304,7 @@ export function soulTemplatePath(name: string): string {
  *
  * The loadout overlay stores only `${VAR}` indirection refs; the actual
  * literal a Codex compile resolves at FR-164 projection time is read from
- * this file. claude/gemini/opencode never read it (they resolve the ref +
+ * this file. No other harness reads it (they resolve the ref +
  * inherit exported env at launch).
  */
 export function secretsEnvPath(): string {
@@ -421,22 +421,11 @@ export function dashboardLockPath(): string {
 }
 
 /**
- * FR-162 (FR-160 epic): absolute path to Gemini's settings file:
- * `~/.gemini/settings.json` (carries the `mcpServers` map). Staged here for
- * FR-164's compile-time MCP projection; `add-mcp` itself writes only the
- * overlay, never a live harness config.
- */
-export function geminiSettingsPath(): string {
-  return join(homedir(), ".gemini", "settings.json");
-}
-
-/**
  * FR-179: absolute path to Antigravity's MCP config:
  * `~/.gemini/config/mcp_config.json` (carries the `mcpServers` map). R1 RESOLVED
  * (2026-06-11, live `agy` marker test): antigravity reads MCP EXCLUSIVELY from
- * this file — a DISTINCT file from the `~/.gemini/settings.json` gemini writes
- * (`geminiSettingsPath`). The entry SHAPE is byte-identical to gemini's
- * (no `type`, `{command,args,env}`, map key `mcpServers`); only the path differs.
+ * this file. The entry has no `type`: `{command,args,env}` under map key
+ * `mcpServers`.
  */
 export function antigravityMcpConfigPath(): string {
   return join(homedir(), ".gemini", "config", "mcp_config.json");
@@ -472,7 +461,7 @@ export function antigravitySkillsLinkPath(): string {
  * FR-179 (R2): the cross-CLI shared skills directory `~/.agents/skills` — the
  * target the antigravity skills parent symlink points at. Skill ITEMS are
  * projected here by the existing `agents/symlink` surface target (rides
- * gemini/codex), so the one parent symlink covers every current + future skill
+ * codex), so the one parent symlink covers every current + future skill
  * with zero per-item work.
  */
 export function agentsSkillsDirPath(): string {
@@ -499,7 +488,7 @@ export function opencodeConfigPath(): string {
 // FR-212b / FR-184: the no-prompt TRUST-GRANT config files. These are DISTINCT
 // from the MCP-server-REGISTRATION files above (where the `igris-brain` launch
 // spec lives): a harness's no-prompt grant for the brain's tools lives in a
-// SEPARATE surface (Claude/Antigravity = a permissions allow-list; Codex/Gemini
+// SEPARATE surface (Claude/Antigravity = a permissions allow-list; Codex
 // = a per-folder trust map). Live-probed grammar (2026-06-26).
 // ---------------------------------------------------------------------------
 
@@ -525,17 +514,6 @@ export function claudeUserSettingsPath(): string {
  */
 export function antigravitySettingsPath(): string {
   return join(homedir(), ".gemini", "antigravity-cli", "settings.json");
-}
-
-/**
- * FR-212b / FR-184: Gemini-CLI's per-folder trust map:
- * `~/.gemini/trustedFolders.json` (`{ "<abs-folder>": "TRUST_FOLDER" }`).
- * Gemini-CLI's no-prompt grant is FOLDER-scoped, not server-scoped (the FR-184
- * exception) — a trusted folder auto-approves MCP tool calls for sessions
- * rooted there. Live-verified shape.
- */
-export function geminiTrustedFoldersPath(): string {
-  return join(homedir(), ".gemini", "trustedFolders.json");
 }
 
 /**

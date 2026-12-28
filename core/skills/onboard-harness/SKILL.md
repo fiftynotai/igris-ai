@@ -66,7 +66,7 @@ operator which harness to onboard.
 **Two id-spaces** (don't conflate them): the **shape id** = the `harnesses.<NEW>`
 key (also the agent/MCP/hook target `type` and the `entry_shape` switch key); the
 npx **`agent_id`** = how `skills`/`add-mcp` name the harness — identical to the
-shape id *except* `claude→claude-code` and `gemini→gemini-cli`.
+shape id *except* `claude→claude-code`.
 
 ---
 
@@ -109,8 +109,8 @@ npx skills add --help       # shows `-a, --agent <agents>`; `skills add -a <NEW>
 ```
 
 - **YES → skills + MCP placement is auto-detected** by the npx tool from
-  `agent_id`. (Gotcha: an agent-id can differ from the shape id — e.g. `gemini-cli`
-  not `gemini`; see the two id-spaces above.) You write **no per-surface
+  `agent_id`. (Gotcha: an agent-id can differ from the shape id — e.g. `claude-code`
+  not `claude`; see the two id-spaces above.) You write **no per-surface
   skills/MCP path code**.
 - **NO → decision branch:** either contribute the agent-id **upstream** to the npx
   tool, or onboard `<NEW>` **without** the delegated surfaces (agents + hooks
@@ -163,7 +163,7 @@ format diverges from every existing one:
   is new.
 
 Existing `entry_shape` values to **reuse** (set `mcp.entry_shape` to one — no new
-emitter): JSON `mcpServers` (claude/gemini shape), JSON `mcp` local-array (opencode
+emitter): JSON `mcpServers` (the `claude` shape, or the `gemini` shape without `type`, which Antigravity uses), JSON `mcp` local-array (opencode
 shape), TOML `[mcp_servers]` (codex shape). If `<NEW>` matches one (e.g. a
 JSON-`mcpServers` harness), reuse it; write a new `entry_shape` only for a genuinely
 new wire format.

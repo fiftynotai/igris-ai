@@ -39,7 +39,7 @@ EOF
   assert_output_contains "dirty\.md:2"
   # The report must state the descriptor's real count, or the reader has no way
   # to tell a stale numeral from a correct one.
-  assert_output_contains "descriptor declares 6 harness\(es\)"
+  assert_output_contains "descriptor declares 5 harness\(es\)"
 }
 
 @test "validate_harness_tier_claims: every spelling of the count is caught, not just the one that bit us" {
@@ -333,8 +333,8 @@ EOF
   # four lines below it accepted mcpTargetTypes() — six — so one function shipped
   # two contradictory rosters. The `{...}` line is its doc-comment twin.
   cat > "$FIXTURE_DIR/roster.md" <<'EOF'
-loadout project-mcp: --harness <claude|codex|gemini|opencode> is required
-`type` is one of {claude, codex, gemini, opencode} and method is merge
+loadout project-mcp: --harness <claude|codex|opencode|antigravity> is required
+`type` is one of {claude, codex, opencode, antigravity} and method is merge
 EOF
 
   run env TIER_DOC_SET="$FIXTURE_DIR/roster.md" bash "$VALIDATOR"
@@ -366,7 +366,7 @@ EOF
 } }
 EOF
   cat > "$FIXTURE_DIR/derived.md" <<'EOF'
---harness <claude|codex|gemini|opencode> is required
+--harness <claude|codex|opencode|antigravity> is required
 --harness <alpha|bravo|charlie|delta> is required
 EOF
 
@@ -399,8 +399,8 @@ EOF
   # harness. Re-counting distinct ids in the matched run is what refuses it, and
   # without this line that recount is vacuous — mutation-checked.
   cat > "$FIXTURE_DIR/whole.md" <<'EOF'
---harness <antigravity|claude|codex|cursor|gemini|opencode> is required
---harness <claude|codex|gemini|opencode> is required
+--harness <antigravity|claude|codex|cursor|opencode> is required
+--harness <claude|codex|opencode|antigravity> is required
 --harness <claude|claude|claude|claude> is required
 EOF
 
@@ -431,11 +431,11 @@ EOF
   # Limit #8's numbers, executable. At the shipped threshold of 4 the hook-surface
   # trio {claude, opencode, antigravity} is silent — it is a correct 3-member
   # surface (hookTargetTypes()), and lowering the threshold to 3 is what turns
-  # that class of correct line into noise. Measured over the real corpus: N=3
-  # reports 10 lines where N=4 reports 3.
+  # that class of correct line into noise. Measured over the real corpus at
+  # TD-504: N=3 reports 2 lines, both that trio, where N=4 reports 0.
   cat > "$FIXTURE_DIR/threshold.md" <<'EOF'
 loadout project-hook: --harness <claude|opencode|antigravity> is required
-loadout project-mcp: --harness <claude|codex|gemini|opencode> is required
+loadout project-mcp: --harness <claude|codex|opencode|antigravity> is required
 EOF
 
   # Shipped threshold: only the 4-id grammar reports.
@@ -471,28 +471,31 @@ EOF
   # others). After fixing all 9 true positives it still reported 7, so it would
   # sit red on a clean tree forever. Arm 2's wrapper unit reported 0.
   #
-  # Line 1 is a REAL defect that shipped in init.ts and had to be fixed BY HAND
-  # because no pattern here can see it. Line 2 is a numerically CORRECT line of
-  # the identical shape — the reason no pattern here should try.
+  # Line 1 has the shape of a REAL defect that shipped in init.ts. Arm 2 cannot
+  # see it; arm 3 does since its threshold became 4 (TD-504). Line 2 is the
+  # lowercase-id spelling, which is a CORRECT line in this repo — the reason no
+  # pattern here should try to see it.
   cat > "$FIXTURE_DIR/prose_roster.md" <<'EOF'
-- init wires it into ALL supported harnesses (Claude, Gemini, Codex, OpenCode).
-- Restrict to one target type (claude|codex|gemini|opencode). Default: all.
-- loadout project-mcp: --harness <claude|codex|gemini|opencode> is required
+- init wires it into ALL supported harnesses (Claude, Codex, OpenCode, Antigravity).
+- Restrict to one target type (claude|codex|opencode|antigravity). Default: all.
+- loadout project-mcp: --harness <claude|codex|opencode|antigravity> is required
 EOF
 
   run env TIER_DOC_SET="$FIXTURE_DIR/prose_roster.md" bash "$VALIDATOR"
 
   # ARMED: line 3 wraps its roster in a value grammar and IS reported, so arm 2
-  # is demonstrably alive in the very run that proves lines 1-2 stay silent.
+  # is demonstrably alive in the very run that proves line 2 stays silent.
   [ "$status" -eq 1 ] || return 1
   assert_output_contains "1 hardcoded roster grammar\(s\) found"
   assert_output_contains "prose_roster\.md:3"
+  assert_output_contains "1 display-name roster enumeration\(s\) found"
+  assert_output_contains "prose_roster\.md:1"
 
   case "$output" in
-    *prose_roster.md:1*|*prose_roster.md:2*)
+    *prose_roster.md:2*)
       echo "REGRESSION OF INTENT: a PROSE roster enumeration was reported." >&2
-      echo "That is limit #8 traded away. The predicate that sees line 1 also" >&2
-      echo "sees line 2, which is CORRECT — re-run the 203-file measurement" >&2
+      echo "That is limit #8 traded away: line 2 is CORRECT in this repo." >&2
+      echo "Re-run the corpus measurement" >&2
       echo "before adopting it. Actual output: $output" >&2
       return 1
       ;;
@@ -504,7 +507,7 @@ EOF
 # The THIRD notation, and the one that survived SEVEN rounds. Arm 1 needs a
 # numeral; arm 2's alternation is built from lowercase manifest ids and its unit
 # is a CLI value-grammar wrapper. A prose sentence spelling the roster in DISPLAY
-# names — "Claude Code, OpenCode, Antigravity, Codex, or Gemini CLI" — has
+# names — "Claude Code, OpenCode, Antigravity, or Codex" — has
 # neither, so both existing arms are blind to it by construction. The line that
 # forced this arm was byte-identical to HEAD across all six previous rounds while
 # sitting eleven lines above a paragraph that had just been corrected, so the
@@ -515,8 +518,8 @@ EOF
   # docs/substitution.md. Line 2 is its slash-joined twin — the same notation
   # with a different delimiter, folded rather than chased as a second literal.
   cat > "$FIXTURE_DIR/display.md" <<'EOF'
-- Work jumps between Claude Code, OpenCode, Antigravity, Codex, or Gemini CLI.
-- Projected to Claude Code/OpenCode/Antigravity/Codex/Gemini CLI at install.
+- Work jumps between Claude Code, OpenCode, Antigravity, or Codex.
+- Projected to Claude Code/OpenCode/Antigravity/Codex at install.
 EOF
 
   run env TIER_DOC_SET="$FIXTURE_DIR/display.md" bash "$VALIDATOR"
@@ -541,7 +544,7 @@ EOF
   # THE PROPERTY THAT MAKES THIS ARM RE-ARM ITSELF. There is no display_name
   # field in the descriptor, so the spellings are derived from the id AND the
   # agent_id, with a hyphen relaxed to an optional space — which is exactly how
-  # `claude-code` and `gemini-cli` become "Claude Code" and "Gemini CLI".
+  # `claude-code` becomes "Claude Code".
   #
   # The fixture descriptor declares a DIFFERENT roster whose agent_ids are
   # hyphenated. A sentence in the REAL display names must go quiet and one in the
@@ -567,7 +570,7 @@ EOF
 } }
 EOF
   cat > "$FIXTURE_DIR/names.md" <<'EOF'
-- Work jumps between Claude Code, OpenCode, Antigravity, Codex, or Gemini CLI.
+- Work jumps between Claude Code, OpenCode, Antigravity, or Codex.
 - Work jumps between Alpha One, Bravo Two, Charlie, Delta Four, or Echo.
 EOF
 
@@ -595,26 +598,28 @@ EOF
   # LINE 1 — EXHAUSTIVE IS NOT A HIT. Naming every declared harness is the thing
   # being asked for, not the defect. Pinned by `present < n`.
   #
-  # LINE 2 — NOTATION FOLDING. Upper case, the hyphenated form and the fused form
-  # are ONE spelling of one notation, not three vocabulary entries. If this line
-  # stops reporting, someone narrowed the fold to the literal that bit us.
+  # LINES 2 and 4 — NOTATION FOLDING. Upper case, the hyphenated form and the
+  # fused form are ONE spelling of one notation, not three vocabulary entries. If
+  # either line stops reporting, someone narrowed the fold to the literal that bit us.
   #
   # LINE 3 — DISTINCTNESS. The run regex guarantees that many ELEMENTS, which a
   # REPEAT satisfies; five copies of one name is ONE harness. Re-counting
   # distinct names inside the matched run is what refuses it.
   cat > "$FIXTURE_DIR/fold.md" <<'EOF'
-- Reaches Claude Code, Codex, Gemini CLI, OpenCode, Antigravity, and Cursor.
-- Reaches CLAUDE-CODE, codex, geminicli, OpenCode, or Antigravity.
+- Reaches Claude Code, Codex, OpenCode, Antigravity, and Cursor.
+- Reaches CLAUDE-CODE, codex, OpenCode, or Antigravity.
 - Reaches Cursor, Cursor, Cursor, Cursor, or Cursor.
+- Reaches claudecode, CODEX, OpenCode, or Antigravity.
 EOF
 
   run env TIER_DOC_SET="$FIXTURE_DIR/fold.md" bash "$VALIDATOR"
 
-  # ARMED: line 2 IS reported in the same run, so the arm is demonstrably alive
+  # ARMED: lines 2 and 4 ARE reported in the same run, so the arm is alive
   # in the very invocation that proves lines 1 and 3 stay silent.
   [ "$status" -eq 1 ] || return 1
-  assert_output_contains "1 display-name roster enumeration\(s\) found"
+  assert_output_contains "2 display-name roster enumeration\(s\) found"
   assert_output_contains "fold\.md:2"
+  assert_output_contains "fold\.md:4"
 
   case "$output" in
     *fold.md:1*)
@@ -648,18 +653,18 @@ EOF
   # disagree between the two scopes, which needs a name placed OUTSIDE the run.
   #
   # LINE 1 — the FALSE-NEGATIVE direction, and the dangerous one. A genuine
-  #          5-name run that omits Cursor, with "Cursor" sitting elsewhere on
-  #          the same line. Scoped to the run: 5 present, 1 omitted -> REPORTED.
-  #          Scoped to the line: all 6 present, so `present < n` is false and the
+  #          4-name run that omits Cursor, with "Cursor" sitting elsewhere on
+  #          the same line. Scoped to the run: 4 present, 1 omitted -> REPORTED.
+  #          Scoped to the line: all 5 present, so `present < n` is false and the
   #          real defect goes SILENT.
-  # LINE 2 — the OVER-FIRE direction. A 5-ELEMENT run carrying only 4 distinct
-  #          names (Codex twice), with the fifth name outside it. Scoped to the
-  #          run: 4 present, below the threshold -> quiet, correctly. Scoped to
-  #          the line: 5 present -> reported, which is limit #10's decline
+  # LINE 2 — the OVER-FIRE direction. A 4-ELEMENT run carrying only 3 distinct
+  #          names (Codex twice), with the fourth name outside it. Scoped to the
+  #          run: 3 present, below the threshold -> quiet, correctly. Scoped to
+  #          the line: 4 present -> reported, which is limit #10's decline
   #          traded away by accident.
   cat > "$FIXTURE_DIR/runscope.md" <<'EOF'
-- Cursor is exempt; the rest — Claude Code, OpenCode, Antigravity, Codex, or Gemini CLI — are projected at install.
-- Gemini CLI is excluded because Claude Code, OpenCode, Antigravity, Codex, or Codex already carry it.
+- Cursor is exempt; the rest — Claude Code, OpenCode, Antigravity, or Codex — are projected at install.
+- Antigravity is excluded because Claude Code, OpenCode, Codex, or Codex already carry it.
 EOF
 
   run env TIER_DOC_SET="$FIXTURE_DIR/runscope.md" bash "$VALIDATOR"
@@ -670,7 +675,7 @@ EOF
 
   case "$output" in
     *runscope.md:2*)
-      echo "SCOPE WIDENED: a run of 4 DISTINCT names was reported because a 5th" >&2
+      echo "SCOPE WIDENED: a run of 3 DISTINCT names was reported because a 4th" >&2
       echo "name sits elsewhere on the LINE. Arm 3 must recount inside the" >&2
       echo "matched run — counting on the whole line IS the broad predicate" >&2
       echo "limit #10 measured (7 hits, 6 false) and declined. Actual: $output" >&2
@@ -680,50 +685,21 @@ EOF
 }
 
 @test "validate_harness_tier_claims: the arm-3 threshold is a MEASURED choice, and TIER_DISPLAY_MIN proves it" {
-  # Limit #10's numbers, executable. The threshold is 5 rather than arm 2's 4,
-  # and THE GROUND IS EMPIRICAL OVER THIS CORPUS — not the structural property
-  # this comment asserted for a round. It said that five
-  # "sits strictly above every declared subset" — DELIBERATELY QUOTED ON ONE LINE,
-  # so the sweep that re-derives the sites carrying this claim can see this file
-  # and read it as a RETRACTION. It is FALSE, and the guard header (limit #10) and
-  # the MAINTAINING.md row were corrected a round before this comment was:
-  # `mcp.projected` is a DECLARED five-member proper subset — antigravity is the
-  # FR-179 carve-out — and not an internal detail either, since the shipped exported
-  # `mcpProjectedHarnesses()` reads exactly it. So the threshold sits ON a
-  # declared subset rather than above one. Declared sizes, re-derived rather than
-  # recalled: agents 4, supported hooks 3, non-covered grant 4, projected mcp 5,
-  # mcp block 6.
+  # Limit #10's numbers, executable. The threshold is 4, one less than the
+  # five-member roster: at 5 the arm could never report, because a run of five
+  # omits nobody. It was 5 while the roster had six members (until TD-504).
   #
-  # WHAT JUSTIFIES 5 IS THE MEASUREMENT, re-run over the repaired tree (re-run,
-  # never subtracted — limit #8 records making that error):
-  #   - N=5 ..... 0 hits
-  #   - N=4 ..... 5 hits, ALL FIVE CORRECT — an evidence claim in README.md, two
-  #               wrapped per-surface subsets in docs/multi-cli.md, the
-  #               MAINTAINING.md row describing this guard, and a
-  #               cli-adapters/README.md gloss that already names its accessor.
-  # No 4-name roster in this corpus SHOULD be caught, so dropping to 4 buys
-  # nothing and costs five false positives — one of them the documentation of the
-  # decline itself. That is the WEAKER guarantee, and saying so is the point:
-  # it is unverified the moment the roster changes AND the moment the corpus
-  # changes, so re-run both arms before trusting either number.
+  # The ground is a MEASUREMENT over this corpus, not a structural property. At
+  # TD-504: N=4 reports 0 lines, N=3 reports 21, most of them correct
+  # per-surface subsets. Re-run both when the roster or the corpus changes.
   #
-  # THE FIXTURE IS UNCHANGED BY THAT RETRACTION, because the data was never the
-  # false part — only the justification was. Line 1 is a genuinely CORRECT
-  # per-surface subset at a DECLARED size — the harnesses carrying an `agents`
-  # block, which `jq` reports as four — sitting one below the shipped threshold,
-  # so it must stay quiet; line 2 is the defect. What the pair pins is the
-  # MEASURED boundary (quiet at 5, both reported at 4), which is exactly the
-  # claim above, rather than a structural gap that does not exist.
-  #
-  # An earlier draft used the `${VAR}` indirection set here and called it four.
-  # It is FIVE (every harness except codex, which resolves neither refs nor
-  # inherited env), so the fixture was asserting the threshold's own
-  # justification with a stale count — round 7's finding F3. The agents block is
-  # used instead because its size is DECLARED and re-derivable:
+  # Line 1 is a CORRECT per-surface subset at a DECLARED size, the harnesses with
+  # an `agents` block, one below the threshold, so it must stay quiet. Line 2 is
+  # the defect. The size of the subset is re-derivable:
   #   jq '[.harnesses|to_entries[]|select(.value.agents)|.key]|length'
   cat > "$FIXTURE_DIR/dthreshold.md" <<'EOF'
-- Claude Code, Codex, Gemini CLI and OpenCode declare an agents block.
-- Work jumps between Claude Code, OpenCode, Antigravity, Codex, or Gemini CLI.
+- Claude Code, Codex and OpenCode declare an agents block.
+- Work jumps between Claude Code, OpenCode, Antigravity, or Codex.
 EOF
 
   run env TIER_DOC_SET="$FIXTURE_DIR/dthreshold.md" bash "$VALIDATOR"
@@ -732,15 +708,15 @@ EOF
   assert_output_contains "dthreshold\.md:2"
   case "$output" in
     *dthreshold.md:1*)
-      echo "The 4-name per-surface subset reported at the shipped threshold." >&2
-      echo "TIER_DISPLAY_MIN is meant to be 5 — see limit #10. Actual: $output" >&2
+      echo "The 3-name per-surface subset reported at the shipped threshold." >&2
+      echo "TIER_DISPLAY_MIN is meant to be 4 — see limit #10. Actual: $output" >&2
       return 1
       ;;
   esac
 
-  # ARMED downward: at 4 the same scanner reports both. That is the measurement
+  # ARMED downward: at 3 the same scanner reports both. That is the measurement
   # the decline rests on, not a recollection of it.
-  run env TIER_DOC_SET="$FIXTURE_DIR/dthreshold.md" TIER_DISPLAY_MIN=4 bash "$VALIDATOR"
+  run env TIER_DOC_SET="$FIXTURE_DIR/dthreshold.md" TIER_DISPLAY_MIN=3 bash "$VALIDATOR"
   [ "$status" -eq 1 ] || return 1
   assert_output_contains "2 display-name roster enumeration\(s\) found"
 
@@ -752,14 +728,15 @@ EOF
 
 @test "validate_harness_tier_claims: a display name merely PRESENT on the line is deliberately NOT a hit (limit #10)" {
   # THE DECLINE, MADE EXECUTABLE — the display-name mirror of limit #8. The broad
-  # predicate (names anywhere on the line, >= 5, omitting >= 1) was built and
+  # predicate (names anywhere on the line, omitting >= 1) was built and
   # measured over the real corpus before arm 3's unit was chosen: it reported 7
   # lines, of which SIX are correct. The contiguous-run unit reported 1, and that
   # 1 was the genuine defect.
   #
   # These three are the shapes those six false positives take, so a future red
   # run here reads as "you traded the limit away", not "you found a bug":
-  #   LINE 1 — an EVIDENCE claim. README.md says the handoff was proven across
+  #   LINE 1 — an EVIDENCE claim, as README.md words it: "and also" breaks the
+  #            run (limit #10, TD-504). It says the handoff was proven across
   #            four named tools. That is a statement about what was TESTED; it
   #            does not become false when a harness is onboarded.
   #   LINE 2 — a WRAPPED enumeration whose names are scattered across the line
@@ -768,10 +745,10 @@ EOF
   #            has no cursor column: `cursor` appears ZERO times in that adapter,
   #            so adding one would make the table false.
   cat > "$FIXTURE_DIR/dprose.md" <<'EOF'
-The handoff is proven end-to-end across four tools: Claude, OpenCode, Codex, and Antigravity.
-Every id in mcpAgentIds() except antigravity — claude-code, codex, gemini-cli, opencode
-| # | Axis | claude | gemini | antigravity | opencode | codex |
-- Work jumps between Claude Code, OpenCode, Antigravity, Codex, or Gemini CLI.
+The handoff is proven end-to-end across four tools: Claude, OpenCode, Codex, and also Antigravity.
+Every id in mcpAgentIds() except antigravity — claude-code, codex, opencode, then cursor
+| # | Axis | claude | antigravity | opencode | codex |
+- Work jumps between Claude Code, OpenCode, Antigravity, or Codex.
 EOF
 
   run env TIER_DOC_SET="$FIXTURE_DIR/dprose.md" bash "$VALIDATOR"
@@ -1188,7 +1165,7 @@ EOF
     TIER_DOC_SET="$FIXTURE_DIR/nojq.md" bash "$VALIDATOR"
 
   [ "$status" -eq 1 ] || return 1
-  assert_output_contains "descriptor declares 6 harness\(es\)"
+  assert_output_contains "descriptor declares 5 harness\(es\)"
   assert_output_contains "1 hand-written count\(s\) found"
 }
 

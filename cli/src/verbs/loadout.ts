@@ -79,6 +79,7 @@ import {
   hookTargetTypes,
   mcpFacts,
   agentId,
+  RETIRED_HARNESS_IDS,
   type HarnessId,
 } from "../lib/harness-descriptor.js";
 import { buildClaudeHookGroup } from "../lib/hook-shape.js";
@@ -166,7 +167,7 @@ export type LoadoutAction =
   | "update";
 
 /**
- * Agent-surface target-type TYPE. RUNTIME membership ({claude, codex, gemini,
+ * Agent-surface target-type TYPE. RUNTIME membership ({claude, codex,
  * opencode}) is enforced via `agentTargetTypes()` (descriptor-derived from the
  * `agents` block presence); this compile-time alias narrows the canonical
  * `HarnessId` union to the agents surface. antigravity is `dynamic-define` (no
@@ -182,7 +183,7 @@ type TargetType = Exclude<HarnessId, "antigravity" | "cursor">;
  * `$defs.skills_surface.targets.type` (claude / agents / opencode). The
  * per-type method allowlist is enforced by VALID_SKILL_TYPE_METHOD_PAIRS
  * below. `agents` is the FR-157 cross-CLI shared `~/.agents/skills/` target
- * that codex+gemini both read natively (so they need no standalone target);
+ * that codex reads natively (so it needs no standalone target);
  * `opencode` (FR-171) is the OpenCode command surface (thin `@file` wrappers,
  * NOT symlinks). FR-202 (M1): the dead standalone `codex` + `gemini` skill
  * target types (superseded by `agents`) were dropped here in lockstep with the
@@ -206,8 +207,8 @@ type SkillMethod = (typeof VALID_SKILL_METHODS)[number];
  * FR-149/FR-151/FR-153/FR-157/FR-171/FR-202: allowed (type, method) pairs for
  * skill targets. Mirrors the `oneOf` constraint in `manifest.schema.json` and
  * the `valid_pairs` check in `_common.sh validate_manifest`. `agents/symlink`
- * (FR-157) is the cross-CLI shared `~/.agents/skills/` target that codex+gemini
- * both read natively. `opencode/command` (FR-171) is the OpenCode
+ * (FR-157) is the cross-CLI shared `~/.agents/skills/` target that codex
+ * reads natively. `opencode/command` (FR-171) is the OpenCode
  * command-wrapper pair. FR-202 (M1): the dead `codex/symlink` + `gemini/symlink`
  * standalone pairs (superseded by `agents/symlink`) and the long-retired
  * codex/compiler + gemini/converter pairs were dropped — no live manifest
@@ -240,13 +241,13 @@ type McpMethod = (typeof VALID_MCP_METHODS)[number];
  * claude → settings.json hooks array; opencode → the FR-104 plugin; antigravity
  * → config-merge into ~/.gemini/config/hooks.json via the FR-181 bridge) is
  * enforced via `hookTargetTypes()` (descriptor `hooks.supported`). TD-284 widened
- * this alias from `Exclude<HarnessId, "codex"|"gemini"|"cursor">` to the full
+ * this alias from `Exclude<HarnessId, "codex"|"cursor">` to the full
  * `HarnessId` (aligning it with `McpTargetType`): the literal harness-name
  * narrowing lived only in the type layer — the descriptor gate is the one source
  * of truth for hook-capability, so no type edit is needed when a 7th harness
- * gains hooks. The runtime STILL rejects a non-hook `--target` (codex/gemini are
- * `hooks.supported:false` — codex is session_end only, gemini `gemini hooks` is
- * documented-not-projected FR-182; cursor is FR-192 `hooks.supported:false`).
+ * gains hooks. The runtime STILL rejects a non-hook `--target` (codex is
+ * `hooks.supported:false` — session_end only; cursor is FR-192
+ * `hooks.supported:false`).
  * FR-217 M5 deleted the former hardcoded `VALID_HOOK_TARGET_TYPES` const.
  */
 type HookTargetType = HarnessId;
@@ -316,9 +317,9 @@ interface AgentEntry {
 }
 
 /**
- * FR-143: one skill target — a `type:method:path` triple. `type` ∈
- * {codex,gemini}, `method` ∈ {compiler,converter}. `path` is the projection
- * output path (codex: an AGENTS.md file; gemini: an output dir).
+ * FR-143: one skill target — a `type:method:path` triple. `type`
+ * and `method` range over VALID_SKILL_TYPE_METHOD_PAIRS. `path` is the
+ * projection output dir.
  */
 interface SkillTargetSpec {
   type: string;
@@ -622,7 +623,7 @@ export interface LoadoutOptions {
   /**
    * FR-164 project-mcp test seam: override `~/.igris/secrets.env` (codex only).
    * Defaults to `secretsEnvPath()` (honored by `parseSecretsEnv`). Tests inject
-   * a fixture secrets file. Never read for claude/gemini/opencode.
+   * a fixture secrets file. Never read for another harness.
    */
   secretsPath?: string;
   /**
@@ -844,7 +845,11 @@ export function skillBlocksCollide(
   return false;
 }
 
-/** Validate one agent entry. Returns an error message, or null if valid. */
+/**
+ * Validate one agent entry. Returns an error message, or null if valid. A
+ * target with a retired harness id is accepted: an old personal manifest must
+ * stay readable. `parseTarget` refuses it in a new `--target`.
+ */
 export function validateAgentEntry(entry: unknown): string | null {
   if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
     return "agent entry must be an object";
@@ -948,7 +953,10 @@ export function validateAgentEntry(entry: unknown): string | null {
     if (typeof tRec.type !== "string" || typeof tRec.path !== "string") {
       return `agent.targets[${i}] type/path must be strings`;
     }
-    if (!(agentTargetTypes() as readonly string[]).includes(tRec.type)) {
+    if (
+      !(agentTargetTypes() as readonly string[]).includes(tRec.type) &&
+      !RETIRED_HARNESS_IDS.includes(tRec.type)
+    ) {
       return `agent.targets[${i}].type '${tRec.type}' is not one of ${JSON.stringify(agentTargetTypes())}`;
     }
   }
@@ -1079,7 +1087,8 @@ export function validateSkillsSurfaceArray(skills: unknown): string | null {
  * required; `canonical.command` required; targets use the SEPARATE mcp-target
  * enum — `mcpTargetTypes()`, i.e. every harness declaring an `mcp` block (FR-217
  * M5 deleted the former hardcoded `VALID_MCP_TARGET_TYPES` const; see the note
- * at the top of this file) — plus the `merge` method const. Returns an error
+ * at the top of this file) — plus the `merge` method const. A retired harness
+ * id is accepted, so an old personal manifest stays readable. Returns an error
  * message, or null if valid.
  */
 export function validateMcpServersSurface(mcp: unknown): string | null {
@@ -1173,7 +1182,10 @@ export function validateMcpServersSurface(mcp: unknown): string | null {
     if (typeof tRec.type !== "string" || typeof tRec.method !== "string") {
       return `surfaces.mcp_servers.targets[${i}] type/method must be strings`;
     }
-    if (!(mcpTargetTypes() as readonly string[]).includes(tRec.type)) {
+    if (
+      !(mcpTargetTypes() as readonly string[]).includes(tRec.type) &&
+      !RETIRED_HARNESS_IDS.includes(tRec.type)
+    ) {
       return `surfaces.mcp_servers.targets[${i}].type '${tRec.type}' is not one of ${JSON.stringify(mcpTargetTypes())}`;
     }
     if (!(VALID_MCP_METHODS as readonly string[]).includes(tRec.method)) {
@@ -1664,10 +1676,9 @@ function resolveSource(
       return `no files in ${srcDir} match glob '${glob ?? ""}'`;
     }
     // FR-151 / FR-158: include the per-harness frontmatter sidecars if
-    // co-located. `frontmatter.claude.md` feeds `assembleClaudeHarness` and
-    // (when no `frontmatter.gemini.md` exists) `assembleGeminiHarness` via
-    // auto-translate. `frontmatter.gemini.md` is the operator-authored
-    // Gemini override.
+    // co-located. `frontmatter.gemini.md` feeds no assembler since TD-504, but an
+    // older agent folder can still hold one, so it stays a known sidecar and is
+    // never taken for the body.
     for (const fmName of ["frontmatter.claude.md", "frontmatter.gemini.md", "frontmatter.opencode.md"]) {
       if (
         existsSync(join(srcDir, fmName)) &&
@@ -1764,10 +1775,9 @@ function resolvePersonalBodyExceptionPath(
  * is non-empty (FR-144 + TD-193 regression guard).
  *
  * FR-158 rename: was `assembleAgentHarness` reading `frontmatter.md` /
- * writing `harness.md`; the per-harness pair (`assembleClaudeHarness` +
- * `assembleGeminiHarness`) makes the sidecar/output names symmetric so Gemini
- * gets first-class auto-translate. Callers invoke BOTH in sequence at every
- * agent vendor site (runAdd, runAddGithub, reVendorPath, reVendorGithub).
+ * writing `harness.md`. Callers invoke every per-harness assembler in sequence
+ * at each agent vendor site (runAdd, runAddGithub, reVendorPath,
+ * reVendorGithub).
  */
 export function assembleClaudeHarness(
   vendoredDir: string,
@@ -1832,38 +1842,6 @@ export function assembleClaudeHarness(
 }
 
 /**
- * FR-158: Claude → Gemini tool-name translation map. Closes the auto-translate
- * gap that prevented `frontmatter.claude.md` from being honored by Gemini's
- * `invoke_agent` (Gemini rejects Claude's PascalCase tool names + missing
- * `kind: local`). The 9 mappings cover Claude's current tool surface;
- * unknown tool names pass through verbatim so Gemini surfaces an explicit
- * "unknown tool" error (the operator override path — author
- * `frontmatter.gemini.md` — is the escape hatch).
- *
- * `Glob → list_directory` is the IMPERFECT mapping (Claude's Glob is a
- * recursive filesystem-pattern matcher; Gemini's `list_directory` is a
- * single-dir listing). None of the current personal agents declare Glob,
- * but operators with Glob-using agents should author a
- * `frontmatter.gemini.md` sidecar — see `docs/multi-cli.md` §"Per-harness
- * frontmatter sidecars".
- */
-const CLAUDE_TO_GEMINI_TOOLS: Record<string, string> = {
-  Read: "read_file",
-  Write: "write_file",
-  // TD-229: Gemini's edit tool is `replace` (EDIT_TOOL_NAME), NOT `edit_file`.
-  // `edit_file` is not in ALL_BUILTIN_TOOL_NAMES → the agent fails to load with
-  // "tools.N: Invalid tool name". Verified against the gemini-cli bundle's
-  // localAgentSchema → isValidToolName → ALL_BUILTIN_TOOL_NAMES.
-  Edit: "replace",
-  Bash: "run_shell_command",
-  Grep: "grep_search",
-  Glob: "list_directory", // imperfect — operator override is the escape hatch
-  Task: "task",
-  WebFetch: "web_fetch",
-  WebSearch: "web_search",
-};
-
-/**
  * FR-158: parse a YAML-frontmatter fields block (the unwrapped form returned
  * by `stripLeadingFrontmatterBlockToFields` — no `---` delimiters) into an
  * ordered list of (key, raw-value) pairs. Supports the narrow subset of YAML
@@ -1890,77 +1868,6 @@ function parseSimpleFrontmatterFields(
 }
 
 /**
- * FR-158: translate Claude-shape frontmatter fields into Gemini-shape.
- * Behavior per Decision 2 of FR-158 plan:
- *   - `name:` / `description:` pass through unchanged.
- *   - `tools:` is translated via `CLAUDE_TO_GEMINI_TOOLS`. Handles BOTH
- *     string (`tools: Read`), CSV (`tools: Read, Grep`), and YAML-flow-list
- *     (`tools: [Read, Grep]`) input shapes. Output is emitted as YAML
- *     flow-list (`tools: [read_file, grep_search]`) for shape stability.
- *   - `kind: local` is ALWAYS added (the root-cause field for Gemini's
- *     "Subagent not found" rejection).
- *   - `model:` / `temperature:` / `max_turns:` are NOT added; operators
- *     override via `frontmatter.gemini.md`.
- *   - All other fields pass through verbatim (e.g., a project-specific
- *     `tags:` line stays as-is).
- *
- * Returns the serialized fields block (no `---` delimiters; caller wraps).
- */
-function translateClaudeToGeminiFrontmatter(claudeFields: string): string {
-  const parsed = parseSimpleFrontmatterFields(claudeFields);
-  const out: string[] = [];
-  let kindEmitted = false;
-  let toolsEmitted = false;
-  for (const { key, value } of parsed) {
-    if (key === "tools") {
-      const tokens = parseToolsField(value);
-      const translated = tokens
-        // TD-229: drop Claude MCP-tool tokens (`mcp__<server>__<tool>`). Gemini's
-        // agent schema rejects the double-underscore Claude shape ("Invalid tool
-        // name" — the `mcp__` prefix fails parseMcpToolName's `mcp_<server>_<tool>`
-        // grammar). MCP tools reach Gemini agents via the `mcp_servers` field and
-        // the harness-level MCP registration, NOT the `tools` array.
-        .filter((t) => !t.startsWith("mcp__"))
-        .map(
-          (t) => CLAUDE_TO_GEMINI_TOOLS[t] ?? t, // unknown → pass through verbatim
-        );
-      out.push(`tools: [${translated.join(", ")}]`);
-      toolsEmitted = true;
-      continue;
-    }
-    if (key === "kind") {
-      // Operator-authored `kind:` (e.g., `kind: local` already present in
-      // the Claude sidecar) — pass through; mark as emitted so we don't
-      // double-add below.
-      out.push(`${key}: ${value}`);
-      kindEmitted = true;
-      continue;
-    }
-    if (
-      key === "model" ||
-      key === "temperature" ||
-      key === "max_turns" ||
-      key === "memory" ||
-      key === "effort"
-    ) {
-      // Drop per Decision 2 — Gemini uses defaults; operators override via
-      // `frontmatter.gemini.md`. `memory` (TD-229) is a Claude-only key:
-      // Gemini's strict subagent schema rejects it with "Unrecognized
-      // key(s) in object: 'memory'" → the agent fails to load entirely.
-      continue;
-    }
-    out.push(`${key}: ${value}`);
-  }
-  if (!kindEmitted) {
-    out.push("kind: local");
-  }
-  // If the source Claude frontmatter had no `tools:` field, we still don't
-  // emit one — agents without explicit tools accept the loader's default set.
-  void toolsEmitted;
-  return out.join("\n");
-}
-
-/**
  * FR-158: parse a `tools:` field value (raw post-colon trim'd string) into a
  * list of tool-name tokens. Accepts:
  *   - empty string → `[]`
@@ -1983,88 +1890,12 @@ function parseToolsField(value: string): string[] {
 }
 
 /**
- * FR-158 α-assembly (Gemini branch): derive
- * `<vendoredDir>/harness.gemini.md` so Gemini's `invoke_agent` resolves to a
- * Gemini-shaped harness rather than the Claude-shape one.
- *
- * Frontmatter source preference:
- *   1. `<vendoredDir>/frontmatter.gemini.md` (operator-authored override
- *      — honored verbatim; no field-by-field merge with Claude sidecar).
- *   2. `<vendoredDir>/frontmatter.claude.md` (auto-translated via
- *      `translateClaudeToGeminiFrontmatter` — adds `kind: local`,
- *      translates `tools:` per `CLAUDE_TO_GEMINI_TOOLS`).
- *   3. Neither present → early-return (parity with `assembleClaudeHarness`).
- *
- * Body picking, body-exception application, atomic temp+rename match
- * `assembleClaudeHarness` exactly (same body file, same sidecar JSON).
- */
-export function assembleGeminiHarness(
-  vendoredDir: string,
-  files: string[],
-  bodyExceptionPath?: string,
-): void {
-  const geminiFmPath = join(vendoredDir, "frontmatter.gemini.md");
-  const claudeFmPath = join(vendoredDir, "frontmatter.claude.md");
-  let fmRaw: string;
-  if (existsSync(geminiFmPath)) {
-    // Operator-authored override — honor verbatim.
-    fmRaw = stripLeadingFrontmatterBlockToFields(
-      readFileSync(geminiFmPath, "utf-8"),
-    ).trim();
-  } else if (existsSync(claudeFmPath)) {
-    // Auto-translate the Claude sidecar.
-    const claudeFields = stripLeadingFrontmatterBlockToFields(
-      readFileSync(claudeFmPath, "utf-8"),
-    ).trim();
-    fmRaw = translateClaudeToGeminiFrontmatter(claudeFields).trim();
-  } else {
-    return; // assembly is opt-in via FR-151/FR-158 sidecar presence
-  }
-  const versioned = files.filter((f) => /^system-prompt-v[0-9]/.test(f));
-  let bodyFile: string | undefined;
-  if (versioned.length > 0) {
-    bodyFile = pickLatestVersionedFile(versioned);
-  } else {
-    const nonSidecar = files.filter(
-      (f) =>
-        f !== "frontmatter.claude.md" &&
-        f !== "frontmatter.gemini.md" &&
-        f !== "frontmatter.opencode.md",
-    );
-    if (nonSidecar.length !== 1) {
-      return;
-    }
-    bodyFile = nonSidecar[0];
-  }
-  if (bodyFile === undefined) {
-    return;
-  }
-  let body = readFileSync(join(vendoredDir, bodyFile), "utf-8");
-  body = stripLeadingFrontmatter(body);
-  // FR-158 Decision 3: body-exception sidecar is body-relative (anchor lines
-  // are in the SAME body both harnesses consume), so apply identically to
-  // both outputs. A broken anchor throws from both assemblers — honest
-  // paired blast radius, not new risk.
-  if (bodyExceptionPath !== undefined && bodyExceptionPath.length > 0) {
-    body = applyBodyException(body, bodyExceptionPath);
-  }
-  let text = `---\n${fmRaw}\n---\n\n${body}`;
-  if (!text.endsWith("\n")) {
-    text += "\n";
-  }
-  const out = join(vendoredDir, "harness.gemini.md");
-  const tmp = `${out}.tmp-${process.pid}`;
-  writeFileSync(tmp, text, "utf-8");
-  renameSync(tmp, out);
-}
-
-/**
  * FR-171: Claude → OpenCode tool-name translation map. OpenCode's 9 native
  * tools are `bash, read, write, edit, glob, grep, webfetch, task, todowrite`
  * (confirmed live via `opencode agent create --help`, opencode 1.14.22). The
- * agent frontmatter `tools:` field is a BOOLEAN MAP (not a flow-list, unlike
- * Gemini). 8 of Claude's tools map directly; OpenCode has a native `glob`
- * (cleaner than Gemini's imperfect `list_directory`). `WebSearch` has NO
+ * agent frontmatter `tools:` field is a BOOLEAN MAP (not a flow-list).
+ * 8 of Claude's tools map directly; OpenCode has a native `glob`.
+ * `WebSearch` has NO
  * native equivalent and is OMITTED from the map (do NOT invent a `websearch`
  * key — the operator override path via a `frontmatter.opencode.md` sidecar is
  * the escape hatch). `todowrite` is native-only (not mapped FROM any Claude
@@ -2110,8 +1941,8 @@ const OPENCODE_MCP_PERMISSIONS: ReadonlyArray<string> = ["mcp__igris-brain__*"];
  *   2. passthrough fields in source order (`name`, `description`, any custom),
  *      EXCEPT `tools`, `model`, `temperature`, `max_turns`, `mode`, `kind`.
  *      `model`/`temperature`/`max_turns` are DROPPED (OpenCode uses defaults;
- *      operator override via `frontmatter.opencode.md`). `kind` is Gemini-only
- *      and dropped.
+ *      operator override via `frontmatter.opencode.md`). `kind` means
+ *      nothing to OpenCode and is dropped.
  *   3. `tools:` as a BOOLEAN MAP (allow-list mirroring the agent's declared
  *      toolset): each mapped native → `true`, on its own indented line. Omitted
  *      entirely when the source declares no `tools:` (agent accepts OpenCode's
@@ -2146,7 +1977,7 @@ function translateClaudeToOpencodeFrontmatter(claudeFields: string): string {
       continue; // dropped — OpenCode defaults; operator override via sidecar
     }
     if (key === "kind") {
-      continue; // Gemini-only field — not meaningful to OpenCode
+      continue; // not meaningful to OpenCode
     }
     out.push(`${key}: ${value}`);
   }
@@ -2180,7 +2011,7 @@ function translateClaudeToOpencodeFrontmatter(claudeFields: string): string {
  * an OpenCode-shaped harness (boolean tools map + `mode: subagent` +
  * `permission:` MCP grant) rather than the Claude-shape one.
  *
- * Frontmatter source preference (parity with `assembleGeminiHarness`):
+ * Frontmatter source preference:
  *   1. `<vendoredDir>/frontmatter.opencode.md` (operator-authored override
  *      — honored verbatim; no field-by-field merge).
  *   2. `<vendoredDir>/frontmatter.claude.md` (auto-translated via
@@ -2188,7 +2019,7 @@ function translateClaudeToOpencodeFrontmatter(claudeFields: string): string {
  *   3. Neither present → early-return (parity with `assembleClaudeHarness`).
  *
  * Body picking, body-exception application, atomic temp+rename match
- * `assembleClaudeHarness`/`assembleGeminiHarness` exactly. See L-519, FR-171.
+ * `assembleClaudeHarness` exactly. See L-519, FR-171.
  */
 export function assembleOpencodeHarness(
   vendoredDir: string,
@@ -2292,7 +2123,7 @@ function escapeTomlMultilineBody(raw: string): string {
 /**
  * FR-159 α-assembly (Codex branch): derive
  * `<vendoredDir>/harness.codex.toml` so codex's subagent loader resolves
- * the project's `~/.codex/agents/<name>.toml` symlink to a loadout-anchored
+ * the `~/.codex/agents/<name>.toml` symlink to a loadout-anchored
  * 3-key TOML document (`description`, `developer_instructions`, `name`).
  *
  * Replaces the bash `sync_codex_agents.sh` which was deleted by FR-159 (see
@@ -2322,7 +2153,7 @@ function escapeTomlMultilineBody(raw: string): string {
  * plain canonical — otherwise operators with a body-exception declared
  * would silently see codex output change). `bodyExceptionPath` is accepted
  * in the signature for symmetry with `assembleClaudeHarness` /
- * `assembleGeminiHarness` (callers pass the resolved path uniformly) but
+ * `assembleOpencodeHarness` (callers pass the resolved path uniformly) but
  * deliberately ignored. See FR-159 plan §Decision 3 / Anchor 1.
  *
  * Output: `<vendoredDir>/harness.codex.toml`. Atomic temp+rename. Idempotent
@@ -2526,10 +2357,10 @@ function pickLatestVersionedFile(versioned: string[]): string | undefined {
 
 /**
  * FR-152 / FR-158: extract the FIELDS BLOCK out of a per-harness frontmatter
- * sidecar (`frontmatter.claude.md` or `frontmatter.gemini.md`). The on-disk
+ * sidecar (`frontmatter.claude.md` or `frontmatter.opencode.md`). The on-disk
  * shape is `---\n<fields>\n---\n` (matches inline-frontmatter convention).
  * This helper returns only `<fields>` (without the surrounding `---`
- * delimiters) so `assembleClaudeHarness` / `assembleGeminiHarness` can re-wrap
+ * delimiters) so `assembleClaudeHarness` / `assembleOpencodeHarness` can re-wrap
  * with their own delimiters. When the input has no delimiters (e.g., a
  * malformed sidecar or a TD-195 inline-extracted tempfile that's already
  * pre-stripped), returns the input verbatim. Mirrors
@@ -2613,7 +2444,7 @@ function applyBodyException(body: string, exceptionPath: string): string {
 /**
  * TD-191: enumerate `<name>/SKILL.md` entries under a skills source root.
  * Returns the list of skill subdir names that carry a `SKILL.md` (the same
- * shape the gemini converter's `find -mindepth 2 -maxdepth 2 -type f -name
+ * shape the skills projection's `find -mindepth 2 -maxdepth 2 -type f -name
  * 'SKILL.md'` walk discovers, mirrored in JS — see compile_harnesses.sh
  * lines 448-449 + check_harness_drift.sh 536-537).
  */
@@ -2640,9 +2471,9 @@ function enumerateSkillsAtRoot(root: string): string[] {
 
 /**
  * TD-191: atomically vendor a skill tree into `destDir`, preserving the
- * `<name>/SKILL.md` nesting load-bearing under L-519 (the per-harness gemini
- * converter + codex compiler both walk `find -mindepth 2 -maxdepth 2 -name
- * SKILL.md`; a flattened layout breaks them — verified at
+ * `<name>/SKILL.md` nesting load-bearing under L-519 (the skills
+ * projection walks `find -mindepth 2 -maxdepth 2 -name
+ * SKILL.md`; a flattened layout breaks it — verified at
  * compile_harnesses.sh:448-449 + check_harness_drift.sh:536-537).
  *
  * Accepts either shape for `srcDir`:
@@ -2802,15 +2633,13 @@ function reVendorSkillPath(
 
 /**
  * FR-156 / FR-158: derive the {frontmatter sidecars, body_filename} list that
- * `assembleClaudeHarness` + `assembleGeminiHarness` need, POST-VENDOR. Tree
+ * the per-harness assemblers need, POST-VENDOR. Tree
  * vendoring brings the entire source dir minus the skip-list; the assemblers
  * only consume the frontmatter sidecar(s) + ONE body file (latest
  * `system-prompt-vN.md` when versioned, the named unversioned file otherwise).
  *
- * FR-158: includes BOTH `frontmatter.claude.md` and `frontmatter.gemini.md`
- * when present, so the Gemini assembler can find its operator-authored
- * override (path 1) before falling back to auto-translate from the Claude
- * sidecar (path 2). Operates over top-level vendored files (does NOT descend
+ * A `frontmatter.gemini.md` left by an older version is never listed: no
+ * assembler reads it, and it must not be taken for the body. Operates over top-level vendored files (does NOT descend
  * into nested sibling dirs like `routing/` or `archetypes/`).
  */
 function pickAssemblyFiles(
@@ -2828,9 +2657,6 @@ function pickAssemblyFiles(
   // index into this list.
   if (top.includes("frontmatter.claude.md")) {
     out.push("frontmatter.claude.md");
-  }
-  if (top.includes("frontmatter.gemini.md")) {
-    out.push("frontmatter.gemini.md");
   }
   if (versioned) {
     const re = globToRegExp(glob ?? "");
@@ -2953,12 +2779,13 @@ function copyAgentTreeRecursive(srcDir: string, destDir: string): number {
  * FR-156 / FR-158 stable content hash over a vendored agent tree. Same idiom
  * as `hashSkillTree` (sorted relpath + `\0` + bytes folded into one sha256)
  * but applies `isAgentTreeSkipped` AND explicitly excludes the per-harness
- * α-assembly outputs (`harness.claude.md`, `harness.gemini.md`). The
- * exclusion is load-bearing: those files are FR-152/FR-158 DERIVED OUTPUT
- * (from `frontmatter.{claude,gemini}.md` + chosen system-prompt-vN.md +
+ * α-assembly outputs (`harness.claude.md`, `harness.codex.toml`,
+ * `harness.opencode.md`, and a `harness.gemini.md` left by an older version).
+ * The exclusion is load-bearing: those files are FR-152/FR-158 DERIVED OUTPUT
+ * (from the frontmatter sidecar + chosen system-prompt-vN.md +
  * body-exception), and including them in the hash basis would make every
  * assembly re-write read as drift — same "hash before assembly" principle
- * `hashSurface` uses by computing the hash BEFORE the two assemble* calls
+ * `hashSurface` uses by computing the hash BEFORE the assemble* calls
  * at every vendor call site.
  *
  * Skip-list MUST match `isAgentTreeSkipped` byte-for-byte AND the bash
@@ -2979,9 +2806,9 @@ function hashAgentTree(treeDir: string): string {
         walk(childRel);
       } else if (e.isFile()) {
         // FR-156 / FR-158 / FR-159: per-harness outputs
-        // (`harness.claude.md`, `harness.gemini.md`, `harness.codex.toml`)
-        // are derived OUTPUT from α-assembly — excluding them from the
-        // hash basis keeps assembly re-runs from registering as drift.
+        // (`harness.claude.md`, `harness.codex.toml`, `harness.opencode.md`,
+        // and a `harness.gemini.md` left by an older version) are derived
+        // OUTPUT from α-assembly — excluding them from the hash basis keeps assembly re-runs from registering as drift.
         // Mirrors `hashSurface`'s "hash before assembly" timing.
         if (
           rel === "" &&
@@ -3036,9 +2863,8 @@ function parseTarget(spec: string): TargetSpec | string {
  * FR-143/FR-149: parse a SKILL `--target type:method:path` triple. Splits
  * the `type` off the first `:`, then the `method` off the next `:`;
  * everything remaining is the `path` (which MAY itself contain `:` —
- * preserved verbatim). Validates `type` ∈ {codex,gemini,claude}, `method` ∈
- * {compiler,converter,symlink}, and the per-type method allowlist via
- * VALID_SKILL_TYPE_METHOD_PAIRS (rejects e.g. claude/compiler). Returns
+ * preserved verbatim). Validates `type`, `method` and the per-type method allowlist via
+ * VALID_SKILL_TYPE_METHOD_PAIRS (rejects e.g. claude/command). Returns
  * the target or an error message.
  */
 function parseSkillTarget(spec: string): SkillTargetSpec | string {
@@ -3339,7 +3165,7 @@ async function runAdd(
       logError(
         `loadout add: entry '${opts.name}' is currently scope=global; ` +
           `re-run with --scope project to convert (this narrows availability — ` +
-          `claude/codex/gemini outside the listed --project paths will stop ` +
+          `every harness outside the listed --project paths will stop ` +
           `seeing '${opts.name}'). Overlay unchanged: ${overlayPath}`,
       );
       return 1;
@@ -3381,7 +3207,7 @@ async function runAdd(
   // overlay persist fails after vendoring, clean up the just-vendored tree
   // so a rejected add leaves no orphan copy.
   //
-  // `assembleClaudeHarness` / `assembleGeminiHarness` still need the EXACT
+  // The per-harness assemblers still need the EXACT
   // input set (frontmatter + chosen system-prompt-vN.md) — we recompute it
   // POST-VENDOR by filtering top-level vendored files against the canonical
   // glob/file. This keeps FR-152 assembly semantics unchanged.
@@ -3389,14 +3215,13 @@ async function runAdd(
   try {
     vendorAgentTreeAtomic(resolved.srcDir, vendoredDir);
     hash = hashAgentTree(vendoredDir);
-    // FR-152 / FR-158 α-assembly: emit BOTH per-harness derived outputs
-    // (`harness.claude.md` and `harness.gemini.md`) alongside frontmatter +
-    // body so claude/gemini compile-time symlinks resolve to their
-    // respective loadout file. No-op when no FR-151/FR-158 sidecar exists
-    // (the Gemini assembler will also no-op when neither sidecar is present).
+    // FR-152 / FR-158 α-assembly: emit the per-harness derived outputs
+    // alongside frontmatter + body so each compile-time symlink resolves to its
+    // loadout file. The Markdown assemblers are a no-op when no FR-151/FR-158
+    // sidecar exists.
     // Hash is computed BEFORE assembly so derived files are excluded from
     // origin freshness (downstream-derived; `hashAgentTree` also excludes
-    // both renamed outputs from the basis as belt-and-suspenders).
+    // them from the basis as belt-and-suspenders).
     const bxPath = resolvePersonalBodyExceptionPath(entry.body_exception);
     const assemblyFiles = pickAssemblyFiles(
       vendoredDir,
@@ -3405,7 +3230,6 @@ async function runAdd(
       unversionedFile,
     );
     assembleClaudeHarness(vendoredDir, assemblyFiles, bxPath);
-    assembleGeminiHarness(vendoredDir, assemblyFiles, bxPath);
     assembleCodexHarness(vendoredDir, assemblyFiles, bxPath);
     assembleOpencodeHarness(vendoredDir, assemblyFiles, bxPath);
   } catch (err) {
@@ -3603,7 +3427,6 @@ async function runAddGithub(
         selected.entry.canonical.file,
       );
       assembleClaudeHarness(vendoredDir, assemblyFiles, bxPath);
-      assembleGeminiHarness(vendoredDir, assemblyFiles, bxPath);
       assembleCodexHarness(vendoredDir, assemblyFiles, bxPath);
       assembleOpencodeHarness(vendoredDir, assemblyFiles, bxPath);
     } catch (err) {
@@ -3750,7 +3573,7 @@ function runAddSkill(opts: LoadoutOptions, overlayPath: string): number {
   // ~/.igris/loadout/. The symlink target IS the loadout-vendored copy;
   // aiming any symlink target there would create a self-referential link
   // the compiler can't safely follow. FR-157 widens the original claude-
-  // only guard to all symlink methods (codex/gemini/agents) — the cycle
+  // only guard to all symlink methods — the cycle
   // hazard was always type-agnostic; claude-only was a code-paint accident.
   // See L-515 (containment) + L-519.
   const loadoutRoot = loadoutDirPath();
@@ -3927,7 +3750,7 @@ function runAddSkill(opts: LoadoutOptions, overlayPath: string): number {
       logError(
         `loadout add-skill: block '${name}' is currently scope=global; ` +
           `re-run with --scope project to convert (this narrows availability — ` +
-          `claude/codex/gemini outside the listed --project paths will stop ` +
+          `every harness outside the listed --project paths will stop ` +
           `seeing skill block '${name}'). Overlay unchanged: ${overlayPath}`,
       );
       return 1;
@@ -4659,7 +4482,7 @@ function loadMergedMcpBlocks(
  * `mcp_servers` block whose `name === --name`, builds the native per-harness
  * entry via `buildHarnessMcpEntry` (which calls FR-165's `normalizeEnvForHarness`
  * per env key), and dispatches the write to the proven `mergeJsonConfig`
- * (claude/gemini/opencode) or `mergeTomlConfig` (codex). ONE harness per
+ * or `mergeTomlConfig` (codex). ONE harness per
  * invocation — the bash compile/drift driver loops the per-(mcp,target) rows.
  *
  * SECURITY: the ONLY harness that resolves a secret literal is codex (the others
@@ -4774,8 +4597,8 @@ function runProjectMcp(opts: LoadoutOptions): number {
   const secrets =
     harness === "codex" ? parseSecretsEnv(opts.secretsPath) : undefined;
   // FR-217 M2: the emitter SHAPE is selected via the descriptor's entry_shape
-  // (antigravity → gemini; others identity). The buildHarnessMcpEntry switch is
-  // KEPT intact (intrinsic emitter); only the selection now reads the descriptor.
+  // (antigravity → the shape named `gemini`; others identity). The
+  // buildHarnessMcpEntry switch is KEPT intact (intrinsic emitter); only the selection now reads the descriptor.
   const { entry, missing } = buildHarnessMcpEntry(
     block.canonical,
     mcpFacts(harness).entryShape,
@@ -4926,7 +4749,7 @@ function runProjectMcpViaDelegate(
 function runVerifyMcpGrant(opts: LoadoutOptions): number {
   if (opts.harness === undefined) {
     logError(
-      "loadout verify-mcp-grant: --harness <claude|codex|gemini|opencode|antigravity|cursor> is required",
+      "loadout verify-mcp-grant: --harness <claude|codex|opencode|antigravity|cursor> is required",
     );
     return 2;
   }
@@ -5289,7 +5112,7 @@ function runUnprojectMcp(opts: LoadoutOptions): number {
   const name = opts.name;
   if (opts.harness === undefined) {
     logError(
-      "loadout unproject-mcp: --harness <claude|codex|gemini|opencode|antigravity|cursor> is required",
+      "loadout unproject-mcp: --harness <claude|codex|opencode|antigravity|cursor> is required",
     );
     return 2;
   }
@@ -5532,7 +5355,7 @@ function reVendorPath(
   }
   try {
     vendorAgentTreeAtomic(origin.dir, vendoredDir);
-    // FR-152 / FR-158 α-assembly on re-vendor: regenerate BOTH per-harness
+    // FR-152 / FR-158 α-assembly on re-vendor: regenerate the per-harness
     // derived outputs from the freshly re-vendored frontmatter + body.
     // Idempotent — same inputs → same bytes.
     const bxPath = resolvePersonalBodyExceptionPath(entry.body_exception);
@@ -5543,7 +5366,6 @@ function reVendorPath(
       entry.canonical.file,
     );
     assembleClaudeHarness(vendoredDir, assemblyFiles, bxPath);
-    assembleGeminiHarness(vendoredDir, assemblyFiles, bxPath);
     assembleCodexHarness(vendoredDir, assemblyFiles, bxPath);
     assembleOpencodeHarness(vendoredDir, assemblyFiles, bxPath);
   } catch (err) {
@@ -5628,7 +5450,7 @@ async function reVendorGithub(
       // tarball's sandbox (L-515).
       vendorAgentTreeAtomic(selected.srcDir, vendoredDir);
       // FR-152 / FR-158 α-assembly on github re-vendor: same idempotent
-      // regeneration of BOTH per-harness derived outputs.
+      // regeneration of the per-harness derived outputs.
       const bxPath = resolvePersonalBodyExceptionPath(entry.body_exception);
       const assemblyFiles = pickAssemblyFiles(
         vendoredDir,
@@ -5637,7 +5459,6 @@ async function reVendorGithub(
         selected.entry.canonical.file,
       );
       assembleClaudeHarness(vendoredDir, assemblyFiles, bxPath);
-      assembleGeminiHarness(vendoredDir, assemblyFiles, bxPath);
       assembleCodexHarness(vendoredDir, assemblyFiles, bxPath);
       assembleOpencodeHarness(vendoredDir, assemblyFiles, bxPath);
     } catch (err) {
@@ -6316,7 +6137,7 @@ function runProjectHook(opts: LoadoutOptions): number {
   }
 
   // --- antigravity (FR-181): config-merge into ~/.gemini/config/hooks.json. --
-  // Same group/file structure as claude (gemini-cli hook format is
+  // Same group/file structure as claude (the format is
   // `{hooks:{<Event>:[group]}}`), only the FILE differs. Reuses the shared
   // merge helper below. The bridge command path must exist (belt-and-suspenders).
   if (harness === "antigravity") {

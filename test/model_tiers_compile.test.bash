@@ -2,25 +2,23 @@
 source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" || exit 2
 # model_tiers_compile.test.bash — FR-277 (AC1-AC4, AC7). The tier map in
 # harness-manifest.json compiles to the Claude projection (the canonical
-# core/agents/<name>.md frontmatter: `model:` and `effort:`) and to the Codex
-# TOML (`model`, `model_reasoning_effort`); Gemini and OpenCode drop both keys.
+# core/agents/<name>.md frontmatter: `model:` and `effort:`). OpenCode drops both
+# keys, and no model is written into a Codex agent (TD-385).
 #
 # Every compile runs on a TEMP COPY of the real harness-manifest.json and
 # core/agents under a fenced HOME and IGRIS_BRAIN_DIR inside this test's mktemp
 # root, `--surface agents` only. The copy is a git work tree (the stamp writes
 # canonicals only there, S7) except in MT8.
 #
-#   MT0  (AC2/AC3) --target all: 20 targets — 20 ok; role keys = agents[].name
+#   MT0  (AC2/AC3) --target all: 15 targets — 15 ok; role keys = agents[].name
 #        = core/agents stems; canonical model/effort = the claude column (read
-#        by this test's own python); 5 TOMLs carry the codex column; 10
-#        Gemini/OpenCode files carry no ^model / ^effort
+#        by this test's own python); the 5 Codex TOMLs, linked from
+#        ~/.codex/agents, and the 5 OpenCode files carry no model or effort
 #   MT0M mutation M3: the resolver ignores the role effort -> MT0 goes red
 #   MT1  (AC4, Claude) tiers.fast.claude.model=probe-c moves exactly
 #        sentinel.md and warden.md, their model line only
 #   MT1M mutation M1: stamping every role with warden's tier -> 5 files move
-#   MT2  (AC4, Codex) tiers.fast.codex.model=probe-x moves only those two
-#        harness.codex.toml, their `model =` line only; canonicals unchanged
-#   MT2M mutation M2: the Codex lookup dropped -> MT2 goes red
+#   MT2  (TD-385) tiers.fast.codex.model=probe-x moves 0 files
 #   MT3  control: changing every tiers.deep value moves 0 files (no role
 #        defaults to deep; size steps are per-run, never compiled)
 #   MT4  a recompile changes nothing: canonical inode + mtime, loadout bytes
@@ -31,12 +29,13 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #   MT6  --target codex leaves canonicals alone; --target claude only stamps
 #        (the fenced loadout stays absent)
 #   MT7  a tier-less inline canonical compiles to fr159-codex-golden.toml
-#        (minus the marker line, a pin); adding a role gives
-#        fr277-codex-tier-golden.toml (captured from bash)
+#        (minus the marker line, a pin)
 #   MT8  (S7) PROJECT_ROOT outside a git work tree: a mismatched canonical is
 #        a FAIL row and the file's sha is unchanged
 #   MT9  a role `ghost`, or a by_size step lighter than the role default,
 #        fails validation naming the field; the clean twin passes
+#   T12  (TD-385) the command for a user of Igris (project root = the brain
+#        dir, no git tree) links the Codex agents into ~/.codex/agents
 
 load test_helper
 
@@ -108,7 +107,7 @@ mt0_check() {
   local out
   out="$(bash "$1/compile_harnesses.sh" --project-root "$PROJ" --manifest "$PROJ/harness-manifest.json" \
            --surface agents --target all 2>&1)" || { echo "$out"; return 1; }
-  [[ "$out" == *"20 targets — 20 ok, 0 failed"* ]] || { echo "$out"; return 1; }
+  [[ "$out" == *"15 targets — 15 ok, 0 failed"* ]] || { echo "$out"; return 1; }
   python3 - "$PROJ" "$IGRIS_BRAIN_DIR" "$HOME" <<'PY'
 import json, os, re, sys
 proj, brain, home = sys.argv[1:4]
@@ -138,33 +137,34 @@ for name in names:
     ei = [i for i, l in enumerate(f) if l.startswith("effort:")]
     if f[mi[0]] != "model: " + model or len(ei) != 1 or f[ei[0]] != "effort: " + effort or ei[0] != mi[0] + 1:
         bad.append("claude %s: %s" % (name, f))
-    cmodel, ceffort = want(name, "codex")
     toml_path = os.path.join(brain, "loadout/agents", name, "harness.codex.toml")
+    link = os.path.join(home, ".codex/agents", name + ".toml")
+    if not os.path.islink(link) or os.path.realpath(link) != os.path.realpath(toml_path):
+        bad.append("codex %s: %s is not a link to the loadout" % (name, link))
     text = open(toml_path, encoding="utf-8").read()
     if tomllib is not None:
         d = tomllib.loads(text)
-        got = (d.get("model"), d.get("model_reasoning_effort"))
-    else:
-        g = lambda k: (re.search(r'^%s = "([^"]*)"$' % k, text, re.M) or [None, None])[1]
-        got = (g("model"), g("model_reasoning_effort"))
-    if got != (cmodel, ceffort):
-        bad.append("codex %s: %s" % (name, got))
-    for h, p in (("gemini", "harness.gemini.md"), ("opencode", "harness.opencode.md")):
-        t = open(os.path.join(brain, "loadout/agents", name, p), encoding="utf-8").read()
-        if re.search(r"^(model|effort)\s*:", t, re.M):
-            bad.append("%s %s carries model/effort" % (h, name))
+        if sorted(d) != ["description", "developer_instructions", "name"]:
+            bad.append("codex %s: keys %s" % (name, sorted(d)))
+    if re.search(r"^model", text, re.M):
+        bad.append("codex %s carries a model" % name)
+    t = open(os.path.join(brain, "loadout/agents", name, "harness.opencode.md"), encoding="utf-8").read()
+    if re.search(r"^(model|effort)\s*:", t, re.M):
+        bad.append("opencode %s carries model/effort" % name)
 print("\n".join(bad))
 sys.exit(1 if bad else 0)
 PY
 }
 
-@test "MT0 (AC2/AC3): 20 targets — 20 ok; canonical = claude column, TOML = codex column, Gemini/OpenCode drop both" {
+@test "MT0 (AC2/AC3): 15 targets — 15 ok; canonical = claude column; Codex and OpenCode files carry no model or effort" {
   run mt0_check "$ADAPTERS"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  # The 10 Gemini/OpenCode targets resolve into the fence (count guard).
+  # The 5 OpenCode targets resolve into the fence (count guard).
   local n
-  n="$(find "$IGRIS_BRAIN_DIR/loadout/agents" -name 'harness.gemini.md' -o -name 'harness.opencode.md' | grep -c .)"
-  [ "$n" -eq 10 ] || { echo "gemini+opencode files: $n"; return 1; }
+  n="$(find "$IGRIS_BRAIN_DIR/loadout/agents" -name 'harness.opencode.md' | grep -c .)"
+  [ "$n" -eq 5 ] || { echo "opencode files: $n"; return 1; }
+  # The compiled warden holds the text of the current canonical.
+  grep -q 'Claims and Evidence' "$HOME/.codex/agents/warden.toml" || return 1
 }
 
 @test "MT0M: mutation M3 — a resolver that ignores the role effort turns MT0 red (architect reads medium)" {
@@ -220,37 +220,17 @@ PY
   [ "$(printf '%s\n' "$output" | grep -c '^proj/core/agents/')" -eq 5 ] || { echo "$output"; return 1; }
 }
 
-@test "MT2 (AC4, Codex): fast.codex.model moves only sentinel's and warden's harness.codex.toml, the model line only" {
+@test "MT2 (TD-385): fast.codex.model moves 0 files — no model is written into a Codex agent" {
   run compile --target all
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  cp "$IGRIS_BRAIN_DIR/loadout/agents/warden/harness.codex.toml" "$TEST_TEMP_DIR/w.before"
   snapshot "$TEST_TEMP_DIR/a"
+  [ "$(grep -c 'harness.codex.toml$' "$TEST_TEMP_DIR/a")" -eq 5 ] || return 1
   set_map 't["tiers"]["fast"]["codex"]["model"] = "probe-x"'
   run compile --target all
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   snapshot "$TEST_TEMP_DIR/b"
   run changed "$TEST_TEMP_DIR/a" "$TEST_TEMP_DIR/b"
-  [ "$output" = "$(printf 'brain/loadout/agents/sentinel/harness.codex.toml\nbrain/loadout/agents/warden/harness.codex.toml')" ] \
-    || { echo "$output"; return 1; }
-  run diff "$TEST_TEMP_DIR/w.before" "$IGRIS_BRAIN_DIR/loadout/agents/warden/harness.codex.toml"
-  [ "$(printf '%s\n' "$output" | grep -c '^[<>]')" -eq 2 ] || { echo "$output"; return 1; }
-  [[ "$output" == *'> model = "probe-x"'* ]] || { echo "$output"; return 1; }
-}
-
-@test "MT2M: mutation M2 — dropping the Codex lookup leaves the TOMLs without the model keys" {
-  local root="$TEST_TEMP_DIR/mut"
-  mkdir -p "$root/core/scripts"
-  cp -R "$ADAPTERS" "$root/core/scripts/cli-adapters"
-  cp "$IGRIS_ROOT/harness-manifest.json" "$root/harness-manifest.json"
-  local site='MODEL_TIER_CODEX_ROWS="$(igris_model_tier rows "$MANIFEST" codex)"'
-  [ "$(grep -cF -- "$site" "$root/core/scripts/cli-adapters/compile_harnesses.sh")" -eq 1 ] || return 1
-  sed -i.bak -e 's/^\( *\)MODEL_TIER_CODEX_ROWS="\$(igris_model_tier rows "\$MANIFEST" codex)"/\1MODEL_TIER_CODEX_ROWS=""/' \
-    "$root/core/scripts/cli-adapters/compile_harnesses.sh"
-  [ "$(grep -cF -- "$site" "$root/core/scripts/cli-adapters/compile_harnesses.sh")" -eq 0 ] || return 1
-  run bash "$root/core/scripts/cli-adapters/compile_harnesses.sh" --project-root "$PROJ" \
-    --manifest "$PROJ/harness-manifest.json" --surface agents --target codex
-  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  ! grep -q '^model = ' "$IGRIS_BRAIN_DIR/loadout/agents/warden/harness.codex.toml" || return 1
+  [ -z "$output" ] || { echo "moved: $output"; return 1; }
 }
 
 @test "MT3 (control): changing every tiers.deep value moves 0 files" {
@@ -289,7 +269,7 @@ t["tiers"]["deep"]["claude"]["model"] = "probe-deep"'
   run bash "$GUARD" --project-root "$PROJ" --manifest "$PROJ/harness-manifest.json" --surface agents
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$(printf '%s\n' "$output" | grep -cE '^  \[[a-z]+/model-tier\] MATCH$')" -eq 5 ] || { echo "$output"; return 1; }
-  [[ "$output" == *"20 targets — 20 in sync, 0 drifted/missing"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"15 targets — 15 in sync, 0 drifted/missing"* ]] || { echo "$output"; return 1; }
   # Planted: a hand edit of a stamped line.
   sed -i.bak -e 's/^model: sonnet$/model: opus/' "$PROJ/core/agents/warden.md"
   grep -qx 'model: opus' "$PROJ/core/agents/warden.md" || return 1
@@ -314,8 +294,7 @@ t["tiers"]["deep"]["claude"]["model"] = "probe-deep"'
   [ ! -e "$IGRIS_BRAIN_DIR/loadout" ] || { ls -R "$IGRIS_BRAIN_DIR"; return 1; }
 }
 
-# mt7_project <with-role:0|1> — the fr159 golden inputs laid out as an inline
-# canonical, plus (optionally) a tier map that gives fixture-agent a role.
+# mt7_project — the fr159 golden inputs laid out as an inline canonical.
 mt7_project() {
   local p="$FENCE/mt7"
   mkdir -p "$p/canon"
@@ -323,33 +302,24 @@ mt7_project() {
   { cat "$FIXTURES/fr159-codex-golden-frontmatter.md"
     awk 'NR==1&&/^---$/{f=1;next} f&&/^---$/{f=0;next} !f' "$FIXTURES/fr159-codex-golden-body.md"
   } > "$p/canon/fixture-agent.md"
-  python3 - "$p/harness-manifest.json" "$IGRIS_ROOT/harness-manifest.json" "$1" <<'PY'
+  python3 - "$p/harness-manifest.json" <<'PY'
 import json, sys
-out, real, with_role = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+out = sys.argv[1]
 m = {"version": 1, "agents": [{"name": "fixture-agent",
      "canonical": {"dir": "canon", "file": "fixture-agent.md", "versioned": False},
      "targets": [{"type": "codex", "path": ".codex/agents/fixture-agent.toml"}]}]}
-if with_role:
-    m["model_tiers"] = {"tiers": json.load(open(real, encoding="utf-8"))["model_tiers"]["tiers"],
-                        "roles": {"fixture-agent": {"tier": "fast"}}}
 json.dump(m, open(out, "w", encoding="utf-8"), indent=2)
 PY
   echo "$p"
 }
 
-@test "MT7: tier-less inline canonical = fr159 golden (pin); with a role = fr277-codex-tier-golden.toml" {
+@test "MT7: tier-less inline canonical = fr159 golden (pin)" {
   local p
-  p="$(mt7_project 0)"
+  p="$(mt7_project)"
   run bash "$COMPILE" --project-root "$p" --surface agents --target codex
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   diff <(tail -n +2 "$IGRIS_BRAIN_DIR/loadout/agents/fixture-agent/harness.codex.toml") \
        <(tail -n +2 "$FIXTURES/fr159-codex-golden.toml") || return 1
-  rm -rf "$p"
-  p="$(mt7_project 1)"
-  run bash "$COMPILE" --project-root "$p" --surface agents --target codex
-  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  cmp "$IGRIS_BRAIN_DIR/loadout/agents/fixture-agent/harness.codex.toml" \
-      "$FIXTURES/fr277-codex-tier-golden.toml" || return 1
 }
 
 @test "MT8 (S7): outside a git work tree a mismatched canonical is a FAIL row and stays byte-identical" {
@@ -381,4 +351,21 @@ PY
   run bash -c "source '$ADAPTERS/_common.sh' && validate_manifest '$PROJ/harness-manifest.json' '$ADAPTERS/manifest.schema.json'"
   [ "$status" -ne 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *"model_tiers/roles/forger/by_size/L"* ]] || { echo "$output"; return 1; }
+}
+
+@test "T12 (TD-385): the command for a user of Igris links the Codex agents into ~/.codex/agents" {
+  # The runtime layout after `igris refresh`: the brain dir is not a git tree.
+  local brain="$HOME/.igris" name
+  mkdir -p "$brain/core"
+  cp "$IGRIS_ROOT/harness-manifest.json" "$brain/core/harness-manifest.json"
+  cp -R "$IGRIS_ROOT/core/agents" "$brain/core/agents"
+  ! git -C "${brain:?}" rev-parse --is-inside-work-tree >/dev/null 2>&1 || skip "TMPDIR is inside a git work tree"
+  run env IGRIS_BRAIN_DIR="$brain" bash "$COMPILE" --project-root "$brain" \
+    --manifest "$brain/core/harness-manifest.json" --surface agents --target codex
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  for name in $CORE_AGENTS; do
+    [ -L "$HOME/.codex/agents/$name.toml" ] || { echo "$name: no link"; return 1; }
+    cmp "$HOME/.codex/agents/$name.toml" "$brain/loadout/agents/$name/harness.codex.toml" || return 1
+  done
+  [ ! -e "$brain/.codex" ] || return 1
 }

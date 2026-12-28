@@ -72,9 +72,9 @@
 #      core/scripts/cli-adapters/model_tier.sh review, compares the latest
 #      warden stop/error row with every forger and orchestrator row
 #      (model_resolved, else model_requested). EQUAL on a provider whose tiers
-#      compile projects (anthropic until TD-385) refuses; an equal pair on
-#      another provider (EQUAL_UNPROJECTED) and UNKNOWN are printed, never
-#      refused and never a pass; NO_REVIEW is silent (TD-499's audit lists
+#      compile projects (anthropic) refuses. Igris writes no model into another
+#      provider's agent files, so an equal pair there (EQUAL_UNPROJECTED) and
+#      UNKNOWN are printed, never refused and never a pass; NO_REVIEW is silent (TD-499's audit lists
 #      unreviewed closes). Bypass: IGRIS_BYPASS_REVIEW_MODEL_GATE=1.
 #
 #   The six are independent: the length check runs first and is unchanged
@@ -172,8 +172,8 @@
 #       name (the gate reads the log you wrote; a skipped phase demands
 #       nothing).
 #     - §4 only: a reviewer that ran on another model than its event row
-#       records (the row is the record), an equal pair on a provider compile
-#       does not project yet (reported until TD-385), and a brief with no
+#       records (the row is the record), an equal pair on a provider whose
+#       agent files Igris writes no model into (reported), and a brief with no
 #       warden row (silent; TD-499's weekly audit lists unreviewed closes).
 #   All of those land in the same L3 accumulation net.
 #
@@ -846,7 +846,7 @@ if [ "${IGRIS_BYPASS_REVIEW_MODEL_GATE:-0}" != "1" ]; then
           ;;
         6)
           printf '%s\n' "$rm_out"
-          echo "  reported, not refused: tiers for this provider are compiled at TD-385"
+          echo "  reported, not refused: Igris writes no model into this provider's agent files"
           ;;
         3)
           printf '%s\n' "$rm_out"

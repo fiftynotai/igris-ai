@@ -426,7 +426,7 @@ async function main(argv: string[]): Promise<void> {
     )
     .option("--manifest <path>", "base manifest override (default: <project-root>/harness-manifest.json)")
     .option("--overlay <path>", "personal-overlay manifest override (default: auto-discover)")
-    .option("--target <kind>", "restrict to one target type: claude | codex | gemini | opencode | all (compile only)")
+    .option("--target <kind>", "restrict to one target type: claude | codex | opencode | all (compile only)")
     .option("--surface <kind>", "restrict to one projection surface: agents | skills | mcp | hook | all (compile only)")
     .option("--filter <glob>", "only process agents whose name matches the glob")
     .action(
@@ -699,7 +699,6 @@ async function main(argv: string[]): Promise<void> {
           if (
             opts.harness === "claude" ||
             opts.harness === "codex" ||
-            opts.harness === "gemini" ||
             opts.harness === "opencode" ||
             opts.harness === "antigravity" ||
             opts.harness === "cursor"
@@ -707,7 +706,7 @@ async function main(argv: string[]): Promise<void> {
             harnessArg = opts.harness;
           } else {
             process.stderr.write(
-              `loadout: --harness value '${opts.harness}' is not one of 'claude' | 'codex' | 'gemini' | 'opencode' | 'antigravity' | 'cursor'\n`,
+              `loadout: --harness value '${opts.harness}' is not one of 'claude' | 'codex' | 'opencode' | 'antigravity' | 'cursor'\n`,
             );
             process.exitCode = 2;
             return;
@@ -908,7 +907,7 @@ async function main(argv: string[]): Promise<void> {
         "every harness with an agent_id, agents from the entry's own targets[], " +
         "hooks from every harness with hooks.supported true (run " +
         "`jq -r '.harnesses | keys[]' harness-manifest.json` to re-derive the " +
-        "roster). Deletes the skill copies or the compiled agent files, un-merges the " +
+        "roster). Deletes the skill copies or the agent links, un-merges the " +
         "named native-config block, de-materializes from the loadout (personal) / " +
         "deletes the core/ source + un-sweeps the §13 enumeration surfaces (core), " +
         "then VERIFIES the surface is ABSENT (drift-clean = removed). Core-vs-" +

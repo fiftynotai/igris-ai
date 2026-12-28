@@ -143,8 +143,7 @@ function seedAgentRepo(repoRoot: string): void {
             name: "architect",
             canonical: { dir: "core/agents", file: "architect.md", versioned: false },
             targets: [
-              { type: "codex", path: ".codex/agents/architect.toml" },
-              { type: "gemini", path: "~/.gemini/agents/architect.md" },
+              { type: "codex", path: "~/.codex/agents/architect.toml" },
               { type: "opencode", path: "~/.config/opencode/agent/architect.md" },
             ],
           },
@@ -208,16 +207,15 @@ describe("addCoreAgent — happy path", () => {
     expect(r.verifyOutput).toContain("MATCH");
     expect(r.verifyOutput).toContain("0 MISMATCH");
 
-    // (2) Manifest entry appended with codex/gemini/opencode targets.
+    // (2) Manifest entry appended with codex/opencode targets.
     const manifest = JSON.parse(
       readFileSync(join(repo, "harness-manifest.json"), "utf-8"),
-    ) as { agents: Array<{ name: string; targets: Array<{ type: string }> }> };
+    ) as { agents: Array<{ name: string; targets: Array<{ type: string; path: string }> }> };
     const entry = manifest.agents.find((a) => a.name === "scribe");
     expect(entry).toBeDefined();
-    expect(entry!.targets.map((t) => t.type).sort()).toEqual([
-      "codex",
-      "gemini",
-      "opencode",
+    expect(entry!.targets).toEqual([
+      { type: "codex", path: "~/.codex/agents/scribe.toml" },
+      { type: "opencode", path: "~/.config/opencode/agent/scribe.md" },
     ]);
 
     // (3) ENUMERATION (FR-187 Phase 2b): the regenerated roster now contains the
@@ -487,7 +485,7 @@ describe("addCoreMcp — TD-283 descriptor-derived --target reaches cursor", () 
 
 describe("addCoreHook — TD-284 hook --target still rejects a non-hook harness post type-widen", () => {
   it("rejects --target codex:merge (codex is NOT in hookTargetTypes()) even though HookCoreTargetType is now HarnessId", () => {
-    // TD-284 widened the compile-time type from Exclude<HarnessId, codex|gemini|
+    // TD-284 widened the compile-time type from Exclude<HarnessId, codex|
     // cursor> to the full HarnessId. The RUNTIME gate is unchanged: the target
     // validator reads the descriptor's hook-surface set (hookTargetTypes() =
     // claude/opencode/antigravity via hooks.supported), so a non-hook harness is
@@ -562,7 +560,7 @@ describe("addCoreMcp — guards", () => {
       name: "dupe",
       projectRoot: repo,
       command: "other",
-      targets: ["gemini:merge"],
+      targets: ["opencode:merge"],
       skipMirror: true,
     });
     expect(r.ok).toBe(false);

@@ -40,7 +40,6 @@ interface CLISpec {
 const CLI_CATALOG: ReadonlyArray<CLISpec> = [
   { target: "claude", binary: "claude", configDirRel: ".claude" },
   { target: "codex", binary: "codex", configDirRel: ".codex" },
-  { target: "gemini", binary: "gemini", configDirRel: ".gemini" },
   { target: "opencode", binary: "opencode", configDirRel: ".config/opencode" },
   { target: "antigravity", binary: "agy", configDirRel: ".gemini" },
   // FR-192: Cursor's headless agent is `cursor-agent` (the `cursor` binary is the
@@ -72,7 +71,6 @@ export function detectInstalledCLIs(): DetectionResult {
   const detail: DetectionResult["detail"] = {
     claude: { onPath: false, configDir: false, pathHit: null },
     codex: { onPath: false, configDir: false, pathHit: null },
-    gemini: { onPath: false, configDir: false, pathHit: null },
     opencode: { onPath: false, configDir: false, pathHit: null },
     antigravity: { onPath: false, configDir: false, pathHit: null },
     cursor: { onPath: false, configDir: false, pathHit: null },

@@ -64,10 +64,9 @@ const MCP_PATH = "/fake/bundled/brain-mcp-server/dist/index.js";
 function sandboxConfigPaths(): Record<McpHarness, string> {
   return {
     claude: join(workDir, ".claude.json"),
-    gemini: join(workDir, "gemini", "settings.json"),
     codex: join(workDir, "codex", "config.toml"),
     opencode: join(workDir, "opencode", "opencode.json"),
-    // FR-179: antigravity rides gemini's `mcpServers` shape but a DISTINCT
+    // FR-179: antigravity uses the `gemini` entry shape in its own
     // file. WITHOUT this override the harness falls through to the REAL
     // ~/.gemini/config/mcp_config.json on the dev box (the isolation leak that
     // made scenarios 4/5/7 report unchanged/updated instead of registered).
@@ -104,10 +103,10 @@ function getMap(
 }
 
 // ---------------------------------------------------------------------------
-// Scenario 1 — all-5 wired with correct per-harness shapes
+// Scenario 1 — all wired with correct per-harness shapes
 // ---------------------------------------------------------------------------
-describe("registerBrainAcrossHarnesses — all 6 wired (scenario 1)", () => {
-  it("writes the correct per-harness shape into each of the 6 configs", () => {
+describe("registerBrainAcrossHarnesses — all 5 wired (scenario 1)", () => {
+  it("writes the correct per-harness shape into each of the 5 configs", () => {
     const configPaths = sandboxConfigPaths();
     const results = registerBrainAcrossHarnesses({
       mcpEntryPath: MCP_PATH,
@@ -115,7 +114,7 @@ describe("registerBrainAcrossHarnesses — all 6 wired (scenario 1)", () => {
     });
 
     expect(results.map((r) => r.harness).sort()).toEqual(
-      ["antigravity", "claude", "codex", "cursor", "gemini", "opencode"].sort(),
+      ["antigravity", "claude", "codex", "cursor", "opencode"].sort(),
     );
     for (const r of results) {
       expect(r.result.outcome).toBe("registered");
@@ -130,16 +129,8 @@ describe("registerBrainAcrossHarnesses — all 6 wired (scenario 1)", () => {
       env: {},
     });
 
-    // Gemini — mcpServers map, NO `type`.
-    const gemini = getMap(readJson(configPaths.gemini), "mcpServers");
-    expect(gemini["igris-brain"]).toEqual({
-      command: "node",
-      args: [MCP_PATH],
-      env: {},
-    });
-
-    // FR-179: Antigravity — mcpServers map, gemini-IDENTICAL shape (NO `type`),
-    // but a DISTINCT config file (~/.gemini/config/mcp_config.json).
+    // FR-179: Antigravity — mcpServers map, the `gemini` shape (NO `type`), in
+    // its own config file (~/.gemini/config/mcp_config.json).
     const antigravity = getMap(
       readJson(configPaths.antigravity),
       "mcpServers",
@@ -149,8 +140,6 @@ describe("registerBrainAcrossHarnesses — all 6 wired (scenario 1)", () => {
       args: [MCP_PATH],
       env: {},
     });
-    // The bytes match gemini's entry exactly — only the path differs.
-    expect(antigravity["igris-brain"]).toEqual(gemini["igris-brain"]);
 
     // OpenCode — `mcp` map, type:"local", FUSED command array, `environment`.
     const opencode = getMap(readJson(configPaths.opencode), "mcp");
@@ -209,7 +198,7 @@ describe("registerBrainAcrossHarnesses — path is bundledMcpEntryPath() (scenar
     // the FR-166 dev-path trap. The leading `dist/<bundle>` segment proves it.
     expect(expected).toContain(join("dist", "brain-mcp-server", "dist", "index.js"));
 
-    // Claude / Gemini args[0].
+    // Claude / Antigravity args[0].
     const claudeArgs = (
       getMap(readJson(configPaths.claude), "mcpServers")["igris-brain"] as {
         args: string[];
@@ -217,12 +206,12 @@ describe("registerBrainAcrossHarnesses — path is bundledMcpEntryPath() (scenar
     ).args;
     expect(claudeArgs[0]).toBe(expected);
 
-    const geminiArgs = (
-      getMap(readJson(configPaths.gemini), "mcpServers")["igris-brain"] as {
+    const antigravityArgs = (
+      getMap(readJson(configPaths.antigravity), "mcpServers")["igris-brain"] as {
         args: string[];
       }
     ).args;
-    expect(geminiArgs[0]).toBe(expected);
+    expect(antigravityArgs[0]).toBe(expected);
 
     // OpenCode fused command[1].
     const ocCmd = (
@@ -288,7 +277,7 @@ describe("registerBrainAcrossHarnesses — no-clobber (scenario 4)", () => {
     // Create the parent dirs first so we can seed configs BEFORE the function
     // runs (the function would benign-create them, but our seed writes precede
     // that). Each is seeded with a sibling MCP + a non-MCP top-level key.
-    mkdirSync(join(workDir, "gemini"), { recursive: true });
+    mkdirSync(join(workDir, "gemini", "config"), { recursive: true });
     mkdirSync(join(workDir, "opencode"), { recursive: true });
     mkdirSync(join(workDir, "codex"), { recursive: true });
 
@@ -302,7 +291,7 @@ describe("registerBrainAcrossHarnesses — no-clobber (scenario 4)", () => {
       ) + "\n",
     );
     writeFileSync(
-      configPaths.gemini,
+      configPaths.antigravity,
       JSON.stringify({ theme: "dark", mcpServers: { "other-server": sibling } }, null, 2) + "\n",
     );
     writeFileSync(
@@ -329,11 +318,11 @@ describe("registerBrainAcrossHarnesses — no-clobber (scenario 4)", () => {
     expect(claudeServers["other-server"]).toEqual(sibling);
     expect(claudeServers["igris-brain"]).toBeDefined();
 
-    // Gemini.
-    const gemini = readJson(configPaths.gemini);
-    expect(gemini.theme).toBe("dark");
-    expect(getMap(gemini, "mcpServers")["other-server"]).toEqual(sibling);
-    expect(getMap(gemini, "mcpServers")["igris-brain"]).toBeDefined();
+    // Antigravity.
+    const antigravity = readJson(configPaths.antigravity);
+    expect(antigravity.theme).toBe("dark");
+    expect(getMap(antigravity, "mcpServers")["other-server"]).toEqual(sibling);
+    expect(getMap(antigravity, "mcpServers")["igris-brain"]).toBeDefined();
 
     // OpenCode.
     const opencode = readJson(configPaths.opencode);
@@ -370,7 +359,7 @@ describe("registerBrainAcrossHarnesses — absent config dir (scenario 5)", () =
     for (const r of results) {
       expect(r.result.outcome).toBe("registered");
     }
-    // All 4 files now exist (parent dirs created on demand).
+    // All files now exist (parent dirs created on demand).
     for (const p of Object.values(configPaths)) {
       expect(existsSync(p)).toBe(true);
     }
@@ -397,7 +386,7 @@ describe("registerBrainAcrossHarnesses — one malformed, others succeed (scenar
     );
     expect(byHarness.claude.outcome).toBe("failed");
     expect(byHarness.claude.error).toBeTruthy();
-    expect(byHarness.gemini.outcome).toBe("registered");
+    expect(byHarness.antigravity.outcome).toBe("registered");
     expect(byHarness.codex.outcome).toBe("registered");
     expect(byHarness.opencode.outcome).toBe("registered");
 

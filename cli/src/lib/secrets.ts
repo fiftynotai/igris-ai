@@ -4,7 +4,7 @@
  * Pure helpers over `~/.igris/secrets.env` — the single source of real MCP
  * secrets. The loadout overlay only ever stores `${VAR}` indirection refs;
  * the actual literal is resolved from this file at the Codex compile-time
- * projection (FR-164). claude/gemini/opencode resolve the ref + inherit
+ * projection (FR-164). Every other harness resolves the ref + inherits
  * exported env at launch, so they never need this library.
  *
  * SECURITY: these helpers NEVER log a value (resolved or otherwise) and NEVER

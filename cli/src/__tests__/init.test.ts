@@ -219,7 +219,7 @@ describe("init — fresh install via --from-source", () => {
   });
 
   // FR-169: init wires igris-brain into ALL harness configs (not just Claude).
-  // FR-179 added antigravity as the 5th (~/.gemini/config/mcp_config.json).
+  // FR-179 added antigravity (~/.gemini/config/mcp_config.json).
   it("registers igris-brain into all Igris harness configs (FR-169 + FR-179)", async () => {
     const { runInit } = await import("../verbs/init.js");
     const { bundledMcpEntryPath } = await import("../lib/paths.js");
@@ -240,12 +240,8 @@ describe("init — fresh install via --from-source", () => {
       join("dist", "brain-mcp-server", "dist", "index.js"),
     );
 
-    // Gemini — ~/.gemini/settings.json mcpServers.igris-brain.
-    const gemini = JSON.parse(
-      readFileSync(join(homeOverride, ".gemini", "settings.json"), "utf-8"),
-    ) as { mcpServers: Record<string, { args: string[] }> };
-    expect(gemini.mcpServers["igris-brain"]).toBeDefined();
-    expect(gemini.mcpServers["igris-brain"].args[0]).toBe(bundled);
+    // Gemini CLI is not a target: no file of its own appears (TD-504).
+    expect(existsSync(join(homeOverride, ".gemini", "settings.json"))).toBe(false);
 
     // OpenCode — ~/.config/opencode/opencode.json mcp.igris-brain.
     const opencode = JSON.parse(
@@ -266,7 +262,7 @@ describe("init — fresh install via --from-source", () => {
     expect(codexText).toContain(bundled);
 
     // FR-179: Antigravity — ~/.gemini/config/mcp_config.json mcpServers.igris-brain.
-    // DISTINCT file from gemini's settings.json; gemini-IDENTICAL entry shape.
+    // The `gemini` entry shape: no `type`.
     const antigravity = JSON.parse(
       readFileSync(
         join(homeOverride, ".gemini", "config", "mcp_config.json"),
@@ -275,10 +271,11 @@ describe("init — fresh install via --from-source", () => {
     ) as { mcpServers: Record<string, { args: string[] }> };
     expect(antigravity.mcpServers["igris-brain"]).toBeDefined();
     expect(antigravity.mcpServers["igris-brain"].args[0]).toBe(bundled);
-    // Same bytes as gemini's entry (only the file differs).
-    expect(antigravity.mcpServers["igris-brain"]).toEqual(
-      gemini.mcpServers["igris-brain"],
-    );
+    expect(antigravity.mcpServers["igris-brain"]).toEqual({
+      command: "node",
+      args: [bundled],
+      env: {},
+    });
   });
 });
 

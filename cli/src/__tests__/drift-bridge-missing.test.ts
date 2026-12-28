@@ -59,11 +59,11 @@ describe("bridge-missing", () => {
     writeConfig(null);
     const drift = detectBridgeMissing({
       detectFn: () => ({
-        detected: new Set<CLITarget>(["claude", "gemini"]),
+        detected: new Set<CLITarget>(["claude", "codex"]),
       }),
     });
     expect(drift.length).toBe(2);
-    expect(drift.map((d) => d.path).sort()).toEqual(["claude", "gemini"]);
+    expect(drift.map((d) => d.path).sort()).toEqual(["claude", "codex"]);
   });
 
   it("does NOT flag when every detected CLI has a bridge entry", () => {

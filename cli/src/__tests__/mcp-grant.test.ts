@@ -12,7 +12,6 @@
  *      - claude       permissions.allow += "mcp__igris-brain__*"
  *      - antigravity  permissions.allow += "mcp(igris-brain/*)"
  *      - codex        [projects."<folder>"] trust_level = "trusted"
- *      - gemini       { "<folder>": "TRUST_FOLDER" }
  *      - opencode     covered (no file written)
  *   2. verifyBrainGrant detects a MISSING grant (and a PRESENT one).
  *   3. No-clobber: other allow entries / folders / tables preserved; malformed
@@ -70,7 +69,6 @@ function sandboxPaths(): Partial<Record<McpHarness, string>> {
     claude: join(workDir, "claude-settings.json"),
     antigravity: join(workDir, "antigravity-settings.json"),
     codex: join(workDir, "config.toml"),
-    gemini: join(workDir, "trustedFolders.json"),
     opencode: join(workDir, "opencode.json"),
   };
 }
@@ -270,38 +268,6 @@ describe("mcp-grant — codex (folder-scoped TOML projects table)", () => {
   });
 });
 
-describe("mcp-grant — gemini-cli (folder-scoped trustedFolders.json)", () => {
-  it("sets `{ \"<folder>\": \"TRUST_FOLDER\" }` at the top level", () => {
-    const cp = sandboxPaths();
-    const r = writeBrainGrant("gemini", { configPaths: cp, folder: FOLDER });
-    expect(r.outcome).toBe("granted");
-    const root = readJson(cp.gemini!);
-    expect(root[FOLDER]).toBe("TRUST_FOLDER");
-  });
-
-  it("preserves OTHER trusted folders (no-clobber)", () => {
-    const cp = sandboxPaths();
-    writeFileSync(
-      cp.gemini!,
-      JSON.stringify({ "/already/trusted": "TRUST_FOLDER" }, null, 2),
-    );
-    writeBrainGrant("gemini", { configPaths: cp, folder: FOLDER });
-    const root = readJson(cp.gemini!);
-    expect(root["/already/trusted"]).toBe("TRUST_FOLDER");
-    expect(root[FOLDER]).toBe("TRUST_FOLDER");
-  });
-
-  it("removeBrainGrant deletes the folder entry (idempotent on absent)", () => {
-    const cp = sandboxPaths();
-    writeBrainGrant("gemini", { configPaths: cp, folder: FOLDER });
-    const r1 = removeBrainGrant("gemini", { configPaths: cp, folder: FOLDER });
-    expect(r1.outcome).toBe("revoked");
-    expect(readJson(cp.gemini!)[FOLDER]).toBeUndefined();
-    const r2 = removeBrainGrant("gemini", { configPaths: cp, folder: FOLDER });
-    expect(r2.outcome).toBe("unchanged");
-  });
-});
-
 describe("mcp-grant — opencode (covered by agent frontmatter)", () => {
   it("writes NO file — outcome is `covered`", () => {
     const cp = sandboxPaths();
@@ -334,14 +300,11 @@ describe("mcp-grant — verifyBrainGrant (the drift predicate)", () => {
     expect(verifyBrainGrant("codex", { configPaths: cp, folder: FOLDER })).toBe(
       false,
     );
-    expect(verifyBrainGrant("gemini", { configPaths: cp, folder: FOLDER })).toBe(
-      false,
-    );
   });
 
   it("returns TRUE after the grant is written (every file-backed harness)", () => {
     const cp = sandboxPaths();
-    for (const h of ["claude", "antigravity", "codex", "gemini"] as McpHarness[]) {
+    for (const h of ["claude", "antigravity", "codex"] as McpHarness[]) {
       writeBrainGrant(h, { configPaths: cp, folder: FOLDER });
       expect(verifyBrainGrant(h, { configPaths: cp, folder: FOLDER })).toBe(true);
     }
@@ -349,9 +312,9 @@ describe("mcp-grant — verifyBrainGrant (the drift predicate)", () => {
 
   it("returns FALSE for a folder-scoped harness when a DIFFERENT folder is trusted", () => {
     const cp = sandboxPaths();
-    writeBrainGrant("gemini", { configPaths: cp, folder: "/other/folder" });
+    writeBrainGrant("codex", { configPaths: cp, folder: "/other/folder" });
     // The grant exists for /other/folder, NOT for FOLDER → drift miss.
-    expect(verifyBrainGrant("gemini", { configPaths: cp, folder: FOLDER })).toBe(
+    expect(verifyBrainGrant("codex", { configPaths: cp, folder: FOLDER })).toBe(
       false,
     );
   });
@@ -367,7 +330,7 @@ describe("mcp-grant — secret hygiene (the grant carries NO secret)", () => {
   it("NO literal secret or ${VAR} ref appears in ANY written grant file", () => {
     const cp = sandboxPaths();
     writeBrainGrantAcrossHarnesses({ configPaths: cp, folder: FOLDER });
-    for (const h of ["claude", "antigravity", "codex", "gemini"] as McpHarness[]) {
+    for (const h of ["claude", "antigravity", "codex"] as McpHarness[]) {
       const p = cp[h]!;
       if (!existsSync(p)) continue;
       const text = readFileSync(p, "utf-8");
@@ -382,12 +345,11 @@ describe("mcp-grant — across-harness sweep", () => {
   it("writeBrainGrantAcrossHarnesses returns one result per harness (opencode + cursor covered)", () => {
     const cp = sandboxPaths();
     const results = writeBrainGrantAcrossHarnesses({ configPaths: cp, folder: FOLDER });
-    expect(results).toHaveLength(6);
+    expect(results).toHaveLength(5);
     const byHarness = Object.fromEntries(results.map((r) => [r.harness, r.outcome]));
     expect(byHarness.claude).toBe("granted");
     expect(byHarness.antigravity).toBe("granted");
     expect(byHarness.codex).toBe("granted");
-    expect(byHarness.gemini).toBe("granted");
     expect(byHarness.opencode).toBe("covered");
     // FR-192: cursor grant rides the runtime --approve-mcps flag → covered.
     expect(byHarness.cursor).toBe("covered");
@@ -399,13 +361,13 @@ describe("mcp-grant — across-harness sweep", () => {
     const results = removeBrainGrantAcrossHarnesses({ configPaths: cp, folder: FOLDER });
     const byHarness = Object.fromEntries(results.map((r) => [r.harness, r.outcome]));
     expect(byHarness.claude).toBe("revoked");
-    expect(byHarness.gemini).toBe("revoked");
+    expect(byHarness.codex).toBe("revoked");
     expect(byHarness.opencode).toBe("covered");
   });
 
-  it("the grant grammar covers all 6 harnesses", () => {
+  it("the grant grammar covers all 5 harnesses", () => {
     expect([...harnessIds()].sort()).toEqual(
-      ["antigravity", "claude", "codex", "cursor", "gemini", "opencode"].sort(),
+      ["antigravity", "claude", "codex", "cursor", "opencode"].sort(),
     );
     // every harness resolves a grant grammar from the descriptor (no throw).
     for (const id of harnessIds()) {

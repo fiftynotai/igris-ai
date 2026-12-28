@@ -16,10 +16,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -391,7 +394,7 @@ describe("runRemove — destructive confirm (the one asymmetry vs add)", () => {
   /** An overlay that has the skill `foo` and the agent `bot`. */
   function overlayWithFoo(): string {
     const path = join(homedir(), "overlay.json"); // the sandbox HOME
-    const targets = ["codex", "gemini"].map((type) => ({ type, path: `~/${type}/bot` }));
+    const targets = ["codex", "claude"].map((type) => ({ type, path: `~/${type}/bot` }));
     writeFileSync(path, JSON.stringify({
       version: 1,
       agents: [{ name: "bot", source: "agents/bot/bot.md", targets }],
@@ -440,8 +443,8 @@ describe("runRemove — destructive confirm (the one asymmetry vs add)", () => {
   });
 
   it.each([
-    ["every harness without --harness", undefined, ["codex", "gemini"]],
-    ["only the harness of --harness", "gemini", ["gemini"]],
+    ["every harness without --harness", undefined, ["codex", "claude"]],
+    ["only the harness of --harness", "claude", ["claude"]],
     ["none when the agent has no file for that harness", "opencode", []],
   ])("remove agent: the prompt lists %s", async (_label, target, harnesses) => {
     let seen = "";
@@ -894,7 +897,7 @@ describe("runRemove mcp — DELEGATE engine grant revocation (FR-212b)", () => {
     expect(code).toBe(0);
 
     // 1) add-mcp remove was called ONCE with the agent-id-mapped harness set
-    // (claude→claude-code, gemini→gemini-cli, the rest pass through) — the
+    // (claude→claude-code, the rest pass through) — the
     // delegate un-register, NOT the custom unproject-mcp/unmerge* loop.
     // FR-212d: antigravity is CARVED OUT of the tool call (its entry was written
     // by the custom merger to the config/ path; `add-mcp remove` targets the
@@ -910,7 +913,6 @@ describe("runRemove mcp — DELEGATE engine grant revocation (FR-212b)", () => {
     expect(unregOpts?.harnesses).toEqual([
       "claude-code",
       "codex",
-      "gemini-cli",
       "opencode",
       "cursor",
     ]);
@@ -918,7 +920,7 @@ describe("runRemove mcp — DELEGATE engine grant revocation (FR-212b)", () => {
     expect(unregOpts?.harnesses).not.toContain("antigravity");
     expect(unregOpts?.global).toBe(true);
     expect(cap.out.join("")).toContain(
-      "Removed personal mcp 'brain-test': un-merged 6 harness config block(s), removed from the store, drift-clean (ABSENT).\n",
+      "Removed personal mcp 'brain-test': un-merged 5 harness config block(s), removed from the store, drift-clean (ABSENT).\n",
     );
 
     // 2) the grant was REVOKED for every targeted harness (the security arm),
@@ -926,10 +928,10 @@ describe("runRemove mcp — DELEGATE engine grant revocation (FR-212b)", () => {
     // folder-scoped harnesses. TD-283: cursor is in the set (its grant is
     // `covered`, so the REAL removeBrainGrant is a covered no-op for it — here
     // the fake revoke just proves cursor is looped, like opencode).
-    expect(revokeSpy).toHaveBeenCalledTimes(6);
+    expect(revokeSpy).toHaveBeenCalledTimes(5);
     const revokedHarnesses = revokeSpy.mock.calls.map((c) => c[0]);
     expect([...revokedHarnesses].sort()).toEqual(
-      ["antigravity", "claude", "codex", "cursor", "gemini", "opencode"].sort(),
+      ["antigravity", "claude", "codex", "cursor", "opencode"].sort(),
     );
     expect(revokedHarnesses).toContain("cursor");
     expect(revokeSpy.mock.calls[0][1]?.folder).toBe(PROJECT_ROOT);
@@ -1075,5 +1077,80 @@ describe("runRemove mcp — DELEGATE engine grant revocation (FR-212b)", () => {
     // The delegate path WAS taken — the add-mcp remove + grant revoke spies fired.
     expect(unregisterSpy).toHaveBeenCalled();
     expect(revokeSpy).toHaveBeenCalled();
+  });
+});
+
+describe("runRemove agent: only links from Igris are deleted", () => {
+  const types = ["codex", "gemini"] as const;
+  function setup(): { overlayPath: string; loadout: string; target: Record<string, string> } {
+    const brain = join(homedir(), "brain");
+    vi.stubEnv("IGRIS_BRAIN_DIR", brain);
+    const loadout = join(brain, "loadout", "agents", "bot");
+    mkdirSync(loadout, { recursive: true });
+    writeFileSync(join(loadout, "harness.codex.toml"), "igris\n");
+    writeFileSync(join(loadout, "harness.gemini.md"), "igris\n");
+    const overlayPath = join(homedir(), "overlay.json");
+    const target: Record<string, string> = {};
+    for (const t of types) {
+      mkdirSync(join(homedir(), t));
+      target[t] = join(homedir(), t, "bot");
+    }
+    writeFileSync(overlayPath, JSON.stringify({
+      version: 1,
+      agents: [{
+        name: "bot", layer: "personal",
+        canonical: { dir: loadout, file: "bot.md", versioned: false },
+        targets: types.map((type) => ({ type, path: `~/${type}/bot` })),
+      }],
+    }));
+    return { overlayPath, loadout, target };
+  }
+  const remove = (overlayPath: string, more: Partial<Parameters<typeof runRemove>[0]> = {}) =>
+    runRemove({ surface: "agent", name: "bot", noCore: true, yes: true, overlayPath,
+      projectRoot: homedir(), captureAdapter: absentCheckAdapter(), ...more });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("a regular file of the user stays, is named, and the command still succeeds", async () => {
+    const { overlayPath, target } = setup();
+    for (const t of types) writeFileSync(target[t], "mine\n");
+    expect(await remove(overlayPath)).toBe(0);
+    for (const t of types) {
+      expect(readFileSync(target[t], "utf-8")).toBe("mine\n");
+      expect(cap.out.join("")).toContain(`Left in place: ${target[t]} `);
+    }
+    expect(cap.out.join("")).toContain("de-projected 0 target(s)");
+  });
+
+  it("a symbolic link and the old Gemini CLI hard link go", async () => {
+    const { overlayPath, loadout, target } = setup();
+    symlinkSync(join(loadout, "harness.codex.toml"), target.codex);
+    linkSync(join(loadout, "harness.gemini.md"), target.gemini);
+    expect(await remove(overlayPath)).toBe(0);
+    for (const t of types) expect(() => lstatSync(target[t])).toThrow(/ENOENT/);
+    expect(cap.out.join("")).toContain("de-projected 2 target(s)");
+    expect(cap.out.join("")).not.toContain("Left in place");
+  });
+
+  it("a symbolic link to a file of the user goes, the file stays", async () => {
+    const { overlayPath, target } = setup();
+    const own = join(homedir(), "own.toml");
+    writeFileSync(own, "mine\n");
+    symlinkSync(own, target.codex);
+    expect(await remove(overlayPath)).toBe(0);
+    expect(() => lstatSync(target.codex)).toThrow(/ENOENT/);
+    expect(readFileSync(own, "utf-8")).toBe("mine\n");
+  });
+
+  it("a folder stays, and only what stays is marked in the confirmation", async () => {
+    const { overlayPath, loadout, target } = setup();
+    mkdirSync(target.codex);
+    linkSync(join(loadout, "harness.gemini.md"), target.gemini);
+    let asked = "";
+    const confirm = async (message: string) => { asked = message; return true; };
+    expect(await remove(overlayPath, { yes: false, confirm })).toBe(0);
+    expect(lstatSync(target.codex).isDirectory()).toBe(true);
+    expect(cap.out.join("")).toContain(`Left in place: ${target.codex} `);
+    expect(asked.split("\n")).toContain(`  - codex:${target.codex} (stays: not a link from Igris)`);
+    expect(asked.split("\n")).toContain(`  - gemini:${target.gemini}`);
   });
 });

@@ -176,7 +176,6 @@ function stageOptOutConfig(): void {
 function hardenStagedHarnessConfigs(): void {
   for (const p of [
     join(homeOverride, ".claude.json"),
-    join(homeOverride, ".gemini", "settings.json"),
     join(homeOverride, ".codex", "config.toml"),
     join(homeOverride, ".config", "opencode", "opencode.json"),
   ]) {
@@ -540,11 +539,8 @@ describe("doctor — mcp-unregistered drift class (TD-168)", () => {
     ) as { mcpServers: Record<string, unknown> };
     expect(claude.mcpServers["igris-brain"]).toBeDefined();
 
-    // Gemini — ~/.gemini/settings.json.
-    const gemini = JSON.parse(
-      fs.readFileSync(join(homeOverride, ".gemini", "settings.json"), "utf-8"),
-    ) as { mcpServers: Record<string, unknown> };
-    expect(gemini.mcpServers["igris-brain"]).toBeDefined();
+    // Gemini CLI is not a target: no file of its own appears (TD-504).
+    expect(fs.existsSync(join(homeOverride, ".gemini", "settings.json"))).toBe(false);
 
     // OpenCode — ~/.config/opencode/opencode.json.
     const opencode = JSON.parse(
@@ -1681,14 +1677,14 @@ describe("doctor — secret-perms drift class (TD-220)", () => {
     expect(statSync(cfg).mode & 0o777).toBe(0o600);
   });
 
-  it("T12: a 644 harness config (gemini) WARNs in the read pass + is chmod'd 600 under --fix", async () => {
+  it("T12: a 644 harness config (opencode) WARNs in the read pass + is chmod'd 600 under --fix", async () => {
     const { runDoctor } = await import("../verbs/doctor.js");
-    const { geminiSettingsPath } = await import("../lib/paths.js");
+    const { opencodeConfigPath } = await import("../lib/paths.js");
 
-    const gem = geminiSettingsPath(); // ~/.gemini/settings.json under sandboxed HOME
-    mkdirSync(join(homeOverride, ".gemini"), { recursive: true });
-    writeFileSync(gem, JSON.stringify({ mcpServers: {} }) + "\n");
-    chmodSync(gem, 0o644);
+    const cfg = opencodeConfigPath(); // under the sandboxed HOME
+    mkdirSync(join(homeOverride, ".config", "opencode"), { recursive: true });
+    writeFileSync(cfg, JSON.stringify({ mcp: {} }) + "\n");
+    chmodSync(cfg, 0o644);
 
     // Read pass: WARNs (harness-owned) and exits 1.
     const stderrChunks: string[] = [];
@@ -1707,14 +1703,14 @@ describe("doctor — secret-perms drift class (TD-220)", () => {
     expect(readCode).toBe(1);
     const out = stderrChunks.join("");
     expect(out).toContain("harness config");
-    expect(out).toContain(gem);
-    // gemini is still 644 — the read pass never chmods a harness config.
-    expect(statSync(gem).mode & 0o777).toBe(0o644);
+    expect(out).toContain(cfg);
+    // The config is still 644 — the read pass never chmods a harness config.
+    expect(statSync(cfg).mode & 0o777).toBe(0o644);
 
     // --fix chmods it to 600 and exits 0.
     const fixCode = await runDoctor({ fix: true, removeOrphans: false, yes: false });
     expect(fixCode).toBe(0);
-    expect(statSync(gem).mode & 0o777).toBe(0o600);
+    expect(statSync(cfg).mode & 0o777).toBe(0o600);
   });
 
   it("T13: clean — all secret files at 600 (or absent) → no secret-perms rows", async () => {

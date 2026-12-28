@@ -41,21 +41,23 @@ import { expandTilde } from "./paths.js";
  * hook target `type` values, and the buildHarnessMcpEntry switch keys. This is
  * the re-homed `McpHarness` union (mcp-env-normalize.ts + mcp-shape.ts re-export
  * it for back-compat). DISTINCT from the npx AGENT id (`agentId()`), which differs
- * for claude→`claude-code` and gemini→`gemini-cli`.
+ * for claude→`claude-code`.
  */
 export type HarnessId =
   | "claude"
-  | "gemini"
   | "codex"
   | "opencode"
   | "antigravity"
   | "cursor";
 
 export type McpFormat = "json" | "toml";
-/** buildHarnessMcpEntry emitter shapes. antigravity rides `gemini` (no own value). */
+/**
+ * buildHarnessMcpEntry emitter shapes. `gemini` is a shape name, not a harness
+ * id: Antigravity declares it, so its case in buildHarnessMcpEntry is live.
+ */
 export type EntryShape = "claude" | "gemini" | "codex" | "opencode";
 export type AgentProjection = "symlink" | "target-row";
-export type GrantKind = "json-array" | "toml-folder" | "json-folder" | "covered";
+export type GrantKind = "json-array" | "toml-folder" | "covered";
 export type HookMethod = "settings-merge" | "plugin" | "config-merge";
 export type DelegationModel = "native-static" | "dynamic-define" | "inline";
 
@@ -138,12 +140,20 @@ export interface LoadHarnessDescriptorOptions {
 
 const VALID_HARNESS_IDS: readonly HarnessId[] = [
   "claude",
-  "gemini",
   "codex",
   "opencode",
   "antigravity",
   "cursor",
 ];
+
+/**
+ * Harness ids that Igris no longer supports. A personal manifest written before
+ * the removal can still name one. The validators keep such an entry, so
+ * `igris remove` can still delete the old file by its stored path. Nothing is
+ * written for it. Keep equal to `IGRIS_RETIRED_HARNESS_IDS` in
+ * `core/scripts/cli-adapters/_common.sh`.
+ */
+export const RETIRED_HARNESS_IDS: readonly string[] = ["gemini"];
 
 class HarnessDescriptorError extends Error {
   constructor(message: string) {
@@ -387,7 +397,7 @@ export function harnessIds(): HarnessId[] {
   return [...loadHarnessDescriptor().order];
 }
 
-/** The npx AGENT id for a harness (claude→claude-code, gemini→gemini-cli, else identity). */
+/** The npx AGENT id for a harness (claude→claude-code, else identity). */
 export function agentId(id: HarnessId): string {
   const e = entry(id);
   if (e.agentId === undefined) {
@@ -456,7 +466,7 @@ export function hookFacts(id: HarnessId): HookFacts {
     : h;
 }
 
-/** Repo-relative harness-specific OS context file, if any (gemini/antigravity). */
+/** Repo-relative harness-specific OS context file, if any (antigravity). */
 export function harnessSpecificFile(id: HarnessId): string | undefined {
   return entry(id).harnessSpecificFile;
 }
@@ -488,7 +498,7 @@ export function hookTargetTypes(): HarnessId[] {
 
 /**
  * Harnesses whose agents MUST appear as a per-agent target row
- * (`agents.projection === "target-row"`) = {codex, gemini, opencode}. The
+ * (`agents.projection === "target-row"`) = {codex, opencode}. The
  * parity-guard's "must appear in targets[]" set (FR-217 M4); claude is
  * `symlink` (exempt) and antigravity has no `agents` block (exempt).
  */
@@ -516,7 +526,7 @@ export function mcpProjectedHarnesses(): HarnessId[] {
  * Harnesses that are surface-PROJECTED for hooks (`hooks.projected === true`), in
  * declaration order = {claude, opencode, antigravity}. The drift parity-guard's
  * expected hook set (TD-281) = the 3 supported-hook harnesses (no hook carve-out
- * today, so projected mirrors `hooks.supported`). codex/gemini are
+ * today, so projected mirrors `hooks.supported`). codex is
  * `hooks.supported:false` ⇒ no `projected` ⇒ excluded.
  */
 export function hookProjectedHarnesses(): HarnessId[] {

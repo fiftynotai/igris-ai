@@ -23,13 +23,13 @@ describe("normalizeEnvForHarness — per-harness env-VALUE emit rule", () => {
     });
   });
 
-  it("gemini: `${TOK}` → { value: '${TOK}' } verbatim", () => {
+  it("the `gemini` entry shape: `${TOK}` → { value: '${TOK}' } verbatim", () => {
     expect(normalizeEnvForHarness("${TOK}", "gemini")).toEqual({
       value: "${TOK}",
     });
   });
 
-  it("FR-179: antigravity: `${TOK}` → { value: '${TOK}' } verbatim (gemini lineage)", () => {
+  it("FR-179: antigravity: `${TOK}` → { value: '${TOK}' } verbatim", () => {
     expect(normalizeEnvForHarness("${TOK}", "antigravity")).toEqual({
       value: "${TOK}",
     });
@@ -68,7 +68,7 @@ describe("normalizeEnvForHarness — per-harness env-VALUE emit rule", () => {
       });
     });
 
-    it("gemini: literal passes through", () => {
+    it("the `gemini` entry shape: literal passes through", () => {
       expect(normalizeEnvForHarness("plain", "gemini")).toEqual({
         value: "plain",
       });

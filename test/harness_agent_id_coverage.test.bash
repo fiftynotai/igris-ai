@@ -103,14 +103,14 @@ run_drift() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"[mcp-agents/cursor] DRIFTED"* ]]
   [[ "$output" == *"SILENTLY fail"* ]]
-  # The other five ids are supported -> only cursor drifts (no false positives).
+  # The other descriptor ids are supported -> only cursor drifts (no false positives).
   [[ "$output" != *"[mcp-agents/claude-code] DRIFTED"* ]]
 }
 
 # --- (b) tool supports MORE than the descriptor -> clean --------------------
 
 @test "TD-284 (b): a tool supporting MORE than the descriptor is NOT drift (clean, exit 0)" {
-  # All 6 descriptor ids PLUS extras add-mcp supports (claude-desktop/cline) —
+  # Every descriptor id PLUS extras add-mcp supports (gemini-cli, claude-desktop, cline) —
   # the SUBSET check must NOT flag the extras.
   printf '%s\n' claude-code codex gemini-cli opencode antigravity cursor \
     claude-desktop cline goose > "$STUB_AGENTS_FILE"

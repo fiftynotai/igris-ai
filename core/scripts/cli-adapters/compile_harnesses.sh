@@ -3,8 +3,7 @@
 # Description: Orchestrate harness regeneration. Reads harness-manifest.json
 #              and, for each agent/target, emits the matching per-harness
 #              projection: claude → atomic symlink to loadout-resident
-#              harness.claude.md (FR-152); gemini → hard link to
-#              harness.gemini.md (TD-208); codex → atomic symlink to
+#              harness.claude.md (FR-152); codex → atomic symlink to
 #              harness.codex.toml (FR-159 — TS `assembleCodexHarness` vendor-
 #              side, bash `assemble_codex_harness_into_loadout` compile-side
 #              fallback for core agents). See L-519 §18.1 (compile/drift-verify
@@ -23,7 +22,7 @@
 #                            if present (absent is the normal case).
 #   --filter <name-glob>   - Only process agents whose name matches the glob
 #                            (shell case-glob, e.g. 'content-*'). Default: all.
-#   --target claude|codex|gemini|opencode|all - Restrict to one target type.
+#   --target claude|codex|opencode|all - Restrict to one target type.
 #                            Default: all. Applies to agent targets, skills-
 #                            surface targets (FR-137), and MCP targets (FR-164).
 #                            opencode is first-class for agents + skills (FR-171).
@@ -123,42 +122,6 @@ atomic_symlink() {
     "$tmp" "$link_path"
 }
 
-# ---------------------------------------------------------------------------
-# emit_md_hardlink <link_path> <target>
-#
-# TD-208: install a HARD LINK at $link_path pointing at the same inode as
-# $target. The hard link IS the file from the kernel's perspective — same
-# inode, same bytes-on-disk, nlink increments. Gemini subagent loaders do NOT
-# follow symbolic links (verified live 2026-06-01) but DO follow hard links.
-# Hard link preserves L-516 loadout-canonical: the loadout file remains THE
-# single physical home; the target just adds a directory entry.
-#
-# IMPORTANT — atomicity model differs from atomic_symlink:
-#   - Symlinks support temp+rename for atomic repoint.
-#   - Hard links do NOT — `ln` itself is atomic, but a stale entry must be
-#     unlinked first. The window between rm and ln is acceptable because the
-#     consumer (Gemini loader) reads on-demand at subagent invocation, not
-#     during compile.
-#
-# Re-vendor invalidates hard links: vendorAgentTreeAtomic in cli/src/verbs/
-# loadout.ts uses temp-file + rename for the loadout-resident
-# harness.gemini.md, which assigns a NEW inode. The OLD hard link at
-# $link_path now points at an orphaned inode and must be removed BEFORE `ln`
-# re-shares the new one. The `rm -f` here handles that case.
-#
-# Precondition: $target exists as a regular file in the loadout (assembled
-# by assemble_agent_harness_into_loadout immediately prior).
-# Postcondition: file_inode "$link_path" == file_inode "$target" AND
-# file_nlink "$target" >= 2 (portable helpers, _common.sh — TD-434).
-# ---------------------------------------------------------------------------
-emit_md_hardlink() {
-  local link_path="$1"
-  local target="$2"
-  mkdir -p "$(dirname "$link_path")"
-  rm -f "$link_path"
-  ln "$target" "$link_path"
-}
-
 # FR-212d Phase 2: the per-skill symlink/wrapper EMIT helpers
 # (resolve_skill_link_path / emit_skill_symlink / opencode_at_target /
 # opencode_command_wrapper_body / emit_opencode_command_wrapper) were DELETED
@@ -175,7 +138,7 @@ emit_md_hardlink() {
 #
 # FR-152 / FR-158 α-assembly (compile-side fallback). Materializes
 # `<out_dir>/harness.<harness_label>.md` = `---\n<frontmatter>\n---\n\n<body>`
-# for the given harness ("claude" or "gemini"). Symlinks at compile time
+# for the given harness ("claude" or "opencode"). Symlinks at compile time
 # resolve to this loadout-resident file.
 #
 # Frontmatter resolution preference per harness:
@@ -184,18 +147,11 @@ emit_md_hardlink() {
 #     2. `<dirname canon_abs>/frontmatter.claude.md` (FR-151/FR-158 in-place sidecar),
 #     3. inline frontmatter extracted from `canon_abs` (TD-195 fallback — core
 #        agents whose split hasn't landed).
-#   gemini:
-#     1. `<out_dir>/frontmatter.gemini.md`        (operator-authored override — honored verbatim),
-#     2. `<dirname canon_abs>/frontmatter.gemini.md` (in-place gemini override),
-#     3. FALLBACK to the Claude resolution chain, then AUTO-TRANSLATE
-#        Claude-shape → Gemini-shape (FR-158 retry 1 regression fix). Brings
-#        the bash compile path to parity with TS `assembleGeminiHarness`:
-#        translates `tools:` via CLAUDE_TO_GEMINI_TOOLS, injects `kind: local`
-#        (unless operator-provided), drops `model:/effort:/temperature:/max_turns:`
-#        per FR-158 plan §4.1 (Gemini uses defaults; operators override via
-#        `frontmatter.gemini.md`). Before this fix, `igris harness compile`
-#        clobbered the TS-produced Gemini-shape `harness.gemini.md` back to
-#        Claude-shape, silently re-breaking Gemini's `invoke_agent`.
+#   opencode:
+#     1. `<out_dir>/frontmatter.opencode.md`      (operator-authored override — honored verbatim),
+#     2. `<dirname canon_abs>/frontmatter.opencode.md` (in-place override),
+#     3. the Claude chain above, then auto-translated to the OpenCode shape
+#        (FR-171; the TS twin is `assembleOpencodeHarness`).
 #
 # Body is `strip_frontmatter "$canon_abs"`. When `<exc_abs>` is non-empty
 # the FR-144 / TD-193 body-exception is applied at the unique anchor line
@@ -212,17 +168,17 @@ assemble_agent_harness_into_loadout() {
   mkdir -p "$out_dir"
 
   # FR-158: pick the sidecar basename for this harness label, then fall back
-  # to the Claude basename so a Gemini compile against a sidecar-less core
-  # agent still produces output. For Gemini, the fallback content is then
-  # auto-translated below (matches TS `assembleGeminiHarness`).
+  # to the Claude basename so an OpenCode compile against a sidecar-less core
+  # agent still produces output. For OpenCode, the fallback content is then
+  # auto-translated below (matches TS `assembleOpencodeHarness`).
   local primary_sidecar="frontmatter.${harness_label}.md"
   local fallback_sidecar="frontmatter.claude.md"
 
   local fm_text=""
   # Track whether the resolved frontmatter came from the FALLBACK Claude
-  # sidecar / inline extract (not the primary). When harness_label=gemini
+  # sidecar / inline extract (not the primary). When harness_label=opencode
   # AND this flag is 1, we auto-translate the Claude-shape fields into
-  # Gemini-shape before assembly. The primary `frontmatter.gemini.md` is
+  # OpenCode-shape before assembly. The primary `frontmatter.opencode.md` is
   # honored verbatim (operator override), so the flag stays 0 in that case.
   local fm_is_fallback=0
   if [ -f "$out_dir/$primary_sidecar" ]; then
@@ -244,114 +200,6 @@ assemble_agent_harness_into_loadout() {
     # empty `---\n---\n` block, which is harmless).
     fm_text=$(parse_frontmatter "$canon_abs" || echo "")
     fm_is_fallback=1
-  fi
-
-  # FR-158 retry 1: when emitting the Gemini harness AND the frontmatter was
-  # sourced from the Claude fallback (no operator-authored `frontmatter.gemini.md`),
-  # auto-translate Claude-shape → Gemini-shape. Mirrors TS
-  # `translateClaudeToGeminiFrontmatter` byte-for-byte: 9-mapping tool-name
-  # table, `kind: local` injection (unless operator-provided in the source),
-  # `model:/effort:/temperature:/max_turns:` drop, other fields passthrough,
-  # `tools:` output normalized to YAML flow-list. Empty `fm_text` (TD-195
-  # empty-extract case) passes through this no-op-friendly translator.
-  if [ "$harness_label" = "gemini" ] && [ "$fm_is_fallback" = "1" ]; then
-    fm_text=$(python3 - "$fm_text" <<'PY'
-import re
-import sys
-
-# CLAUDE_TO_GEMINI_TOOLS — mirror of cli/src/verbs/loadout.ts's
-# CLAUDE_TO_GEMINI_TOOLS record. Keep byte-for-byte in sync.
-TOOL_MAP = {
-    "Read": "read_file",
-    "Write": "write_file",
-    # TD-229: Gemini's edit tool is `replace` (EDIT_TOOL_NAME), NOT `edit_file`.
-    # `edit_file` fails isValidToolName → "tools.N: Invalid tool name".
-    "Edit": "replace",
-    "Bash": "run_shell_command",
-    "Grep": "grep_search",
-    "Glob": "list_directory",  # imperfect — operator override is the escape hatch
-    "Task": "task",
-    "WebFetch": "web_fetch",
-    "WebSearch": "web_search",
-}
-
-# Drop set — Gemini uses defaults; operator override via
-# `frontmatter.gemini.md` is the escape hatch. `memory` (TD-229) is a
-# Claude-only key: Gemini's strict subagent schema rejects it with
-# "Unrecognized key(s) in object: 'memory'" → the agent fails to load.
-# `effort` (FR-277) is the tier map's Claude stamp; the same schema refuses it.
-# Keep byte-for-byte in sync with the TS DROPS condition in loadout.ts.
-DROPS = {"model", "temperature", "max_turns", "memory", "effort"}
-
-
-def parse_tools_field(value):
-    """Mirror of TS `parseToolsField`. Accepts string / CSV / YAML flow-list,
-    with or without quotes. Returns a list of bare token strings."""
-    trimmed = value.strip()
-    if trimmed == "":
-        return []
-    inner = trimmed
-    if inner.startswith("[") and inner.endswith("]"):
-        inner = inner[1:-1]
-    out = []
-    for t in inner.split(","):
-        t = t.strip()
-        # Strip surrounding single OR double quotes.
-        if (t.startswith('"') and t.endswith('"')) or (
-            t.startswith("'") and t.endswith("'")
-        ):
-            t = t[1:-1]
-        if t:
-            out.append(t)
-    return out
-
-
-def parse_simple_frontmatter_fields(fields):
-    """Mirror of TS `parseSimpleFrontmatterFields`. Returns ordered list of
-    {key, value} dicts. Skips blank lines and non-`key: value` lines."""
-    out = []
-    pattern = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$")
-    for raw in fields.split("\n"):
-        line = raw.rstrip("\r")
-        if line.strip() == "":
-            continue
-        m = pattern.match(line)
-        if not m:
-            continue
-        out.append({"key": m.group(1), "value": m.group(2)})
-    return out
-
-
-fields = sys.argv[1]
-parsed = parse_simple_frontmatter_fields(fields)
-out_lines = []
-kind_emitted = False
-for entry in parsed:
-    key = entry["key"]
-    value = entry["value"]
-    if key == "tools":
-        tokens = parse_tools_field(value)
-        # TD-229: drop Claude MCP-tool tokens (`mcp__<server>__<tool>`). Gemini's
-        # agent schema rejects the double-underscore Claude shape ("Invalid tool
-        # name"). MCP tools reach Gemini agents via `mcp_servers` + harness-level
-        # MCP registration, NOT the `tools` array. Keep byte-for-byte in sync
-        # with the TS translateClaudeToGeminiFrontmatter filter.
-        tokens = [t for t in tokens if not t.startswith("mcp__")]
-        translated = [TOOL_MAP.get(t, t) for t in tokens]
-        out_lines.append("tools: [" + ", ".join(translated) + "]")
-        continue
-    if key == "kind":
-        out_lines.append(key + ": " + value)
-        kind_emitted = True
-        continue
-    if key in DROPS:
-        continue
-    out_lines.append(key + ": " + value)
-if not kind_emitted:
-    out_lines.append("kind: local")
-sys.stdout.write("\n".join(out_lines))
-PY
-)
   fi
 
   # FR-171: when emitting the OpenCode harness AND the frontmatter was sourced
@@ -535,17 +383,16 @@ PY
 #      codex behavior for core agents without a sidecar).
 #
 # Body is `strip_frontmatter "$canon_abs"`. `<exc_abs>` (body-exception sidecar
-# path) is ACCEPTED for signature symmetry with the Claude/Gemini assembler
+# path) is ACCEPTED for signature symmetry with the Claude/OpenCode assembler
 # but NEVER applied — codex emit deliberately bypasses body-exception per
 # FR-159 plan §Decision 3 + TD-193 gate. The drift verdict relies on this
 # (post-FR-159 the drift verdict is symlink-realpath, but the loadout-side
 # expected body is still the plain canonical).
 #
 # Reads ONLY `description` and `name` from the frontmatter: the TOML has 3
-# keys (TD-021), plus 2 for an agent with a role in the FR-277 model tier map
-# — `model` and `model_reasoning_effort`, passed in as <model> <effort> from
-# the map's codex column (never from the frontmatter, whose `model:` is the
-# claude column), after `name`, only when both are non-empty.
+# keys (TD-021) and no model. The frontmatter `model:` is the claude column of
+# the FR-277 map, and the installed Codex refuses ids in the codex column
+# (TD-385), so Codex uses its own default model.
 #
 # Atomic emit (mktemp + mv). Idempotent: same inputs → same bytes. See
 # L-519, FR-159.
@@ -555,8 +402,6 @@ assemble_codex_harness_into_loadout() {
   local canon_abs="$2"
   local exc_abs="$3"
   local out_dir="$4"
-  local tier_model="${5:-}"
-  local tier_effort="${6:-}"
 
   # FR-159 Decision 3 + TD-193: body-exception is deliberately ignored for
   # codex (parity with retired `sync_codex_agents.sh`). Bind the unused var
@@ -621,22 +466,13 @@ assemble_codex_harness_into_loadout() {
     rm -f "$fm_temp"
   fi
 
-  # FR-277: the tier keys, escaped like every other basic string.
-  local escaped_model="" escaped_effort=""
-  if [ -n "$tier_model" ] && [ -n "$tier_effort" ]; then
-    escaped_model=$(toml_escape_description "$tier_model")
-    escaped_effort=$(toml_escape_description "$tier_effort")
-  fi
-
   # Emit TOML atomically. Key order is load-bearing (TD-021 finding #2):
-  # description, developer_instructions, name — then model and
-  # model_reasoning_effort for a tiered agent (FR-277).
+  # description, developer_instructions, name.
   local out_path="$out_dir/harness.codex.toml"
   local tmp="$out_path.tmp-$$"
   local marker="# Generated by igris assembleCodexHarness (FR-159)"
 
-  python3 - "$tmp" "$escaped_desc" "$escaped_body" "$escaped_name" "$marker" \
-            "$escaped_model" "$escaped_effort" <<'PY'
+  python3 - "$tmp" "$escaped_desc" "$escaped_body" "$escaped_name" "$marker" <<'PY'
 import sys
 
 out_path = sys.argv[1]
@@ -644,8 +480,6 @@ description = sys.argv[2]
 body = sys.argv[3]
 name = sys.argv[4]
 marker = sys.argv[5]
-model = sys.argv[6]
-effort = sys.argv[7]
 
 toml = marker + "\n"
 toml += f'description = "{description}"\n'
@@ -655,9 +489,6 @@ if not toml.endswith("\n"):
     toml += "\n"
 toml += '"""\n'
 toml += f'name = "{name}"\n'
-if model and effort:
-    toml += f'model = "{model}"\n'
-    toml += f'model_reasoning_effort = "{effort}"\n'
 
 with open(out_path, "w", encoding="utf-8") as fh:
     fh.write(toml)
@@ -674,11 +505,11 @@ PY
 # compile_md_agent_target <harness_label> <name> <canon_abs> <exc_abs>
 #                         <target_abs>
 #
-# FR-152 / FR-158 / FR-159 / TD-208 per-harness α-projection for claude +
-# gemini + codex agent targets. Each harness owns its own loadout-resident
-# derived file (`harness.claude.md`, `harness.gemini.md`, or
-# `harness.codex.toml`); the projection at `<target_abs>` points at the
-# matching one. The emit primitive is PER-HARNESS:
+# FR-152 / FR-158 / FR-159 / FR-171 per-harness α-projection for claude +
+# codex + opencode agent targets. Each harness owns its own loadout-resident
+# derived file (`harness.claude.md`, `harness.codex.toml` or
+# `harness.opencode.md`); the projection at `<target_abs>` points at the
+# matching one. Every harness here is a symbolic link:
 #
 #   claude → symbolic link (`ln -sf` via atomic_symlink). Claude's subagent
 #            loader follows symlinks fine.
@@ -690,40 +521,21 @@ PY
 #            agent loader follows symbolic links (verified live 2026-06-08,
 #            opencode 1.14.22). Output file is `harness.opencode.md` (Markdown,
 #            OpenCode-shaped frontmatter). Shares the claude symlink branch.
-#   gemini → HARD LINK (`ln` via emit_md_hardlink). TD-208: Gemini's subagent
-#            loader does NOT follow symbolic links (verified live 2026-06-01)
-#            but DOES follow hard links. Hard link preserves L-516
-#            loadout-canonical: same inode = same bytes-on-disk = loadout
-#            remains the single physical home.
 #
-# Claude / Codex branch — 3-case symlink dispatch (FR-152 / FR-159):
+# 3-case symlink dispatch (FR-152 / FR-159):
 #   Case A — target absent → assemble + create symlink → harness.<label>.<ext>.
 #   Case B — target IS a symlink → if it resolves to the loadout
 #            harness.<label>.<ext>, silent no-op; else atomically repoint + log.
 #   Case C — target IS a regular file → HARD ERROR (refuse-to-clobber).
 #
-# Gemini branch — TD-208 contract (we own this path; idempotent re-emit):
-#   - target absent → emit hard link + log "creating".
-#   - target IS a symlink (legacy pre-TD-208 state) → migrate to hard link +
-#     log "migrating legacy ... to hard link".
-#   - target IS a regular file with inode equal to harness.gemini.md →
-#     already correctly hard-linked; silent no-op.
-#   - target IS a regular file with mismatching inode → re-emit + log
-#     "re-establishing". This SUPERSEDES the FR-152 refuse-to-clobber
-#     posture: a hard link IS a real file (non-symlink), so refusing any
-#     real file would make Gemini refuse to overwrite its own output. The
-#     compile pipeline is the only legitimate writer of this path.
-#
 # FR-159 codex assembly: codex uses a separate assembler
 # `assemble_codex_harness_into_loadout` that emits a 3-key TOML document
 # (description, developer_instructions, name) byte-for-byte equivalent to
-# the retired `sync_codex_agents.sh`, plus 2 keys for an agent with a role in
-# the FR-277 model tier map (model, model_reasoning_effort — the codex column,
-# looked up in MODEL_TIER_CODEX_ROWS). Body-exception is NOT applied for
+# the retired `sync_codex_agents.sh`. Body-exception is NOT applied for
 # codex (parity with retired script; see L-519 §18.1 + TD-193).
 #
 # See L-519 §18.1 (compile/drift-verify pairing). Body-exception is applied
-# at assembly time, not at emit time (claude/gemini only).
+# at assembly time, not at emit time (never for codex).
 # ---------------------------------------------------------------------------
 compile_md_agent_target() {
   local harness_label="$1"
@@ -733,7 +545,7 @@ compile_md_agent_target() {
   local target_abs="$5"
 
   # FR-159: per-harness extension + assembler selection. codex emits TOML
-  # via a separate assembler; claude/gemini share the .md assembler.
+  # via a separate assembler; claude/opencode share the .md assembler.
   local harness_ext="md"
   if [ "$harness_label" = "codex" ]; then
     harness_ext="toml"
@@ -741,17 +553,9 @@ compile_md_agent_target() {
 
   local loadout_agent_dir="$BRAIN_DIR/loadout/agents/$name"
   if [ "$harness_label" = "codex" ]; then
-    # FR-277: this agent's codex tier column (empty for an agent with no role).
-    local tier_row tier_model="" tier_effort=""
-    tier_row="$(printf '%s\n' "${MODEL_TIER_CODEX_ROWS:-}" | awk -F'\t' -v n="$name" '$1 == n { print; exit }')"
-    if [ -n "$tier_row" ]; then
-      tier_model="$(printf '%s' "$tier_row" | cut -f2)"
-      tier_effort="$(printf '%s' "$tier_row" | cut -f3)"
-    fi
     if ! assemble_codex_harness_into_loadout "$name" "$canon_abs" \
                                               "$exc_abs" \
-                                              "$loadout_agent_dir" \
-                                              "$tier_model" "$tier_effort"; then
+                                              "$loadout_agent_dir"; then
       return 1
     fi
   else
@@ -763,44 +567,7 @@ compile_md_agent_target() {
   fi
   local harness_target="$loadout_agent_dir/harness.${harness_label}.${harness_ext}"
 
-  # TD-208: gemini emits via hard link (Gemini loader does not follow
-  # symlinks). The harness IS a real file (non-symlink), so "real file at
-  # target" can mean "already correctly hard-linked" — distinguished by
-  # inode equality against harness.gemini.md.
-  if [ "$harness_label" = "gemini" ]; then
-    if [ -L "$target_abs" ]; then
-      # Legacy symlink left over from pre-TD-208 compile — migrate to hard link.
-      local current_target
-      current_target=$(readlink "$target_abs" 2>/dev/null || true)
-      emit_md_hardlink "$target_abs" "$harness_target"
-      echo "migrating legacy gemini symlink to hard link: $target_abs → $harness_target (was symlink: $current_target)"
-      return 0
-    fi
-    if [ -e "$target_abs" ]; then
-      # Regular file (or other non-symlink shape) at target — distinguish by
-      # inode: matching inode = correctly hard-linked (silent no-op);
-      # mismatching = stale orphan from re-vendor / operator `cp` / hand-edit
-      # → re-emit. We OWN this path; re-emit is the contract.
-      local tgt_inode src_inode
-      # TD-434 (2026-08-31): portable file_inode from _common.sh (raw
-      # `stat -f %i` returned fs-status text on GNU → the no-op check never
-      # matched and every Linux compile re-emitted the hard link).
-      tgt_inode=$(file_inode "$target_abs")
-      src_inode=$(file_inode "$harness_target")
-      if [ -n "$tgt_inode" ] && [ "$tgt_inode" = "$src_inode" ]; then
-        return 0  # already correctly hard-linked — silent no-op
-      fi
-      emit_md_hardlink "$target_abs" "$harness_target"
-      echo "re-establishing gemini hard link: $target_abs → $harness_target"
-      return 0
-    fi
-    # Nothing there — create.
-    emit_md_hardlink "$target_abs" "$harness_target"
-    echo "creating gemini hard link: $target_abs → $harness_target"
-    return 0
-  fi
-
-  # claude + codex + opencode branch (FR-159 / FR-171) — symbolic link
+  # claude + codex + opencode (FR-159 / FR-171) — symbolic link
   # projection (3-case dispatch unchanged from FR-152; codex shares it because
   # codex's subagent .toml loader follows symlinks per FR-157 / TD-202;
   # opencode shares it because OpenCode's agent loader follows symlinks too,
@@ -854,7 +621,7 @@ compile_md_agent_target() {
 # ---------------------------------------------------------------------------
 usage() {
   echo "Usage: $0 --project-root <dir> [--manifest <path>] [--overlay <path>]" >&2
-  echo "                          [--filter <name-glob>] [--target claude|codex|gemini|opencode|all]" >&2
+  echo "                          [--filter <name-glob>] [--target claude|codex|opencode|all]" >&2
   echo "                          [--surface agents|skills|mcp|hook|all] [--expect-core]" >&2
   echo "" >&2
   echo "Regenerates harness files declared in the manifest from canonical prompts." >&2
@@ -953,12 +720,11 @@ fi
 # opencode (no agent/skill targets declare it), which is correct.
 # FR-217: the valid --target harness set is READ from the canonical descriptor
 # (the agents-surface participants) + `all`, instead of the hardcoded
-# claude|codex|gemini|opencode case. Byte-identical today (agentTargetTypes() =
-# {claude,codex,gemini,opencode}); a new agent harness needs no edit here. Falls
+# case. A new agent harness needs no edit here. Falls
 # back to the canonical literals if no descriptor resolves (partial tree).
 _target_descriptor="$(resolve_harness_descriptor_path)"
 _valid_targets="$(read_harness_descriptor "$_target_descriptor" agent_target_types 2>/dev/null | tr '\n' ' ')"
-[ -z "${_valid_targets// /}" ] && _valid_targets="claude codex gemini opencode "
+[ -z "${_valid_targets// /}" ] && _valid_targets="claude codex opencode "
 _valid_targets="${_valid_targets}all"
 case " $_valid_targets " in
   *" $TARGET_KIND "*) : ;;
@@ -991,21 +757,13 @@ elif [ -n "$OVERLAY" ] && [ ! -f "$OVERLAY" ]; then
   exit 1
 fi
 
-# Validate the base manifest against the schema (FR-136). validate_manifest
-# never no-ops: jsonschema when importable, structural check otherwise.
-if ! validate_manifest "$MANIFEST" "$SCHEMA"; then
-  exit 1
-fi
-if [ -n "$OVERLAY" ] && ! validate_manifest "$OVERLAY" "$SCHEMA"; then
-  exit 1
-fi
-
 # FR-152: arm the unified EXIT trap BEFORE allocating any tempfile so a mid-
 # script `exit 1` (e.g. a merge_overlay_manifest failure) still cleans up the
 # literal `XXXXXX.json` file BSD mktemp on macOS creates when the X's aren't at
-# end-of-template. Both TMP_MERGED and TMPFILES_TO_CLEAN are union'd in the
-# handler.
+# end-of-template. TMP_MERGED, TMP_OVERLAY and TMPFILES_TO_CLEAN are union'd in
+# the handler.
 TMP_MERGED=""
+TMP_OVERLAY=""
 TMPFILES_TO_CLEAN=()
 _cleanup_tmpfiles() {
   # Force return 0 even when nothing needs cleanup. Under `set -e` a trailing
@@ -1018,9 +776,31 @@ _cleanup_tmpfiles() {
   if [ -n "$TMP_MERGED" ]; then
     rm -f "$TMP_MERGED"
   fi
+  if [ -n "$TMP_OVERLAY" ]; then
+    rm -f "$TMP_OVERLAY"
+  fi
   return 0
 }
 trap '_cleanup_tmpfiles' EXIT
+
+# TD-504: an old overlay may still name a dropped harness. Read a copy without
+# those targets, before validation refuses them.
+if [ -n "$OVERLAY" ]; then
+  TMP_OVERLAY="$(mktemp "${TMPDIR:-/tmp}/igris-harness-overlay.XXXXXX")"
+  strip_retired_targets "$OVERLAY" "$TMP_OVERLAY"
+  if [ -s "$TMP_OVERLAY" ]; then
+    OVERLAY="$TMP_OVERLAY"
+  fi
+fi
+
+# Validate the base manifest against the schema (FR-136). validate_manifest
+# never no-ops: jsonschema when importable, structural check otherwise.
+if ! validate_manifest "$MANIFEST" "$SCHEMA"; then
+  exit 1
+fi
+if [ -n "$OVERLAY" ] && ! validate_manifest "$OVERLAY" "$SCHEMA"; then
+  exit 1
+fi
 
 # Merge base + optional personal overlay (FR-136 base+overlay seam; FR-139
 # loadout seam). A name collision between an overlay (personal) agent and a
@@ -1122,7 +902,7 @@ stamp_model_tiers() {
 # One row per agent/target. python3 (no jq) per the _common.sh convention. Then
 # dispatches each row to the matching per-target adapter (the inner
 # `case "$ttype"` is THIS plugin's projection logic — formats genuinely diverge:
-# Claude MD / Gemini MD / OpenCode MD / Codex TOML). Body moved VERBATIM from the
+# Claude MD / OpenCode MD / Codex TOML). Body moved VERBATIM from the
 # former inline agents pass; the outer `if SURFACE_KIND = X` gate is now the
 # registry dispatch loop (this fn is only called for the agents/all selection).
 # Writes the shared global accumulators (TOTAL/OK/FAIL/SUMMARY/REFUSE_TARGETS).
@@ -1131,11 +911,9 @@ project_agents() {
   # FR-277: the model tier map. The Claude projection IS the canonical file
   # (claude agents are `projection: symlink`), so the claude column is
   # stamped into each role's canonical frontmatter here, before the work
-  # rows, for --target all|claude; the codex column is looked up once for
-  # compile_md_agent_target. A manifest without `model_tiers` adds nothing.
-  MODEL_TIER_CODEX_ROWS=""
+  # rows, for --target all|claude. A manifest without `model_tiers` adds
+  # nothing.
   if grep -q '"model_tiers"' "$MANIFEST"; then
-    MODEL_TIER_CODEX_ROWS="$(igris_model_tier rows "$MANIFEST" codex)"
     if [ "$TARGET_KIND" = "all" ] || [ "$TARGET_KIND" = "claude" ]; then
       stamp_model_tiers
     fi
@@ -1305,15 +1083,6 @@ while IFS=$'\t' read -r name versioned canon_dir canon_ref body_exc ttype target
       # harness.claude.md (Case A/B); real-file target → refuse-to-clobber
       # (Case C retired). See L-519.
       compile_md_agent_target "claude" "$name" "$canon_abs" "$exc_abs" \
-                              "$target_abs" || rc=$?
-      ;;
-    gemini)
-      # FR-152 / FR-158: first-class gemini agent target. Per-harness
-      # α-projection — gemini symlink resolves to harness.gemini.md (own
-      # derived output), allowing Gemini-shape frontmatter (kind: local,
-      # snake_case tool names) via auto-translate or operator-authored
-      # frontmatter.gemini.md override.
-      compile_md_agent_target "gemini" "$name" "$canon_abs" "$exc_abs" \
                               "$target_abs" || rc=$?
       ;;
     codex)
@@ -1534,8 +1303,7 @@ PY
         esac
       fi
 
-      # Resolve the output path the same way (codex AGENTS.md is typically
-      # project-relative; gemini commands dir is typically `~/.gemini/...`).
+      # Resolve the output path the same way.
       case "$s_path" in
         "~"/*) out_abs="$HOME/${s_path#"~/"}" ;;
         /*)    out_abs="$s_path" ;;

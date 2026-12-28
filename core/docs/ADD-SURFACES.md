@@ -45,7 +45,7 @@ igris add <skill|agent|mcp|hook> <name> [--from <dir-or-github>] \
    predicate above; see `docs/multi-cli.md` § Harness tiers for the definition.
 
    **Antigravity** takes the MCP surface through its own
-   `~/.gemini/config/mcp_config.json` (gemini-identical no-`type` shape, FR-179)
+   `~/.gemini/config/mcp_config.json` (no-`type` shape, FR-179)
    rather than the shared writer. It also rides the skills
    `agents/symlink` target (skill items reach it via the install-created
    `~/.gemini/antigravity-cli/skills` → `~/.agents/skills` symlink); it is
@@ -87,8 +87,8 @@ skills — never pruning them — see "Core SKILLS are GLOBAL" below.)
 |---|---|---|
 | **Skill** | `igris add skill <name> --from <skills-dir> --target <type:method:path>` | `<skills-dir>/<name>/SKILL.md` is vendored; target is e.g. `agents:symlink:~/.agents/skills`. Core skills auto-discover — `--core` writes `core/skills/<name>/SKILL.md` only (no manifest edit). |
 | **Agent** | `igris add agent <name> --from <dir> --target <type:path>` | α-assembly at vendor time for every harness with an `agents` block (`agentTargetTypes()`). `--core` writes `core/agents/<name>.md` + the repo-root `harness-manifest.json` entry, then re-runs `core/scripts/gen_os_index.sh` to regenerate the agent roster in `core/os/INDEX.md` (FR-187 Phase 2b: the roster is discovered from each agent's own frontmatter — no `igris_tree.json` / CLAUDE.md enumeration writes). |
-| **MCP** | `igris add mcp <name> --command <bin> [--arg …] [--env KEY=${VAR}] [--startup-timeout-sec <n>] --target <type:merge[:enabled]>` | config-merge into each harness's native MCP config (claude/gemini `mcpServers`, opencode `mcp`, codex `[mcp_servers.<name>]`). **`--env` values MUST be `${VAR}` indirection refs — inline secrets are REJECTED** at the writer boundary (the real secret is resolved from the environment by the harness at launch, never stored). `--core` appends a `surfaces.mcp_servers[]` block to `core/scripts/cli-adapters/surfaces-manifest.json` (the global Layer-1 surfaces file the MCP flatten reads) + TD-096 mirror. |
-| **Hook** | `igris add hook <name> --event <Event> [--matcher <glob>] [--timeout <n>] [--target <type:merge[:enabled]>]` | config-merge of an event-hook GROUP into each harness's native hook surface. `<Event>` is one of `SessionStart`, `SessionEnd`, `PreToolUse`, `PostToolUse`, `PreCompact`, `PostCompact`. Targets default to `claude:merge`; the hook harnesses are **claude** (the `.claude/settings.json` `hooks.<Event>[]` array), **opencode** (covered by the FR-104 plugin), and **antigravity** (FR-181 — config-merge into `~/.gemini/config/hooks.json` via the BASH bridge `core/hooks/bridges/antigravity/<event>.sh`; PreToolUse brief-gate + PostToolUse, session lifecycle rides `/boot`+`/rest`). codex supports only session_end; gemini-cli 0.45.0 DOES have a `gemini hooks` API (the prior "no hook API" note was stale — onboarding tracked under FR-182, not yet projected). **Personal** writes the hook SCRIPT to `~/.igris/loadout/hooks/<name>/<Event>.sh` + a `surfaces.hooks[]` overlay block; the loadout-prefix command path is what the canonical re-merge **preserves** (see the R2 gotcha). `--core` writes `core/hooks/shared/<Event>.sh` + a `surfaces.hooks[]` block in `core/scripts/cli-adapters/surfaces-manifest.json` + TD-096 mirrors both. `--matcher` only applies to `Pre/PostToolUse`. |
+| **MCP** | `igris add mcp <name> --command <bin> [--arg …] [--env KEY=${VAR}] [--startup-timeout-sec <n>] --target <type:merge[:enabled]>` | config-merge into each harness's native MCP config (claude/antigravity/cursor `mcpServers`, opencode `mcp`, codex `[mcp_servers.<name>]`). **`--env` values MUST be `${VAR}` indirection refs — inline secrets are REJECTED** at the writer boundary (the real secret is resolved from the environment by the harness at launch, never stored). `--core` appends a `surfaces.mcp_servers[]` block to `core/scripts/cli-adapters/surfaces-manifest.json` (the global Layer-1 surfaces file the MCP flatten reads) + TD-096 mirror. |
+| **Hook** | `igris add hook <name> --event <Event> [--matcher <glob>] [--timeout <n>] [--target <type:merge[:enabled]>]` | config-merge of an event-hook GROUP into each harness's native hook surface. `<Event>` is one of `SessionStart`, `SessionEnd`, `PreToolUse`, `PostToolUse`, `PreCompact`, `PostCompact`. Targets default to `claude:merge`; the hook harnesses are **claude** (the `.claude/settings.json` `hooks.<Event>[]` array), **opencode** (covered by the FR-104 plugin), and **antigravity** (FR-181 — config-merge into `~/.gemini/config/hooks.json` via the BASH bridge `core/hooks/bridges/antigravity/<event>.sh`; PreToolUse brief-gate + PostToolUse, session lifecycle rides `/boot`+`/rest`). codex supports only session_end. **Personal** writes the hook SCRIPT to `~/.igris/loadout/hooks/<name>/<Event>.sh` + a `surfaces.hooks[]` overlay block; the loadout-prefix command path is what the canonical re-merge **preserves** (see the R2 gotcha). `--core` writes `core/hooks/shared/<Event>.sh` + a `surfaces.hooks[]` block in `core/scripts/cli-adapters/surfaces-manifest.json` + TD-096 mirrors both. `--matcher` only applies to `Pre/PostToolUse`. |
 
 ---
 
@@ -107,10 +107,12 @@ igris remove <skill|agent|mcp|hook> <name> [--core | --no-core] \
 For one invocation it (the agent arm does step 2 before step 1):
 
 1. **Un-projects** the surface from every harness — deletes the skill copies or
-   the loadout-anchored symlink/hardlink (agent), or un-merges the named
+   the agent links, or un-merges the named
    native-config block (mcp/hook), preserving every OTHER server / hook group /
    top-level key byte-for-byte. With `--harness`, only that harness is
-   un-projected, and skill copies stay.
+   un-projected, and skill copies stay. At an agent's path only a symbolic
+   link, or a Gemini CLI hard link that still shares its file with the loadout, is
+   deleted. Anything else stays and is named, because it can be the user's own.
 2. **De-materializes** it from the loadout overlay (personal) OR deletes the
    `core/` source + un-sweeps the §13 agent enumeration surfaces (core),
    re-mirroring every touched mirrored `core/` file (TD-096).
@@ -139,7 +141,7 @@ asks for confirmation unless `--yes` is passed (scripted / round-trip use).
 | Surface | Command | Notes |
 |---|---|---|
 | **Skill** | `igris remove skill <name>` | Deletes that skill's copies in `~/.agents/skills` and `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), then splices the `surfaces.skills[]` overlay block (drops the `skill:<name>` origin sidecar key + the vendored tree). With `--harness` the copies stay. `--core` deletes the runtime mirror and then `core/skills/<name>/` in the checkout (skills auto-discover — no manifest edit, the inverse of the add). |
-| **Agent** | `igris remove agent <name>` | Deletes the per-harness compiled agent files (codex `.toml`, gemini hardlink, opencode `.md`), reuses the existing `loadout remove` (overlay + origin + vendor dir). `--core` deletes `core/agents/<name>.md` + mirror, SPLICES the repo-root `harness-manifest.json` entry, then re-runs `core/scripts/gen_os_index.sh` so the agent drops out of the regenerated `core/os/INDEX.md` roster (FR-187 Phase 2b: frontmatter-discovered, no enumeration surfaces to un-sweep). **Refuses to remove a BUILTIN agent without `--force`** (architect/forger/sentinel/warden/seeker are load-bearing in delegation). |
+| **Agent** | `igris remove agent <name>` | Deletes the per-harness agent links (codex `.toml`, opencode `.md`), reuses the existing `loadout remove` (overlay + origin + vendor dir). `--core` deletes `core/agents/<name>.md` + mirror, SPLICES the repo-root `harness-manifest.json` entry, then re-runs `core/scripts/gen_os_index.sh` so the agent drops out of the regenerated `core/os/INDEX.md` roster (FR-187 Phase 2b: frontmatter-discovered, no enumeration surfaces to un-sweep). **Refuses to remove a BUILTIN agent without `--force`** (architect/forger/sentinel/warden/seeker are load-bearing in delegation). |
 | **MCP** | `igris remove mcp <name> [--harness <type>]` | Un-merges the `mcpServers.<name>` / `mcp.<name>` / `[mcp_servers.<name>]` block from each harness's native config (every harness with an `mcp` block — `mcpTargetTypes()` — incl. antigravity's distinct `~/.gemini/config/mcp_config.json`), splices the `surfaces.mcp_servers[]` block. `--harness` scopes to one harness. `--core` splices the core `surfaces.mcp_servers[]` block + TD-096 re-mirror. |
 | **Hook** | `igris remove hook <name> [--event <Event>]` | Un-merges the hook GROUP from each harness's `hooks.<Event>[]` array (matched by the loadout-prefix command path; neighbor groups preserved; the now-empty `hooks` key is dropped). `--event` is required to locate the group (recovered from the store when omitted). Deletes the loadout hook script `~/.igris/loadout/hooks/<name>/`. **#828:** removes ONLY the hooks-SURFACE mechanism — NEVER a `core/enforcement/*.md` def. opencode hooks ride the shared FR-104 plugin (which is NEVER removed — a covered no-op). `--core` splices the core `surfaces.hooks[]` block + TD-096 re-mirror; deletes the shared `core/hooks/shared/<Event>.sh` only when no OTHER block references it (reuse-don't-clobber, in reverse). |
 
@@ -165,7 +167,7 @@ their pre-add state.
   files (the agent prompt) get the mirror.
 - **Core agent roster (FR-187 Phase 2b)** — `igris add --core agent` writes
   `core/agents/<name>.md` (the canonical prompt) + the repo-root
-  `harness-manifest.json` entry (codex/gemini/opencode targets; claude carries
+  `harness-manifest.json` entry (codex/opencode targets; claude carries
   no explicit target — it reads agents natively from `.claude/agents/`), then
   re-runs `core/scripts/gen_os_index.sh`
   so the agent's own frontmatter (`name`/`description`) is discovered into the
@@ -239,8 +241,7 @@ their pre-add state.
   loud failure pointing at `igris install`). **antigravity** IS a hook projection
   target (FR-181 — config-merge into `~/.gemini/config/hooks.json` via the BASH
   bridge `core/hooks/bridges/antigravity/<event>.sh`). codex (session_end-only)
-  and gemini (has a `gemini hooks` API as of 0.45.0 but not yet onboarded —
-  FR-182) are not hook projection targets.
+  is not a hook projection target.
 
 ---
 

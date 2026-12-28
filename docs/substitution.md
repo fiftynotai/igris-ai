@@ -69,7 +69,7 @@ That is why B2/G-14 matters. On 2026-06-16, the same work crossed Claude -> Open
 IGRIS treats Claude Code, OpenCode, and Antigravity as first-class targets — its
 enforcement gates run natively there.
 
-Codex, Gemini CLI, and Cursor are bridge harnesses: brain, skills and MCP reach
+Codex and Cursor are bridge harnesses: brain, skills and MCP reach
 them, and agents too where the harness has a static-agent surface (Cursor has
 none; it reads the canonical agent files in-process instead). Only the gates
 soften to advisories.

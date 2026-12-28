@@ -108,7 +108,7 @@ export interface AddOptions {
    * In core mode this is also the `--project-root` passed to compile/check.
    */
   projectRoot?: string;
-  /** Restrict projection to one harness (claude|codex|gemini|opencode). */
+  /** Restrict projection to one harness (claude|codex|opencode). */
   target?: string;
   /** Test seam: overlay-path override (personal). */
   overlayPath?: string;

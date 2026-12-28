@@ -5,8 +5,7 @@
  * the corresponding adapter script under `~/.igris/core/scripts/cli-adapters/`.
  *
  * Adapters remain in shell intentionally — they encode per-CLI knowledge
- * (TOML formatting for Codex, AGENTS.md compilation for Gemini, hooks
- * dir conventions for OpenCode) that doesn't belong in TS. This module
+ * (TOML formatting for Codex, hooks dir conventions for OpenCode) that doesn't belong in TS. This module
  * is pure orchestration.
  *
  * Adapter contract:

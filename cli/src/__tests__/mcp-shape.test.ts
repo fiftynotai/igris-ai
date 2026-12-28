@@ -50,7 +50,7 @@ describe("buildHarnessMcpEntry — golden per-harness shapes (L-554 parity)", ()
     });
   });
 
-  it("gemini has NO type and the ${VAR} ref verbatim", () => {
+  it("the `gemini` shape has NO type and the ${VAR} ref verbatim", () => {
     const { entry, missing } = buildHarnessMcpEntry(CANONICAL, "gemini", undefined);
     expect(missing).toBeUndefined();
     expect(entry).toEqual({
@@ -61,7 +61,7 @@ describe("buildHarnessMcpEntry — golden per-harness shapes (L-554 parity)", ()
     expect((entry as Record<string, unknown>).type).toBeUndefined();
   });
 
-  it("FR-179: antigravity is BYTE-IDENTICAL to gemini (no type, ${VAR} verbatim)", () => {
+  it("FR-179: antigravity gets the `gemini` shape (no type, ${VAR} verbatim)", () => {
     const { entry, missing } = buildHarnessMcpEntry(
       CANONICAL,
       "antigravity",
@@ -74,10 +74,10 @@ describe("buildHarnessMcpEntry — golden per-harness shapes (L-554 parity)", ()
       env: { API: "${API_TOKEN}" },
     });
     expect((entry as Record<string, unknown>).type).toBeUndefined();
-    // The proof antigravity rides gemini's MCP shape: same canonical → same
-    // entry bytes (only the config-PATH differs; that is asserted elsewhere).
-    const gem = buildHarnessMcpEntry(CANONICAL, "gemini", undefined).entry;
-    expect(JSON.stringify(entry)).toBe(JSON.stringify(gem));
+    // Byte pin, with the key order: a literal, so a change of the shape fails.
+    expect(JSON.stringify(entry)).toBe(
+      '{"command":"node","args":["/x/y.js"],"env":{"API":"${API_TOKEN}"}}',
+    );
   });
 
   it("opencode fuses command+args, carries enabled, uses environment + {env:VAR}", () => {
@@ -192,7 +192,7 @@ describe("golden JSON the bash normalize_mcp_shape must match", () => {
     const refShapes = {
       claude: { type: "stdio", command: "node", args: ["/x/y.js"], env: { API: "${API_TOKEN}" } },
       gemini: { command: "node", args: ["/x/y.js"], env: { API: "${API_TOKEN}" } },
-      // FR-179: antigravity is byte-identical to gemini (only the path differs).
+      // FR-179: antigravity uses the `gemini` shape.
       antigravity: { command: "node", args: ["/x/y.js"], env: { API: "${API_TOKEN}" } },
       opencode: {
         type: "local",
@@ -215,7 +215,7 @@ describe("golden JSON the bash normalize_mcp_shape must match", () => {
       "gemini",
       "opencode",
     ]);
-    // antigravity's golden is byte-identical to gemini's.
+    // antigravity's golden is the `gemini` shape.
     expect(JSON.stringify(refShapes.antigravity)).toBe(
       JSON.stringify(refShapes.gemini),
     );

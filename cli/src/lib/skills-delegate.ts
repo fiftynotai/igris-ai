@@ -24,8 +24,7 @@
  *   - `skills add <ABS_LOCAL_DIR> -g -a <agent...> -y` — a LOCAL absolute path is
  *     accepted ("Local path validated"); `-a` takes SPACE-SEPARATED agent ids;
  *     `-y` skips the scope prompt. The Igris harness agent ids are
- *     `claude-code codex gemini-cli opencode antigravity cursor` (NOTE: `gemini-cli`,
- *     NOT `gemini` — `gemini` is rejected as an invalid agent). That list is a
+ *     `claude-code codex opencode antigravity cursor`. That list is a
  *     PROBE RECORD, not the runtime source: `skillAgentIds()` derives the set
  *     from the descriptor's `agent_id` fields.
  *   - default placement is symlink/universal: claude-code → `~/.claude/skills`,
@@ -68,7 +67,7 @@ import { fileURLToPath } from "node:url";
 // FR-217: the canonical-descriptor reader. The default skills target set READS
 // the npx agent ids from the descriptor (skillAgentIds()); the former hardcoded
 // per-harness agent-id list was deleted in M5 — the descriptor is the one source
-// of truth (gemini→gemini-cli, claude→claude-code; the rest pass through).
+// of truth (claude→claude-code; the rest pass through).
 import { skillAgentIds } from "./harness-descriptor.js";
 import { agentsSkillsDirPath, loadoutDirPath, skillRecordPath, skillsDirPath } from "./paths.js";
 import { SHIPPED_SKILL_FILES } from "./shipped-skill-files.js";

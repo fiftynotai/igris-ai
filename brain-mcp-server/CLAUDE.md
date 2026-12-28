@@ -12,4 +12,4 @@ See the **Brain Engine — Tool Registration & Strict-Input Contract** section o
 the project `architecture_map` context doc, loaded harness-agnostically via
 `/boot` (migrated by TD-263). Do not re-grow the contract here — a nested
 `CLAUDE.md` is read only by Claude Code, so content added here is invisible to
-Codex / Gemini / OpenCode / Antigravity agents working in this directory.
+Codex / OpenCode / Antigravity agents working in this directory.

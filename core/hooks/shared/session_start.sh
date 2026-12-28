@@ -91,7 +91,7 @@ fi
 # Set the terminal tab title to the Igris project slug (FR-178): the resolved
 # $IGRIS_SLUG above (registered or not — the title is cosmetic, so it names
 # ANY project tab). Best-effort: silent no-op when no writable tty is
-# present (headless, CI, Codex/Gemini bridges).
+# present (headless, CI, Codex bridge).
 # NEVER writes to stdout — hook stdout is the additionalContext JSON contract.
 # ---------------------------------------------------------------------------
 set_terminal_title() {

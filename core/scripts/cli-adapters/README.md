@@ -13,7 +13,7 @@ per-skill loadout-anchored symlink at `<target>/<name>` → `<source>/<name>`
 - `claude/symlink` → `~/.claude/skills` (Claude's native skills loader follows
   the symlink).
 - `agents/symlink` → `~/.agents/skills`, the cross-CLI shared standard that
-  **codex AND gemini both read natively** (FR-157) — so they need no standalone
+  **codex reads natively** (FR-157) — so it needs no standalone
   skill target. Keeps the FR-157 D2 absolute-target guard (codex re-resolves
   relative symlinks from cwd).
 - `opencode/command` → `~/.config/opencode/command` (FR-171 thin `@file`
@@ -30,19 +30,18 @@ them, and the live triad's projected bytes + drift verdicts are unchanged.
 
 Regenerate per-agent harness projections from a single canonical agent prompt.
 Canonical (plus its FR-151 `frontmatter.md` sidecar) is the **sole source of
-truth**; every claude/gemini `~/.claude/agents/<name>.md` /
-`~/.gemini/agents/<name>.md` is an atomic symlink resolving to a loadout-
-resident `harness.md` assembled at compile/vendor time. Codex emits a 3-key
-`.codex/agents/<name>.toml` (plus `model` and `model_reasoning_effort` for an
-agent with a role in the FR-277 `model_tiers` map, whose claude column compile
-also stamps into the canonical frontmatter). Editing a target file directly is
-a process error.
+truth**; every target file is an atomic symlink to a loadout-resident
+`harness.<harness>.*` file assembled at compile/vendor time. Codex emits a
+3-key TOML, linked from `~/.codex/agents/<name>.toml`. It carries no model: the
+FR-277 `model_tiers` map reaches the agents only through its claude column,
+which compile stamps into the canonical frontmatter (TD-385). Editing a target
+file directly is a process error.
 
 | Script | Contract | Output |
 |--------|----------|--------|
-| `compile_harnesses.sh` | `compile_harnesses.sh --project-root <dir> [--manifest <p>] [--filter <glob>] [--target claude\|codex\|gemini\|opencode\|all]` | Orchestrates: reads the manifest. Every agent-target harness (`agentTargetTypes()` — claude/codex/gemini/opencode) α-projects from loadout-resident files (`harness.claude.md`, `harness.codex.toml`, `harness.gemini.md`, `harness.opencode.md`). claude + codex + opencode emit via symlink (FR-171: OpenCode's agent loader follows symlinks); gemini emits via hard link (TD-208). Codex assembly is bash-side `assemble_codex_harness_into_loadout` for core agents and TS-side `assembleCodexHarness` for vendor (FR-159). |
+| `compile_harnesses.sh` | `compile_harnesses.sh --project-root <dir> [--manifest <p>] [--filter <glob>] [--target claude\|codex\|opencode\|all]` | Orchestrates: reads the manifest. Every agent-target harness (`agentTargetTypes()` — claude/codex/opencode) α-projects from loadout-resident files (`harness.claude.md`, `harness.codex.toml`, `harness.opencode.md`), each linked with a symlink (FR-171: OpenCode's agent loader follows symlinks). Codex assembly is bash-side `assemble_codex_harness_into_loadout` for core agents and TS-side `assembleCodexHarness` for vendor (FR-159). |
 | `model_tier.sh` | `model_tier.sh resolve --agent <a> [--size] [--tier] [--effort] [--differ-from] [--harness] [--manifest]`; `model_tier.sh review --brief-id <ID> --project <slug> --db <path>` | FR-277. `resolve` prints the agent's tier, model and effort per column from `harness-manifest.json` `model_tiers` (exit 1 refuses an override lighter than the role default). `review` is the reviewer ≠ author check commit-msg §4 runs (exits 0 PASS, 1 EQUAL, 3 UNKNOWN, 4 NO_REVIEW, 5 unreadable, 6 EQUAL_UNPROJECTED). Compile stamps `[<name>/model-tier]` rows and the drift guard verifies them (MATCH/DRIFTED). |
-| `check_harness_drift.sh` | `check_harness_drift.sh --project-root <dir> [--manifest <p>] [--filter <glob>]` | CI-style guard — exit 1 if any claude/codex/opencode symlink target is non-loadout-anchored, refuses-to-clobber a real-file target, or any gemini hard link has diverged (TD-208). Every agent-target harness uses the per-harness loadout-resident file as its verdict basis (FR-159 retired the codex body-sha verdict; FR-171 added opencode). Verdict vocabulary: `[name] MATCH`, `DRIFTED`, `MISSING`, `DRIFT-WARN`, `SCHEMA-INVALID`, `PARITY`, plus the informational `NOTE` and `SKIP`; exit 1 also covers the no-verdict-line failures (the skills-delegate re-check, the early pre-verdict exits). The commit gate (`scripts/validate_harness_drift.sh`) fails CLOSED on all of it (TD-396): DRIFT-WARN, SCHEMA-INVALID and PARITY (TD-451) are named FATAL classes, DRIFTED and MISSING keep their two NOTICE downgrades (TD-388 worktree, FR-138 home-path), and a failure the guard counts but no verdict line explains is FATAL, unnamed. |
+| `check_harness_drift.sh` | `check_harness_drift.sh --project-root <dir> [--manifest <p>] [--filter <glob>]` | CI-style guard — exit 1 if any claude/codex/opencode symlink target is non-loadout-anchored or is a real file. Every agent-target harness uses the per-harness loadout-resident file as its verdict basis (FR-159 retired the codex body-sha verdict; FR-171 added opencode). Verdict vocabulary: `[name] MATCH`, `DRIFTED`, `MISSING`, `PARITY`, plus the informational `NOTE` and `SKIP`; exit 1 also covers the no-verdict-line failures (the skills-delegate re-check, the early pre-verdict exits). The commit gate (`scripts/validate_harness_drift.sh`) fails CLOSED on all of it (TD-396): PARITY (TD-451) is a named FATAL class, DRIFTED and MISSING keep their two NOTICE downgrades (TD-388 worktree, FR-138 home-path), and a failure the guard counts but no verdict line explains is FATAL, unnamed. |
 
 `sync_codex_agents.sh` was RETIRED by FR-159 — the codex TOML emit moved to
 TS `assembleCodexHarness` in `cli/src/verbs/loadout.ts` (vendor-side) with a
@@ -78,8 +77,8 @@ an `insert` paragraph list. A manifest entry opts in via
 `"body_exception": "<name>"`. FR-144/FR-152: the appendix is applied at
 ASSEMBLY time (by `compile_harnesses.sh` and the TS vendor primitive in
 `loadout.ts`), baked into the loadout-resident `harness.md`. Codex emitters
-write the plain canonical body — the exception is claude/gemini-only via
-assembly. Resolution is layer-keyed: personal-layer sidecars live under
+write the plain canonical body — the exception is never applied
+to codex. Resolution is layer-keyed: personal-layer sidecars live under
 `<brain>/loadout/body-exceptions/<name>.json`; core-layer sidecars live next
 to this adapter directory. Currently one exists: `designer-harness-skill-para`
 (DESIGNER's harness-skill invocation note).
@@ -89,8 +88,7 @@ to this adapter directory. Currently one exists: `designer-harness-skill-para`
 The legacy `sync_codex_agents.sh` (retired by FR-159) once faced Decision D1:
 whether to WRAP the codex CLI's native agent-import command or REIMPLEMENT
 the TOML emit. FR-138 RESOLVED it in favor of REIMPLEMENT — the emit path
-writes the fully-specified 3-key codex subagent TOML directly (3 keys, plus
-2 for a tiered agent — FR-277). FR-159 then
+writes the fully-specified 3-key codex subagent TOML directly. FR-159 then
 ported the emit to TS (`assembleCodexHarness`) + a parallel bash helper
 (`assemble_codex_harness_into_loadout`) for byte-equivalent compile-side
 fallback. The former `--d1-reimplement` flag / `IGRIS_CODEX_D1=reimplement`
@@ -119,7 +117,7 @@ the harness. Three patterns cover every MCP server:
 | Pattern | Who | What the harness config holds | Secret source |
 |---------|-----|-------------------------------|---------------|
 | ① config-file-read | igris-brain (env-free) | nothing — no `env` block | n/a (no secret) |
-| ② env-resolution | claude / gemini / opencode | a ref the harness resolves at launch | exported env (inherited) |
+| ② env-resolution | every harness except codex | a ref the harness resolves at launch | exported env (inherited) |
 | ③ compile-time-literal | codex | the RESOLVED literal, written at compile time | `~/.igris/secrets.env` |
 
 igris-brain is pattern ①: its canonical `env` is empty, so it never references
@@ -134,7 +132,7 @@ FR-164's projector consumes those values and splices them into each config.
 | Harness | Canonical value | Emitted value | Why |
 |---------|-----------------|---------------|-----|
 | claude   | `${VAR}` | `${VAR}` (verbatim) | resolves the ref + inherits exported env |
-| gemini   | `${VAR}` | `${VAR}` (verbatim) | resolves the ref + inherits exported env |
+| antigravity, cursor | `${VAR}` | `${VAR}` (verbatim) | resolves the ref + inherits exported env |
 | opencode | `${VAR}` | `{env:VAR}` (token) | resolves its own `{env:…}` token |
 | codex    | `${VAR}` | the literal from `secrets.env` | resolves NOTHING (sandbox `inherit="core"`) — needs the bare value |
 
@@ -150,7 +148,7 @@ export OTHER_KEY="value with spaces"
 ```
 
 1. Create it and lock it down: `chmod 600 ~/.igris/secrets.env`.
-2. Source it from your shell rc so claude/gemini/opencode inherit the exported
+2. Source it from your shell rc so claude, opencode and the other pattern ② harnesses inherit the exported
    env at launch (pattern ②): `source ~/.igris/secrets.env`.
 3. Codex (pattern ③) does NOT inherit env — FR-164's compile reads the literal
    directly from `secrets.env` and bakes it into `~/.codex/config.toml`.
@@ -183,19 +181,19 @@ The per-harness divergence is **5 irreducible axes** (sourced from
 re-resolve L605-628). It is genuinely irreducible — collapsing any axis would
 require one of the harnesses to change its own config schema:
 
-| # | Axis | claude | gemini | antigravity | opencode | codex |
-|---|------|--------|--------|-------------|----------|-------|
-| 1 | **config map-key** | `mcpServers` | `mcpServers` | `mcpServers` | `mcp` | `mcp_servers` |
-| 2 | **config file + format** | `~/.claude.json` (JSON) | `~/.gemini/settings.json` (JSON) | `~/.gemini/config/mcp_config.json` (JSON — distinct file from gemini, FR-179 R1) | `~/.config/opencode/opencode.json` (JSON) | `~/.codex/config.toml` (**TOML** — `extract_mcp_entry` keys off the `.toml` suffix) |
-| 3 | **`type` discriminator** | `"type":"stdio"` | (none) | (none) | `"type":"local"` (+ `"enabled":bool` — the only harness reading the `enabled` column) | (none) |
-| 4 | **command shape** | `command` + `args` separate | `command` + `args` separate | `command` + `args` separate | `"command":[cmd, …args]` **FUSED** | `command` + `args` separate (+ optional `startup_timeout_sec`) |
-| 5 | **env key + `${VAR}` grammar** | key `env`, `${VAR}` verbatim | key `env`, `${VAR}` verbatim | key `env`, `${VAR}` verbatim | key `environment`, **`{env:VAR}`** token | key `env`, the **resolved LITERAL** on disk (FR-165 / memory #586 — codex resolves NEITHER `${VAR}` nor process-env under sandbox `inherit="core"`) |
+| # | Axis | claude | antigravity | opencode | codex |
+|---|------|--------|-------------|----------|-------|
+| 1 | **config map-key** | `mcpServers` | `mcpServers` | `mcp` | `mcp_servers` |
+| 2 | **config file + format** | `~/.claude.json` (JSON) | `~/.gemini/config/mcp_config.json` (JSON, FR-179 R1) | `~/.config/opencode/opencode.json` (JSON) | `~/.codex/config.toml` (**TOML** — `extract_mcp_entry` keys off the `.toml` suffix) |
+| 3 | **`type` discriminator** | `"type":"stdio"` | (none) | `"type":"local"` (+ `"enabled":bool` — the only harness reading the `enabled` column) | (none) |
+| 4 | **command shape** | `command` + `args` separate | `command` + `args` separate | `"command":[cmd, …args]` **FUSED** | `command` + `args` separate (+ optional `startup_timeout_sec`) |
+| 5 | **env key + `${VAR}` grammar** | key `env`, `${VAR}` verbatim | key `env`, `${VAR}` verbatim | key `environment`, **`{env:VAR}`** token | key `env`, the **resolved LITERAL** on disk (FR-165 / memory #586 — codex resolves NEITHER `${VAR}` nor process-env under sandbox `inherit="core"`) |
 
 Notes that the bare-table approximation can mislead a future maintainer:
 
-- **antigravity is gemini-lineage but a 5th harness:** its emitted JSON is
-  byte-for-byte the gemini shape (no `type`); only axis #2 (the config FILE)
-  differs. It is **live** (FR-179/180) — do NOT remove its `mcp` block from the
+- **antigravity uses the entry shape named `gemini`:** its emitted JSON has no
+  `type`. `gemini` is only the name of that shape; it is not a harness id
+  (TD-504). Antigravity is **live** (FR-179/180) — do NOT remove its `mcp` block from the
   `harnesses.antigravity` descriptor (that block is what makes it a member of
   `mcpTargetTypes()`; FR-217 derives the MCP-target enum from block presence and
   deleted the old `VALID_MCP_TARGET_TYPES` const).
@@ -223,13 +221,13 @@ now has two readers — through `_common.sh::scan_mcp_fixture_entries`, which
 prints `<name>\t<why>` for each entry that is a test fixture: `known-fixture-name`
 (`IGRIS_MCP_FIXTURE_NAMES` = `demo-mcp personal-mcp core-mcp evil`),
 `fixture-prefix` (`IGRIS_MCP_FIXTURE_PREFIX` = `igris-fixture-`), or
-`npx-y-evil-command` (launch tokens `npx -y evil` / `evil` — claude/gemini/
-codex `command`+`args`, opencode's FUSED `command` list). The two name rules
+`npx-y-evil-command` (launch tokens `npx -y evil` / `evil` — every other harness's
+`command`+`args`, opencode's FUSED `command` list). The two name rules
 are skipped for a name the manifest declares FOR THAT HARNESS: `verify_mcp`
 collects one `<harness>:<name>` token per (block,target) row and passes the
 scan only the names whose declaring block targets the harness being scanned,
 so a block projecting `demo-mcp` to claude exempts the claude config only and
-the same name in the gemini config is still flagged; the command rule never
+the same name in the opencode config is still flagged; the command rule never
 is. Per hit: `[mcp-fixture/<name>/<harness>] DRIFTED` + `config :`
 + a reason with NO `differing key(s)` clause (so the TD-388 worktree exemption
 in `scripts/validate_harness_drift.sh` cannot swallow it; the `DRIFTED` token
@@ -272,7 +270,7 @@ per-harness `targets[{type ∈ {claude, opencode}, method:"merge"}]`.
   hook-shape.ts`) into the target. claude → the project's `.claude/settings.json`
   `hooks.<Event>[]` array (idempotent — re-projecting replaces in place; user
   groups + other keys preserved). opencode → covered by the FR-104 plugin (verify
-  it exists; no config write). codex/gemini are not hook projection targets.
+  it exists; no config write). codex is not a hook projection target.
 - **Drift** (`check_harness_drift.sh`): hook drift is **presence-based**, NOT a
   byte-shape comparison. It asserts the hook command path is present under its
   event (`MATCH`) or absent (`MISSING`) via `_common.sh::verify_hook_entry_present`;
@@ -331,7 +329,7 @@ applies; it no longer feeds a projection surface.
 - **`native-static`** (Claude/Codex/OpenCode) — the harness loads Igris agents
   statically; a skill's `subagent_type:<agent>` resolves directly. No
   harness-specific file is needed.
-- **`dynamic-define`** (Antigravity, gemini-cli) — the harness can only define
+- **`dynamic-define`** (Antigravity) — the harness can only define
   subagents at runtime. It has a `core/os/harness-specific/<harness>.md` file
   whose body points at the shared `core/os/harness-specific/_delegation-recipe.md`
   (one canonical recipe, DRY). The **Boot** stage loads ONLY the file whose
@@ -369,7 +367,7 @@ each surface `$def`):
 
 | Surface | kind | distribution | projection | verification (existing fn) |
 |---------|------|--------------|------------|----------------------------|
-| **agents** | material | portable-format | **shape-emit** — formats genuinely diverge (Claude MD / Gemini MD / OpenCode MD / Codex TOML); `compile_md_agent_target` translates each | `verify_agents` — per-agent tree-hash + symlink/hardlink-realpath verdict |
+| **agents** | material | portable-format | **shape-emit** — formats genuinely diverge (Claude MD / OpenCode MD / Codex TOML); `compile_md_agent_target` translates each | `verify_agents` — per-agent tree-hash + symlink-realpath verdict |
 | **skills** | material | portable-format | place-in-standard-dir | `verify_skills` — per-skill tree-hash + symlink/wrapper presence |
 | **mcp** | material | npx | merge-region | `verify_mcp` — secret-safe per-(mcp,target) compare (`verify_mcp_entry_drift`) + the BR-099 mcp-fixture arm (`scan_mcp_fixture_entries`: fixture-named / `npx -y evil` entries in a real config → DRIFTED) |
 | **hooks** | material | native-add | merge-region | `verify_hook` — `verify_hook_entry_present` (presence-based MATCH/MISSING) |
@@ -384,20 +382,20 @@ the Boot stage loads and the compile/drift engine never touches.
 > **FR-202 M3 — agents surface: KEEP confirmed, no centralization needed.** The
 > per-harness agent frontmatter field-maps are **already single-sourced**, NOT
 > scattered. They live in exactly ONE compile-side assembler,
-> `assemble_agent_harness_into_loadout` (which holds `CLAUDE_TO_GEMINI_TOOLS`
-> and `CLAUDE_TO_OPENCODE_TOOLS` inline); the `compile_md_agent_target` dispatch
+> `assemble_agent_harness_into_loadout` (which holds
+> `CLAUDE_TO_OPENCODE_TOOLS` inline); the `compile_md_agent_target` dispatch
 > wrapper named in the agents row above carries no field-map of its own — it just
 > routes to that assembler (or to `assemble_codex_harness_into_loadout`, which
-> emits TOML and translates no tools). The ONLY "copy" of these maps is the
-> deliberate, test-pinned §18.1 bash↔TS dual-impl (the TS twins
-> `CLAUDE_TO_GEMINI_TOOLS` / `CLAUDE_TO_OPENCODE_TOOLS` in
-> `cli/src/verbs/loadout.ts` serve the personal-agent vendor path; golden-fixture
-> parity tests pin them byte-for-byte). The drift side carries **no frontmatter
-> field-map at all** — `verify_agents` verdicts by symlink/hardlink-realpath +
+> emits TOML and translates no tools). The ONLY "copy" of this map is the
+> deliberate, test-pinned §18.1 bash↔TS dual-impl (the TS twin
+> `CLAUDE_TO_OPENCODE_TOOLS` in
+> `cli/src/verbs/loadout.ts` serves the personal-agent vendor path; golden-fixture
+> parity tests pin it byte-for-byte). The drift side carries **no frontmatter
+> field-map at all** — `verify_agents` verdicts by symlink-realpath +
 > per-agent tree-hash, never by re-translating frontmatter. So the brief's
 > "centralize the field-map tables" target does not exist (the post-FR-158/159/171
 > code single-sourced each map the first time it was written) — KEEP the
-> translator, the gemini hard-link (TD-208), and the §18.1 dual-impl verbatim. Do
+> translator and the §18.1 dual-impl verbatim. Do
 > not re-chase a scatter that is not here.
 
 ### The membership gate (the rule, stated concretely)

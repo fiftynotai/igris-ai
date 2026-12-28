@@ -67,7 +67,7 @@ export interface HarnessOptions {
   manifest?: string;
   /** Explicit personal-overlay path override (else adapter auto-discovers). */
   overlay?: string;
-  /** Restrict to one target type (compile only): claude | codex | gemini | opencode | all. */
+  /** Restrict to one target type (compile only): claude | codex | opencode | all. */
   target?: string;
   /** Restrict to one projection surface (compile only): agents | skills | mcp | hook | all. */
   surface?: string;

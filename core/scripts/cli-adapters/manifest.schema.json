@@ -21,9 +21,9 @@
       "description": "TD-244 / FR-202 M4: per-harness `delegation_model` — the applicability predicate for the harness-specific CONTEXT LAYER (core/os/harness-specific/<harness>.md), NOT a projected surface. Maps a harness `type` to its `delegation_model`: `native-static` (the harness loads Igris agents statically → a skill delegates via `subagent_type:<agent>` directly, no harness-specific file needed), `dynamic-define` (the harness defines subagents at runtime → it has a harness-specific file pointing at the shared delegation recipe, which the model reads at Boot for the Detect-resolved harness), or `inline` (FR-192: no subagent spawning at all → a harness-specific file points at the shared INLINE recipe so the single agent adopts the target role's prompt + tool scope inline). A harness absent from this map defaults to `native-static`. Additive — still v1, no version bump. The recipe was re-homed off the identity region (retired) into the harness-specific layer; this map survives only to select which harness-specific file applies.",
       "type": "object",
       "additionalProperties": false,
-      "propertyNames": { "enum": ["claude", "codex", "gemini", "opencode", "antigravity", "cursor"] },
+      "propertyNames": { "enum": ["claude", "codex", "opencode", "antigravity", "cursor"] },
       "patternProperties": {
-        "^(claude|codex|gemini|opencode|antigravity|cursor)$": {
+        "^(claude|codex|opencode|antigravity|cursor)$": {
           "type": "object",
           "additionalProperties": false,
           "description": "FR-217: the canonical harness descriptor. `delegation_model` is the original FR-202 M4 field; the remaining fields (`agent_id`/`agents`/`mcp`/`grant`/`hooks`/`harness_specific_file`) are the additive FR-217 extension consolidating the per-harness wiring facts (agent ids, MCP config path/shape, grant grammar, hook capability) that consumers previously hardcoded. All are OPTIONAL at the harness level (per-surface participation is derived from block PRESENCE) so a `delegation_model`-only block still validates (back-compat). Still v1.",
@@ -34,7 +34,7 @@
             },
             "agent_id": {
               "type": "string",
-              "description": "FR-217: the npx agent id this harness is known by to the delegated `skills`/`add-mcp` tools. Equals the harness key EXCEPT claude→`claude-code` and gemini→`gemini-cli`. Source of skillAgentIds()/mcpAgentIds()/agentId()."
+              "description": "FR-217: the npx agent id this harness is known by to the delegated `skills`/`add-mcp` tools. Equals the harness key EXCEPT claude→`claude-code`. Source of skillAgentIds()/mcpAgentIds()/agentId()."
             },
             "agents": {
               "type": "object",
@@ -43,12 +43,12 @@
               "description": "FR-217: the agents-surface participation block. PRESENCE means this harness participates in the agents surface (antigravity is dynamic-define → no block → not a participant). Drives agentTargetTypes() and (via projection) agentTargetRowHarnesses().",
               "properties": {
                 "target_type": {
-                  "enum": ["claude", "codex", "gemini", "opencode", "antigravity", "cursor"],
+                  "enum": ["claude", "codex", "opencode", "antigravity", "cursor"],
                   "description": "The agent target `type` value (a harness id). Lists every harness id for completeness; harnesses with no static-agent surface (antigravity = dynamic-define, cursor = inline) simply omit the `agents` block entirely."
                 },
                 "projection": {
                   "enum": ["symlink", "target-row"],
-                  "description": "symlink: agents projected via a directory symlink (claude) → NOT a required per-agent target row (parity-guard exempt). target-row: each agent MUST carry an explicit target of this type (codex/gemini/opencode)."
+                  "description": "symlink: agents projected via a directory symlink (claude) → NOT a required per-agent target row (parity-guard exempt). target-row: each agent MUST carry an explicit target of this type (codex/opencode)."
                 }
               }
             },
@@ -72,7 +72,7 @@
                 },
                 "entry_shape": {
                   "enum": ["claude", "gemini", "codex", "opencode"],
-                  "description": "Which buildHarnessMcpEntry emitter shape to use. antigravity rides the `gemini` shape (byte-identical entry) despite its distinct config_path."
+                  "description": "Which buildHarnessMcpEntry emitter shape to use. `gemini` is the name of the shape antigravity uses; it is not a harness id."
                 },
                 "projected": {
                   "type": "boolean",
@@ -87,8 +87,8 @@
               "description": "FR-217: the per-harness no-prompt MCP trust-grant grammar. PRESENCE means this harness has a grant step. Replaces GRANT_GRAMMAR.",
               "properties": {
                 "kind": {
-                  "enum": ["json-array", "toml-folder", "json-folder", "covered"],
-                  "description": "Selects the grant writer: json-array (append `token` to a permissions.allow[] — claude, antigravity), toml-folder (codex per-folder trust), json-folder (gemini per-folder trust), covered (grant lives in another surface, e.g. opencode agent frontmatter — no grant file)."
+                  "enum": ["json-array", "toml-folder", "covered"],
+                  "description": "Selects the grant writer: json-array (append `token` to a permissions.allow[] — claude, antigravity), toml-folder (codex per-folder trust), covered (grant lives in another surface, e.g. opencode agent frontmatter — no grant file)."
                 },
                 "path": {
                   "type": "string",
@@ -104,7 +104,7 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["supported"],
-              "description": "FR-217: hook-surface capability. `supported:true` means this harness participates in the hook surface (drives hookTargetTypes()). codex (session_end only) + gemini (documented, not projected) are `{supported:false}`. TD-281: `projected` adds the parity-guard's PROJECTION-EXPECTATION signal (set on the 3 supported-hook harnesses — there is no hook carve-out today, so projected mirrors supported).",
+              "description": "FR-217: hook-surface capability. `supported:true` means this harness participates in the hook surface (drives hookTargetTypes()). codex (session_end only) and cursor (no hook API) are `{supported:false}`. TD-281: `projected` adds the parity-guard's PROJECTION-EXPECTATION signal (set on the 3 supported-hook harnesses — there is no hook carve-out today, so projected mirrors supported).",
               "properties": {
                 "supported": {
                   "type": "boolean",
@@ -120,13 +120,13 @@
                 },
                 "projected": {
                   "type": "boolean",
-                  "description": "TD-281: the 'surface-projected vs carve-out' flag the drift parity-guard reads for the hook surface. true = this harness's targets SHOULD appear in every surfaces.hooks[] block (a block omitting it that a sibling declares is a PARITY anomaly). Set on claude/opencode/antigravity (all 3 supported-hook harnesses are surface-projected — no hook carve-out today). Optional/additive — absent ⇒ not-projected (so the supported:false harnesses codex/gemini are correctly excluded). Drives hookProjectedHarnesses() / read_harness_descriptor hook_projected_harnesses."
+                  "description": "TD-281: the 'surface-projected vs carve-out' flag the drift parity-guard reads for the hook surface. true = this harness's targets SHOULD appear in every surfaces.hooks[] block (a block omitting it that a sibling declares is a PARITY anomaly). Set on claude/opencode/antigravity (all 3 supported-hook harnesses are surface-projected — no hook carve-out today). Optional/additive — absent ⇒ not-projected (so the supported:false harnesses codex/cursor are correctly excluded). Drives hookProjectedHarnesses() / read_harness_descriptor hook_projected_harnesses."
                 }
               }
             },
             "harness_specific_file": {
               "type": "string",
-              "description": "FR-202 M4 / FR-217: repo-relative path to the harness-specific OS context layer (core/os/harness-specific/<harness>.md), loaded at Boot for a dynamic-define or inline harness. Present for gemini + antigravity (dynamic-define) and cursor (inline)."
+              "description": "FR-202 M4 / FR-217: repo-relative path to the harness-specific OS context layer (core/os/harness-specific/<harness>.md), loaded at Boot for a dynamic-define or inline harness. Present for antigravity (dynamic-define) and cursor (inline)."
             }
           }
         }
@@ -139,7 +139,7 @@
     },
 
     "model_tiers": {
-      "description": "FR-277: the Igris-owned model tier map. `tiers` maps each of deep, strong, fast and light to a provider, model and effort per tier column (claude, codex); `roles` gives each core agent a default tier, an optional effort that overrides the tier's in both columns, and `by_size` steps applied as given for a brief's size. Ranks: light < fast < strong < deep; low < medium < high. Compile stamps the claude column into each role's canonical frontmatter (`model:`, `effort:`) and writes the codex column into its Codex TOML; Gemini and OpenCode drop both keys. Base manifest only (an overlay carrying it is refused). Cross-checks no schema can express — every role is a base agent, no step is lighter than its role — run after either validation path. See docs/multi-cli.md 'Model tiers (FR-277)'.",
+      "description": "FR-277: the Igris-owned model tier map. `tiers` maps each of deep, strong, fast and light to a provider, model and effort per tier column (claude, codex); `roles` gives each core agent a default tier, an optional effort that overrides the tier's in both columns, and `by_size` steps applied as given for a brief's size. Ranks: light < fast < strong < deep; low < medium < high. Compile stamps the claude column into each role's canonical frontmatter (`model:`, `effort:`). It writes no model into the Codex agents, because the installed Codex refuses ids in the codex column; `model_tier.sh resolve` reads that column. OpenCode drops both keys. Base manifest only (an overlay carrying it is refused). Cross-checks no schema can express — every role is a base agent, no step is lighter than its role — run after either validation path. See docs/multi-cli.md 'Model tiers (FR-277)'.",
       "type": "object",
       "required": ["tiers", "roles"],
       "additionalProperties": false,
@@ -180,7 +180,7 @@
           "items": { "$ref": "#/$defs/mcp_surface" }
         },
         "hooks": {
-          "description": "FR-180 (D7 — Option B): event-hook projection blocks — promoting hooks to a first-class surface so they ride the SAME flatten→compile→drift scaffold as skills/agents/mcp. An ARRAY of blocks mirroring `mcp_servers`. Each block declares ONE event (SessionStart/SessionEnd/PreToolUse/PostToolUse/PreCompact/PostCompact) + the canonical hook command (the shared script the harness runs) + per-harness `targets[{type, method:'merge'}]`. Projection is a config-MERGE into each harness's native hook surface (claude→.claude/settings.json hooks array, opencode→the FR-104 plugin events; codex→session_end only; gemini→N/A). Core-owned blocks land in surfaces-manifest.json; personal blocks via the FR-139 overlay — a personal block's command lives under ~/.igris/loadout/hooks/ so the canonical re-merge (install/update/doctor) treats it as a DISTINCT-provenance Igris entry and PRESERVES it (the R2 refresh-overwrite hazard fix). v1 GLOBAL-ONLY: `scope` is accepted for forward-compat but consumers treat every block as global.",
+          "description": "FR-180 (D7 — Option B): event-hook projection blocks — promoting hooks to a first-class surface so they ride the SAME flatten→compile→drift scaffold as skills/agents/mcp. An ARRAY of blocks mirroring `mcp_servers`. Each block declares ONE event (SessionStart/SessionEnd/PreToolUse/PostToolUse/PreCompact/PostCompact) + the canonical hook command (the shared script the harness runs) + per-harness `targets[{type, method:'merge'}]`. Projection is a config-MERGE into each harness's native hook surface (claude→.claude/settings.json hooks array, opencode→the FR-104 plugin events; codex→session_end only). Core-owned blocks land in surfaces-manifest.json; personal blocks via the FR-139 overlay — a personal block's command lives under ~/.igris/loadout/hooks/ so the canonical re-merge (install/update/doctor) treats it as a DISTINCT-provenance Igris entry and PRESERVES it (the R2 refresh-overwrite hazard fix). v1 GLOBAL-ONLY: `scope` is accepted for forward-compat but consumers treat every block as global.",
           "type": "array",
           "minItems": 1,
           "items": { "$ref": "#/$defs/hook_surface" }
@@ -262,7 +262,7 @@
         },
         "projection": {
           "enum": ["shape-emit", "place-in-standard-dir", "inject-at-boot", "merge-region"],
-          "description": "How the declared content becomes a per-harness native shape. shape-emit = formats genuinely diverge so a translator emits each harness shape (agents: Claude MD / Gemini MD / OpenCode MD / Codex TOML). place-in-standard-dir = drop into a dir the harness reads natively. merge-region = config-merge a delimited region/group into a native config (hooks, mcp). (inject-at-boot is retained for forward-compat; FR-202 M4 retired its one user, the identity surface.)"
+          "description": "How the declared content becomes a per-harness native shape. shape-emit = formats genuinely diverge so a translator emits each harness shape (agents: Claude MD / OpenCode MD / Codex TOML). place-in-standard-dir = drop into a dir the harness reads natively. merge-region = config-merge a delimited region/group into a native config (hooks, mcp). (inject-at-boot is retained for forward-compat; FR-202 M4 retired its one user, the identity surface.)"
         },
         "verification": {
           "type": "string",
@@ -297,7 +297,7 @@
       ]
     },
     "skills_surface": {
-      "description": "FR-137/TD-191/FR-149/FR-151/FR-153/FR-155/FR-157/FR-171/FR-202: ONE skills projection block. Multiple coexist as elements of `surfaces.skills[]`; each carries its OWN source/layer/targets so personal blocks compile ALONGSIDE the core block. For personal blocks `source` points at a loadout-vendored path (L-516 universal copy-vendor). Valid (type, method) pairs: claude/symlink, agents/symlink (loadout-anchored per-skill symlinks), opencode/command (FR-171 thin command wrappers). The two symlink targets vendor identically — the per-harness compiler walks the loadout-vendored skill tree. The `agents` target projects into the cross-CLI shared `~/.agents/skills/` standard that codex+gemini both read natively (FR-157), so they need no standalone target. FR-171: `opencode/command` writes a thin `<command-dir>/<name>.md` wrapper whose body loads the canonical SKILL.md via OpenCode's `@file` directive (single source of truth stays the canonical SKILL.md). FR-202 (M1): the dead standalone codex/symlink + gemini/symlink target pairs (superseded by agents/symlink under FR-157) and the long-retired codex/compiler (AGENTS.md aggregator) + gemini/converter (per-skill TOML) methods were dropped from this schema — no live manifest declared them. `scope` (FR-155) is optional; absent → global. See L-519.",
+      "description": "FR-137/TD-191/FR-149/FR-151/FR-153/FR-155/FR-157/FR-171/FR-202: ONE skills projection block. Multiple coexist as elements of `surfaces.skills[]`; each carries its OWN source/layer/targets so personal blocks compile ALONGSIDE the core block. For personal blocks `source` points at a loadout-vendored path (L-516 universal copy-vendor). Valid (type, method) pairs: claude/symlink, agents/symlink (loadout-anchored per-skill symlinks), opencode/command (FR-171 thin command wrappers). The two symlink targets vendor identically — the per-harness compiler walks the loadout-vendored skill tree. The `agents` target projects into the cross-CLI shared `~/.agents/skills/` standard that codex reads natively (FR-157), so it needs no standalone target. FR-171: `opencode/command` writes a thin `<command-dir>/<name>.md` wrapper whose body loads the canonical SKILL.md via OpenCode's `@file` directive (single source of truth stays the canonical SKILL.md). FR-202 (M1): the dead standalone codex/symlink + gemini/symlink target pairs (superseded by agents/symlink under FR-157) and the long-retired codex/compiler (AGENTS.md aggregator) + gemini/converter (per-skill TOML) methods were dropped from this schema — no live manifest declared them. `scope` (FR-155) is optional; absent → global. See L-519.",
       "_contract": {
         "kind": "material",
         "distribution": "portable-format",
@@ -330,7 +330,7 @@
               "method": { "enum": ["symlink", "command"] },
               "path":   {
                 "type": "string",
-                "description": "symlink (claude/agents): output dir under which each <skill>/ becomes a symlink to its loadout-vendored canonical (FR-149/FR-151/FR-153/FR-157). command (opencode, FR-171): the OpenCode command dir under which each <name>.md thin wrapper is written. FR-202 (M1): the dead codex/gemini standalone symlink targets + the long-retired compiler/converter methods were dropped — codex+gemini read the agents/symlink projection natively (FR-157)."
+                "description": "symlink (claude/agents): output dir under which each <skill>/ becomes a symlink to its loadout-vendored canonical (FR-149/FR-151/FR-153/FR-157). command (opencode, FR-171): the OpenCode command dir under which each <name>.md thin wrapper is written. FR-202 (M1): the dead codex/gemini standalone symlink targets + the long-retired compiler/converter methods were dropped — codex reads the agents/symlink projection natively (FR-157)."
               }
             },
             "oneOf": [
@@ -385,7 +385,7 @@
             "additionalProperties": false,
             "required": ["type", "method"],
             "properties": {
-              "type":    { "enum": ["claude", "codex", "gemini", "opencode", "antigravity", "cursor"] },
+              "type":    { "enum": ["claude", "codex", "opencode", "antigravity", "cursor"] },
               "method":  { "const": "merge" },
               "enabled": { "type": "boolean", "default": true }
             }
@@ -394,7 +394,7 @@
       }
     },
     "hook_surface": {
-      "description": "FR-180 (D7 - Option B): ONE event-hook projection block. Multiple coexist as elements of `surfaces.hooks[]`. `event` is the canonical Igris event name; `canonical.command` is the shared hook script the harness runs (a personal block's command lives under ~/.igris/loadout/hooks/<name>/ - a distinct provenance prefix the canonical re-merge preserves, fixing the R2 refresh-overwrite hazard; a core block's lives under $HOME/.igris/core/hooks/shared/). Optional `canonical.matcher` (tool-glob for PreToolUse/PostToolUse) + `canonical.timeout` (seconds). `targets` carries a SEPARATE enum - claude (settings.json hooks array), opencode (the FR-104 plugin), and antigravity (FR-181: config-merge into ~/.gemini/config/hooks.json, gemini-cli hook format, via the antigravity bridge); codex supports only session_end and gemini-cli 0.45.0 has a `gemini hooks` subcommand (full onboarding tracked under FR-182, so gemini is documented, not yet projected). `method` is always the const `merge`. v1 is GLOBAL-ONLY: `scope` is accepted (reuses $defs/scope for forward-compat) but consumers treat every block as global.",
+      "description": "FR-180 (D7 - Option B): ONE event-hook projection block. Multiple coexist as elements of `surfaces.hooks[]`. `event` is the canonical Igris event name; `canonical.command` is the shared hook script the harness runs (a personal block's command lives under ~/.igris/loadout/hooks/<name>/ - a distinct provenance prefix the canonical re-merge preserves, fixing the R2 refresh-overwrite hazard; a core block's lives under $HOME/.igris/core/hooks/shared/). Optional `canonical.matcher` (tool-glob for PreToolUse/PostToolUse) + `canonical.timeout` (seconds). `targets` carries a SEPARATE enum - claude (settings.json hooks array), opencode (the FR-104 plugin), and antigravity (FR-181: config-merge into ~/.gemini/config/hooks.json, gemini-cli hook format, via the antigravity bridge); codex supports only session_end. `method` is always the const `merge`. v1 is GLOBAL-ONLY: `scope` is accepted (reuses $defs/scope for forward-compat) but consumers treat every block as global.",
       "_contract": {
         "kind": "material",
         "distribution": "native-add",
@@ -454,7 +454,7 @@
         "kind": "material",
         "distribution": "portable-format",
         "projection": "shape-emit",
-        "verification": "per-agent tree-hash + per-target symlink/hardlink-realpath verdict (verify_agents); formats genuinely diverge (Claude MD / Gemini MD / OpenCode MD / Codex TOML) so compile_md_agent_target translates each per-harness shape"
+        "verification": "per-agent tree-hash + per-target symlink-realpath verdict (verify_agents); formats genuinely diverge (Claude MD / OpenCode MD / Codex TOML) so compile_md_agent_target translates each per-harness shape"
       },
       "type": "object",
       "required": ["name", "canonical", "targets"],
@@ -497,7 +497,7 @@
             "required": ["type", "path"],
             "additionalProperties": false,
             "properties": {
-              "type": { "enum": ["claude", "codex", "gemini", "opencode"] },
+              "type": { "enum": ["claude", "codex", "opencode"] },
               "path": { "type": "string", "description": "output harness path. Resolved per 3-case shape (FR-154): leading `~/` expands against $HOME, `/abs/...` is verbatim, otherwise relative to --project-root. FR-171: `opencode` agent targets project a loadout-anchored symlink (OpenCode's agent loader follows symlinks) to harness.opencode.md." }
             }
           }

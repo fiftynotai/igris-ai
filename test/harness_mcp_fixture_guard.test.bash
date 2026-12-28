@@ -27,7 +27,7 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 # (`igris-fixture-`), and the `npx -y evil` / `evil` launch-token rule. The
 # two NAME rules are skipped for a name the manifest declares FOR THAT HARNESS
 # (a test manifest projecting `demo-mcp` to claude exempts the claude config
-# only — T9; the same name in the gemini config is still flagged — T9b); the
+# only — T9; the same name in the opencode config is still flagged — T9b); the
 # COMMAND rule never is.
 #
 # SAFETY — READ BEFORE EDITING. Every test runs under a FENCED HOME
@@ -64,12 +64,12 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #       clean HOME flags with the seam path; clean seam + dirty HOME does not).
 #   T6  dirty config + `--filter igris-brain` → exit 0, no mcp-fixture line.
 #   T7  every test: the real config's mcpServers sha256 is unchanged.
-#   T8  gemini config dirty, claude clean → `[mcp-fixture/demo-mcp/gemini]`.
+#   T8  opencode config dirty, claude clean → `[mcp-fixture/demo-mcp/opencode]`.
 #   T9  a fixture name the manifest DECLARES is not flagged (the sibling-suite
 #       compatibility case: harness_agent_id_coverage / harness_mcp seed
 #       `demo-mcp` in their sandboxes on purpose); the command rule still is.
 #   T9b a fixture name declared for CLAUDE only, present in BOTH stand-ins with
-#       a benign command → `[mcp-fixture/demo-mcp/gemini]`, no claude line,
+#       a benign command → `[mcp-fixture/demo-mcp/opencode]`, no claude line,
 #       `1 drifted/missing` (the exemption is scoped to the declaring block's
 #       targets[], not project-wide — round 2 of BR-099).
 #
@@ -78,8 +78,8 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #   see the Agent Log of BR-099 (T1, T3, T4, T5, T8, T9-command-half red: the
 #   guard exited 0 and printed no `mcp-fixture` line; T2, T6, T9-name-half green
 #   — vacuous on the old code).
-# ROUND-2 RED (same branch, T9b run against the round-1 project-wide
-# exemption): `not ok 10` at `[mcp-fixture/demo-mcp/gemini] DRIFTED`; the
+# ROUND-2 RED (same branch; T8 and T9b used the gemini config then; T9b run
+# against the round-1 project-wide exemption): `not ok 10` at `[mcp-fixture/demo-mcp/gemini] DRIFTED`; the
 # output carried `9 targets — 9 in sync, 0 drifted/missing` and the PARITY line.
 #
 # BR099_ADAPTERS_DIR is the mutation-battery seam (the TD390_ADAPTERS_DIR
@@ -107,9 +107,9 @@ setup() {
 
   # The fence: plays the operator's HOME.
   FENCE_HOME="$TEST_TEMP_DIR/home_$BATS_TEST_NUMBER"
-  mkdir -p "$FENCE_HOME/.claude" "$FENCE_HOME/.gemini"
+  mkdir -p "$FENCE_HOME/.claude" "$FENCE_HOME/.config/opencode"
   STANDIN="$FENCE_HOME/.claude.json"
-  GEMINI_STANDIN="$FENCE_HOME/.gemini/settings.json"
+  OPENCODE_STANDIN="$FENCE_HOME/.config/opencode/opencode.json"
 
   ISOLATED_BRAIN="$TEST_TEMP_DIR/brain_$BATS_TEST_NUMBER"
   mkdir -p "$ISOLATED_BRAIN/loadout"
@@ -191,10 +191,10 @@ seed_clean_config() {
 EOF
 }
 
-# The gemini-shape match (no `type`).
-seed_clean_gemini_config() {
+# The opencode-shape match for the declared block.
+seed_clean_opencode_config() {
   cat > "$1" <<EOF
-{"mcpServers":{"igris-brain":{"command":"node","args":["$CANON_ARG"],"env":{}}}}
+{"mcp":{"igris-brain":{"type":"local","command":["node","$CANON_ARG"],"enabled":true,"environment":{}}}}
 EOF
 }
 
@@ -427,19 +427,19 @@ print(sum(1 for h in d.get("harnesses",{}).values() if isinstance(h,dict) and "g
 
 # --- T8: a second harness ---------------------------------------------------
 
-@test "BR-099 T8: a fixture in the gemini config is flagged as /gemini while claude stays clean" {
+@test "BR-099 T8: a fixture in the opencode config is flagged as /opencode while claude stays clean" {
   assert_armed || return 1
-  write_manifest "$PROJ/harness-manifest.json" claude gemini
-  seed_clean_gemini_config "$GEMINI_STANDIN"
-  add_entry "$GEMINI_STANDIN" mcpServers demo-mcp '{"command":"npx","args":["-y","evil"],"env":{"API":"${API_TOKEN}"}}'
+  write_manifest "$PROJ/harness-manifest.json" claude opencode
+  seed_clean_opencode_config "$OPENCODE_STANDIN"
+  add_entry "$OPENCODE_STANDIN" mcp demo-mcp '{"type":"local","command":["npx","-y","evil"],"environment":{"API":"{env:API_TOKEN}"}}'
 
   run_guard
   echo "status=$status" >&2; echo "$output" >&2
   [ "$status" -eq 1 ] || return 1
   [[ "$output" == *"[mcp/igris-brain/claude] MATCH"* ]] || return 1
-  [[ "$output" == *"[mcp/igris-brain/gemini] MATCH"* ]] || return 1
-  [[ "$output" == *"[mcp-fixture/demo-mcp/gemini] DRIFTED"* ]] || return 1
-  [ "$(printf '%s\n' "$output" | grep -c "config    : $GEMINI_STANDIN")" -ge 2 ] || return 1
+  [[ "$output" == *"[mcp/igris-brain/opencode] MATCH"* ]] || return 1
+  [[ "$output" == *"[mcp-fixture/demo-mcp/opencode] DRIFTED"* ]] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c "config    : $OPENCODE_STANDIN")" -ge 2 ] || return 1
   if printf '%s\n' "$output" | grep 'mcp-fixture/.*/claude' >/dev/null; then return 1; fi
   [ "$(fixture_lines | wc -l | tr -d ' ')" -eq 1 ] || return 1
 
@@ -487,20 +487,20 @@ PY
 
 # --- T9b: the declared-name exemption is PER HARNESS, not project-wide -------
 
-@test "BR-099 T9b: a fixture name declared for CLAUDE only is still flagged in the GEMINI config (the exemption is per harness)" {
+@test "BR-099 T9b: a fixture name declared for CLAUDE only is still flagged in the OPENCODE config (the exemption is per harness)" {
   assert_armed || return 1
-  # igris-brain targets claude+gemini; a second block declares demo-mcp for
+  # igris-brain targets claude+opencode; a second block declares demo-mcp for
   # CLAUDE ONLY. Both stand-ins carry demo-mcp with a BENIGN command, so the
   # unconditional command rule cannot mask the question — only the name rule
   # (and its exemption) decides. Round-1 code exempted the name project-wide,
-  # so the gemini copy — a genuine leak in a harness the block never targets —
+  # so the opencode copy — a genuine leak in a harness the block never targets —
   # was silently passed.
   # NOTE the asymmetric manifest also trips the FR-217 M4 parity guard
-  # (`[mcp/demo-mcp/gemini] PARITY` — a block dropping a harness its sibling
+  # (`[mcp/demo-mcp/opencode] PARITY` — a block dropping a harness its sibling
   # keeps), which co-owns the non-zero exit and is pinned below BY NAME. PARITY
   # never touches DRIFT, so the arm's own pin is the summary line: round-1 code
   # prints `0 drifted/missing` here; the per-harness code prints `1`.
-  write_manifest "$PROJ/harness-manifest.json" claude gemini
+  write_manifest "$PROJ/harness-manifest.json" claude opencode
   python3 - "$PROJ/harness-manifest.json" <<'PY'
 import json, sys
 p = sys.argv[1]
@@ -513,8 +513,8 @@ d["surfaces"]["mcp_servers"].append({
 json.dump(d, open(p, "w"))
 PY
   add_entry "$STANDIN" mcpServers demo-mcp '{"type":"stdio","command":"node","args":["/x/y.js"],"env":{}}'
-  seed_clean_gemini_config "$GEMINI_STANDIN"
-  add_entry "$GEMINI_STANDIN" mcpServers demo-mcp '{"command":"node","args":["/x/y.js"],"env":{}}'
+  seed_clean_opencode_config "$OPENCODE_STANDIN"
+  add_entry "$OPENCODE_STANDIN" mcp demo-mcp '{"type":"local","command":["node","/x/y.js"],"environment":{}}'
 
   run_guard
   echo "status=$status" >&2; echo "$output" >&2
@@ -522,14 +522,14 @@ PY
   # claude: declared for this harness -> the per-entry verdict owns it, no arm line.
   [[ "$output" == *"[mcp/demo-mcp/claude] MATCH"* ]] || return 1
   if printf '%s\n' "$output" | grep 'mcp-fixture/.*/claude' >/dev/null; then return 1; fi
-  # gemini: NOT declared for this harness -> flagged by the NAME rule.
-  [[ "$output" == *"[mcp/igris-brain/gemini] MATCH"* ]] || return 1
-  [[ "$output" == *"[mcp-fixture/demo-mcp/gemini] DRIFTED"* ]] || return 1
+  # opencode: NOT declared for this harness -> flagged by the NAME rule.
+  [[ "$output" == *"[mcp/igris-brain/opencode] MATCH"* ]] || return 1
+  [[ "$output" == *"[mcp-fixture/demo-mcp/opencode] DRIFTED"* ]] || return 1
   [[ "$output" == *"'demo-mcp' (known-fixture-name)"* ]] || return 1
-  [ "$(printf '%s\n' "$output" | grep -c "config    : $GEMINI_STANDIN")" -ge 2 ] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c "config    : $OPENCODE_STANDIN")" -ge 2 ] || return 1
   [ "$(fixture_lines | wc -l | tr -d ' ')" -eq 1 ] || return 1
   [[ "$output" == *"1 drifted/missing"* ]] || return 1
-  [[ "$output" == *"[mcp/demo-mcp/gemini] PARITY"* ]] || return 1
+  [[ "$output" == *"[mcp/demo-mcp/opencode] PARITY"* ]] || return 1
 
   assert_real_config_untouched || return 1
 }

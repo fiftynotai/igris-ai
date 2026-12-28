@@ -238,10 +238,8 @@ export -f debug
 export -f show_tree
 
 # ---------------------------------------------------------------------------
-# TD-434 (2026-08-31): portable stat/md5 — same helpers as
-# core/scripts/cli-adapters/_common.sh (duplicated because test files load
-# THIS helper, not _common.sh; keep the two in sync). GNU stat has no
-# `-f FORMAT` — `-f` prints FILESYSTEM status there, so the old
+# TD-434 (2026-08-31): portable stat/md5 (a copy is in
+# cli/tests/integration/_helpers.bash). GNU stat has no `-f FORMAT` — `-f` prints FILESYSTEM status there, so the old
 # `stat -f '%i' X 2>/dev/null || stat -c '%i' X` idiom concatenates BOTH
 # arms' stdout on Linux (fs-status text embeds mutating free-block counts,
 # so even before/after equality checks broke). `md5 -q` is darwin-only.
@@ -252,11 +250,6 @@ if stat -c %i / >/dev/null 2>&1; then _IGRIS_STAT_DIALECT=gnu; else _IGRIS_STAT_
 file_inode() {
   if [ "$_IGRIS_STAT_DIALECT" = gnu ]; then stat -c %i "$1" 2>/dev/null || echo ""
   else stat -f %i "$1" 2>/dev/null || echo ""; fi
-}
-
-file_nlink() {
-  if [ "$_IGRIS_STAT_DIALECT" = gnu ]; then stat -c %h "$1" 2>/dev/null || echo "0"
-  else stat -f %l "$1" 2>/dev/null || echo "0"; fi
 }
 
 file_md5() {

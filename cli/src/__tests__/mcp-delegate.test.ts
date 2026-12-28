@@ -15,8 +15,8 @@
  *   3. assertLocalMcpBinary rejects `npx` / bare / non-existent.
  *   4. buildMcpAddArgv: `"<command> <arg…>" -g -a <agent...> -n <name> --env
  *      KEY=${VAR} -y` — the FULL launch command as ONE positional (FR-212d fix;
- *      a bare-word target is npx-wrapped), the Igris harness ids (gemini-cli
- *      not gemini), the ${VAR}-passthrough never a literal secret, and the
+ *      a bare-word target is npx-wrapped), the Igris harness ids (claude-code
+ *      not claude), the ${VAR}-passthrough never a literal secret, and the
  *      whitespace-bearing-token guard (add-mcp has no intra-positional quoting).
  *   5. buildMcpRemoveArgv: `remove <name> -g -a <agents…> -y`, empty-name guard.
  *   6. registerMcpViaTool / unregisterMcpViaTool: spy the spawn, assert argv[0]
@@ -92,7 +92,7 @@ function fakeSpawn(opts: {
 describe("mcp-delegate — engine (FR-212d: delegate is the default engine)", () => {
   it("resolves 'delegate' unconditionally (the custom merger for the delegated harnesses was retired)", () => {
     // FR-212d Phase 2 flipped the default to delegate AND deleted the custom
-    // merger placement for claude/codex/gemini/opencode + the IGRIS_MCP_ENGINE
+    // merger placement for claude/codex/opencode + the IGRIS_MCP_ENGINE
     // env read. The resolver is a constant — antigravity's ENTRY still uses the
     // custom merger, but that carve-out lives in mcp-register.ts/runProjectMcp,
     // NOT in this resolver. There is no escape hatch back to custom.
@@ -142,7 +142,7 @@ describe("mcp-delegate — local binary resolution (supply-chain invariant)", ()
 });
 
 describe("mcp-delegate — add argv builder", () => {
-  it("builds `\"<command> <arg>\" -g -a <6 igris harnesses> -n <name> -y` by default (FR-212d: joined positional, no --args)", () => {
+  it("builds `\"<command> <arg>\" -g -a <5 igris harnesses> -n <name> -y` by default (FR-212d: joined positional, no --args)", () => {
     const argv = buildMcpAddArgv({
       name: "igris-brain",
       command: "node",
@@ -158,8 +158,6 @@ describe("mcp-delegate — add argv builder", () => {
       "claude-code",
       "-a",
       "codex",
-      "-a",
-      "gemini-cli",
       "-a",
       "opencode",
       "-a",
@@ -177,12 +175,12 @@ describe("mcp-delegate — add argv builder", () => {
     expect(argv).not.toContain("npx");
   });
 
-  it("targets the 6 Igris harness ids — gemini-cli, NOT gemini; cursor included", () => {
-    expect(mcpAgentIds()).toContain("gemini-cli");
-    expect(mcpAgentIds()).not.toContain("gemini");
+  it("targets the 5 Igris harness ids — claude-code, NOT claude; no gemini-cli (TD-504)", () => {
+    expect(mcpAgentIds()).not.toContain("gemini-cli");
+    expect(mcpAgentIds()).not.toContain("claude");
     expect(mcpAgentIds()).toContain("cursor");
     expect([...mcpAgentIds()].sort()).toEqual(
-      ["antigravity", "claude-code", "codex", "cursor", "gemini-cli", "opencode"].sort(),
+      ["antigravity", "claude-code", "codex", "cursor", "opencode"].sort(),
     );
   });
 
@@ -302,7 +300,7 @@ describe("mcp-delegate — add argv builder", () => {
 });
 
 describe("mcp-delegate — remove argv builder", () => {
-  it("builds `remove <name> -g -a <6 harnesses> -y` by default", () => {
+  it("builds `remove <name> -g -a <5 harnesses> -y` by default", () => {
     expect(buildMcpRemoveArgv({ name: "igris-brain" })).toEqual([
       "remove",
       "igris-brain",
@@ -311,8 +309,6 @@ describe("mcp-delegate — remove argv builder", () => {
       "claude-code",
       "-a",
       "codex",
-      "-a",
-      "gemini-cli",
       "-a",
       "opencode",
       "-a",

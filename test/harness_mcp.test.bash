@@ -4,27 +4,27 @@ source "${BATS_TEST_DIRNAME:-$(dirname "${BASH_SOURCE[0]}")}/require_bats.bash" 
 #
 # FR-164 folds MCP servers into the FR-136 manifest-driven engine as a third
 # first-class surface (`surfaces.mcp_servers`), projected + drift-checked across
-# all 4 harnesses (claude/gemini/opencode/codex). Unlike skills (symlinks), MCP
+# 3 harnesses (claude/opencode/codex). Unlike skills (symlinks), MCP
 # projection is a config MERGE delegated to the TS projector (`igris loadout
 # project-mcp` → mergeJsonConfig/mergeTomlConfig); the bash pass is a thin driver.
 #
 # These tests are the live e2e (L-135): they actually run compile against
 # sandboxed configs, assert the on-disk native shape per harness, then drift,
 # then re-compile→MATCH. They cover:
-#   1. compile merges an MCP into all 4 configs in NATIVE shape; re-run unchanged.
+#   1. compile merges an MCP into all 3 configs in NATIVE shape; re-run unchanged.
 #   2. no .tmp.* litter beside any config after compile (atomicity).
 #   3. malformed codex config → compile FAILs that row; file byte-unchanged;
 #      drift reports DRIFTED "unparseable".
 #   4. MISSING: a harness with no entry → drift MISSING + non-zero exit.
 #   5. DRIFTED: hand-mutated args → drift DRIFTED naming `args` (no value leak);
 #      recompile → MATCH.
-#   6. ${VAR} ref compare: claude/gemini hold ${VAR}, opencode {env:VAR}, codex
+#   6. ${VAR} ref compare: claude holds ${VAR}, opencode {env:VAR}, codex
 #      the resolved literal; drift output NEVER contains the secret sentinel.
 #   7. no-clobber: a hand-registered sibling MCP survives byte-for-byte.
 #   8. overlay-merge: a personal mcp_servers block in the isolated overlay is
 #      seen by compile/drift (proves the finding #2 merge_overlay_manifest fix).
 #   9. shape parity: the bash normalize_mcp_shape matches the TS golden fixture
-#      (L-554) for all 4 harnesses.
+#      (L-554).
 #  10. core unaffected: an agents+skills run alongside still MATCHes.
 #
 # Isolation: IGRIS_BRAIN_DIR + a sandboxed HOME so the projector's default
@@ -52,7 +52,7 @@ setup() {
 
   # Sandbox HOME so the projector's default config paths land in temp.
   SANDBOX_HOME="$TEST_TEMP_DIR/home_$BATS_TEST_NUMBER"
-  mkdir -p "$SANDBOX_HOME/.claude" "$SANDBOX_HOME/.gemini" \
+  mkdir -p "$SANDBOX_HOME/.claude" \
     "$SANDBOX_HOME/.codex" "$SANDBOX_HOME/.config/opencode"
   export HOME="$SANDBOX_HOME"
 
@@ -71,7 +71,6 @@ setup() {
 
   # Config paths (the projector's defaults, given the sandboxed HOME).
   CLAUDE_CFG="$HOME/.claude.json"
-  GEMINI_CFG="$HOME/.gemini/settings.json"
   OPENCODE_CFG="$HOME/.config/opencode/opencode.json"
   CODEX_CFG="$HOME/.codex/config.toml"
 }
@@ -86,7 +85,7 @@ teardown() {
   cleanup_test_temp_dir
 }
 
-# Write a project-OWNED base manifest declaring one MCP block, 4 targets.
+# Write a project-OWNED base manifest declaring one MCP block, 3 targets.
 write_manifest() {
   cat > "$PROJ/harness-manifest.json" <<'EOF'
 {
@@ -104,7 +103,6 @@ write_manifest() {
         },
         "targets": [
           { "type": "claude",   "method": "merge" },
-          { "type": "gemini",   "method": "merge" },
           { "type": "opencode", "method": "merge", "enabled": true },
           { "type": "codex",    "method": "merge" }
         ]
@@ -135,7 +133,7 @@ print(json.dumps(d))" "$1" "$2"
 
 # --- 1. compile native shapes + idempotency --------------------------------
 
-@test "compile projects the MCP into all 4 configs in native shape" {
+@test "compile projects the MCP into all 3 configs in native shape" {
   skip "FR-212d: custom MCP compile-projection retired (delegate via add-mcp; shape oracle is fr212-smoke + loadout-project-mcp.test.ts custom-engine)"
   run run_compile
   [ "$status" -eq 0 ]
@@ -143,11 +141,6 @@ print(json.dumps(d))" "$1" "$2"
   # claude: type:stdio + ${VAR} ref.
   [ "$(json_get "$CLAUDE_CFG" 'mcpServers.demo-mcp.type')" = '"stdio"' ]
   [ "$(json_get "$CLAUDE_CFG" 'mcpServers.demo-mcp.env.API')" = '"${API_TOKEN}"' ]
-
-  # gemini: NO type + ${VAR} ref.
-  run python3 -c "import json; d=json.load(open('$GEMINI_CFG')); print('type' in d['mcpServers']['demo-mcp'])"
-  [ "$output" = "False" ]
-  [ "$(json_get "$GEMINI_CFG" 'mcpServers.demo-mcp.env.API')" = '"${API_TOKEN}"' ]
 
   # opencode: type:local + fused command + environment + {env:VAR}.
   [ "$(json_get "$OPENCODE_CFG" 'mcp.demo-mcp.type')" = '"local"' ]
@@ -201,11 +194,11 @@ print(json.dumps(d))" "$1" "$2"
 # --- 4. MISSING ------------------------------------------------------------
 
 @test "drift reports MISSING for a harness with no entry" {
-  # Compile only claude; the other 3 configs are absent → MISSING.
+  # Compile only claude; the other 2 configs are absent → MISSING.
   run_compile --target claude >/dev/null 2>&1
   run run_drift
   [ "$status" -ne 0 ]
-  [[ "$output" == *"mcp/demo-mcp/gemini"* ]]
+  [[ "$output" == *"mcp/demo-mcp/opencode"* ]]
   [[ "$output" == *"MISSING"* ]]
 }
 
@@ -234,7 +227,7 @@ print(json.dumps(d))" "$1" "$2"
 
 # --- 6. ${VAR} ref compare + secret hygiene --------------------------------
 
-@test "drift output NEVER contains the secret sentinel (all 4 harnesses)" {
+@test "drift output NEVER contains the secret sentinel (all 3 harnesses)" {
   skip "FR-212d: custom MCP compile-projection retired (delegate via add-mcp; shape oracle is fr212-smoke + loadout-project-mcp.test.ts custom-engine)"
   run_compile >/dev/null 2>&1
   run run_drift
@@ -244,10 +237,10 @@ print(json.dumps(d))" "$1" "$2"
   [[ "$output" != *"$SENTINEL"* ]]
 }
 
-@test "claude/gemini/opencode configs hold the REFERENCE (no leaked literal)" {
+@test "claude/opencode configs hold the REFERENCE (no leaked literal)" {
   skip "FR-212d: custom MCP compile-projection retired (delegate via add-mcp; shape oracle is fr212-smoke + loadout-project-mcp.test.ts custom-engine)"
   run_compile >/dev/null 2>&1
-  for f in "$CLAUDE_CFG" "$GEMINI_CFG" "$OPENCODE_CFG"; do
+  for f in "$CLAUDE_CFG" "$OPENCODE_CFG"; do
     run grep -q "$SENTINEL" "$f"
     [ "$status" -ne 0 ]
   done
@@ -339,19 +332,18 @@ golden_shape_for() {
   # is the ${VAR} ref, matching the bash helper). bash 3.2-safe (no assoc array).
   case "$1" in
     claude)      echo '{"type":"stdio","command":"node","args":["/x/y.js"],"env":{"API":"${API_TOKEN}"}}' ;;
-    gemini)      echo '{"command":"node","args":["/x/y.js"],"env":{"API":"${API_TOKEN}"}}' ;;
-    # FR-179: antigravity is byte-identical to gemini (only the config-PATH differs).
+    # FR-179: antigravity: no `type`, the `gemini` entry shape.
     antigravity) echo '{"command":"node","args":["/x/y.js"],"env":{"API":"${API_TOKEN}"}}' ;;
     opencode)    echo '{"type":"local","command":["node","/x/y.js"],"enabled":true,"environment":{"API":"{env:API_TOKEN}"}}' ;;
     codex)       echo '{"command":"node","args":["/x/y.js"],"env":{"API":"${API_TOKEN}"},"startup_timeout_sec":30}' ;;
   esac
 }
 
-@test "normalize_mcp_shape matches the TS golden fixture for all 5 harnesses" {
+@test "normalize_mcp_shape matches the TS golden fixture for each harness" {
   # The FIXED canonical — byte-identical to CANONICAL in mcp-shape.test.ts.
   local canon='{"command":"node","args":["/x/y.js"],"env":{"API":"${API_TOKEN}"},"startup_timeout_sec":30}'
 
-  for h in claude gemini antigravity opencode codex; do
+  for h in claude antigravity opencode codex; do
     actual=$(bash -c "source '$COMMON' >/dev/null 2>&1; normalize_mcp_shape '$canon' '$h' true")
     # Canonicalize BOTH sides with sort_keys so key order does not matter.
     a=$(python3 -c "import json,sys; print(json.dumps(json.loads(sys.argv[1]), sort_keys=True))" "$actual")
@@ -367,8 +359,8 @@ golden_shape_for() {
 
 # --- 9b. FR-179 antigravity: distinct config file + drift arm --------------
 
-# Write a manifest with an antigravity MCP target (gemini-identical shape, but a
-# DISTINCT file: ~/.gemini/config/mcp_config.json). Drift's `antigravity)` arm
+# Write a manifest with an antigravity MCP target (the `gemini` entry shape, in
+# its own file: ~/.gemini/config/mcp_config.json). Drift's `antigravity)` arm
 # (B8) must resolve that path via IGRIS_MCP_ANTIGRAVITY_CONFIG.
 write_antigravity_manifest() {
   cat > "$PROJ/harness-manifest.json" <<'EOF'
@@ -404,7 +396,7 @@ EOF
 
   # The DISTINCT file exists (NOT ~/.gemini/settings.json).
   [ -f "$AG_CFG" ]
-  # gemini-identical shape: NO `type` + the ${VAR} reference verbatim.
+  # The `gemini` shape: NO `type` + the ${VAR} reference verbatim.
   run python3 -c "import json; d=json.load(open('$AG_CFG')); print('type' in d['mcpServers']['demo-mcp'])"
   [ "$output" = "False" ]
   [ "$(json_get "$AG_CFG" 'mcpServers.demo-mcp.env.API')" = '"${API_TOKEN}"' ]
@@ -446,4 +438,44 @@ EOF
   # No agent targets + agents-only surface → "No ... targets matched" exit 0.
   [ "$status" -eq 0 ]
   [ ! -f "$CLAUDE_CFG" ]
+}
+
+# --- 11. TD-504: Gemini CLI is not a harness --------------------------------
+
+@test "TD-504 T3: the core manifest never touches a user's Gemini CLI files, and no row names gemini" {
+  local before stub log
+  # The core manifest, plus one MCP server on every harness it declares.
+  python3 - "$IGRIS_ROOT/harness-manifest.json" "$PROJ/harness-manifest.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+m["surfaces"] = {"mcp_servers": [{"name": "igris-brain", "canonical": {"command": "node"},
+    "targets": [{"type": h, "method": "merge"} for h in m["harnesses"]]}]}
+json.dump(m, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+  mkdir -p "$PROJ/core/agents" "$HOME/.gemini/agents"
+  cp "$IGRIS_ROOT/core/agents/"*.md "$PROJ/core/agents/"
+  printf '{"theme":"dark","mcpServers":{"mine":{"command":"x"}}}\n' > "$HOME/.gemini/settings.json"
+  printf '{"/my/folder":"TRUST_FOLDER"}\n' > "$HOME/.gemini/trustedFolders.json"
+  printf -- '---\nname: mine\n---\nmy agent\n' > "$HOME/.gemini/agents/mine.md"
+  before="$(cd "$HOME/.gemini" && find . -type f | sort | xargs shasum -a 256)"
+
+  # The stub records what the adapters ask the CLI to write or verify.
+  log="$TEST_TEMP_DIR/cli_calls_$BATS_TEST_NUMBER"
+  stub="$TEST_TEMP_DIR/cli_stub_$BATS_TEST_NUMBER.sh"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$log" > "$stub"
+  export IGRIS_CLI="bash $stub"
+
+  run bash "$COMPILE" --project-root "$PROJ"
+  echo "compile status=$status output: $output" >&2
+  [ "$status" -eq 0 ] || return 1
+  [[ "$output" == *"architect/codex"* ]] || return 1
+  if printf '%s\n' "$output" | grep '/gemini' | grep -v '\.gemini' >/dev/null; then return 1; fi
+  run run_drift
+  echo "check output: $output" >&2
+  [[ "$output" == *"[architect/codex] MATCH"* ]] || return 1
+  if printf '%s\n' "$output" | grep '/gemini\]' >/dev/null; then return 1; fi
+
+  grep -q -- '--harness claude' "$log" || { cat "$log"; return 1; }
+  if grep -E -- '(--harness|--target)[ =]gemini' "$log"; then return 1; fi
+  [ "$(cd "$HOME/.gemini" && find . -type f | sort | xargs shasum -a 256)" = "$before" ] || return 1
 }

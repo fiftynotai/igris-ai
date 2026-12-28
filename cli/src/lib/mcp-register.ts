@@ -193,7 +193,7 @@ function dominantLineEndingIsCrlf(text: string): boolean {
  * `renameSync`, non-object `mapKey` → failed, and NEVER throws.
  *
  * Used by `registerMcpInClaudeJson` (Claude's `mcpServers`) today and staged
- * for FR-164's compile-time projection into Gemini's `mcpServers`, OpenCode's
+ * for FR-164's compile-time projection into Antigravity's `mcpServers`, OpenCode's
  * `mcp`, etc. The generic call site supplies its own `mapKey` (e.g. `"mcp"` for
  * OpenCode) + `entryKey` (the server name) + the already-built `entry` shape.
  *
@@ -1074,7 +1074,7 @@ function brainCanonical(mcpEntryPath: string): McpShapeCanonical {
 
 /** Per-harness registration outcome for the multi-harness wire-up. */
 export interface BrainHarnessResult {
-  harness: McpHarness; // "claude" | "gemini" | "codex" | "opencode" | "antigravity" | "cursor"
+  harness: McpHarness; // "claude" | "codex" | "opencode" | "antigravity" | "cursor"
   result: McpRegisterResult; // reuses the existing union verbatim
   /** Reserved: true when a harness was not targeted / skipped by choice. */
   skipped?: boolean;
@@ -1124,8 +1124,8 @@ export interface BrainRegisterDeps {
  *                           `harnessIds()` returns, NOT a hand-listed subset.
  * @param opts.configPaths   Per-harness config-path overrides (test sandbox seam).
  * @param opts.folder        FR-212c: the FOLDER to trust for the folder-scoped
- *                           grants (codex `[projects."<folder>"]` + gemini-cli
- *                           `trustedFolders.json`). In the global model a project
+ *                           grant (codex `[projects."<folder>"]`). In the
+ *                           global model a project
  *                           registration must trust the REGISTERED project root,
  *                           NOT the installer's `process.cwd()`. Threaded down to
  *                           `writeBrainGrant`'s `folder`. Absent = `process.cwd()`
@@ -1253,8 +1253,8 @@ function registerOneViaCustomMerger(
 
   // igris-brain is env-free → no secrets needed for any harness (incl. codex).
   // FR-217 M2: the emitter SHAPE is selected via the descriptor's entry_shape
-  // (antigravity → gemini; others identity). The buildHarnessMcpEntry switch is
-  // KEPT intact (intrinsic emitter); only the selection reads the descriptor.
+  // (antigravity → the shape named `gemini`; others identity). The
+  // buildHarnessMcpEntry switch is KEPT intact (intrinsic emitter); only the selection reads the descriptor.
   const { entry } = buildHarnessMcpEntry(
     canonical,
     mcpFacts(harness).entryShape,
@@ -1356,9 +1356,9 @@ function registerOneViaDelegate(
   // it is surfaced in the `grant` field for the caller to warn on, mirroring the
   // per-harness warn-and-continue posture.
   //
-  // FR-212c: thread `opts.folder` so the FOLDER-SCOPED grants (codex project-
-  // trust + gemini-cli trustedFolders) trust the REGISTERED project root, not
-  // the installer's `process.cwd()`. Absent -> writeBrainGrant defaults to
+  // FR-212c: thread `opts.folder` so the FOLDER-SCOPED grant (codex project
+  // trust) trusts the REGISTERED project root, not the installer's
+  // `process.cwd()`. Absent -> writeBrainGrant defaults to
   // process.cwd() (init-time behaviour unchanged). For the JSON-array harnesses
   // (claude/antigravity) `folder` is ignored — their grant is a global wildcard.
   const grant = grantFn(harness, {
@@ -1423,8 +1423,8 @@ export interface BrainUnregisterDeps {
  * @param opts.harnesses    Subset to target. Defaults to the whole roster
  *                          `harnessIds()` returns, NOT a hand-listed subset.
  * @param opts.configPaths  Per-harness config-path overrides (test sandbox seam).
- * @param opts.folder       Folder for the folder-scoped grant revokes (codex/
- *                          gemini-cli). Absent = `process.cwd()`.
+ * @param opts.folder       Folder for the folder-scoped grant revoke (codex).
+ *                          Absent = `process.cwd()`.
  * @param deps              Delegate-path seams (engine override + spied fns).
  */
 export function unregisterBrainAcrossHarnesses(

@@ -122,11 +122,12 @@ jobs:
       # every run since then failed earlier in this job. Its first-ever
       # execution (rehearsal run 33402042908) showed it CANNOT pass on a clean
       # runner by design: the gate's fatal surface is machine state a checkout
-      # does not have — the project-relative .codex/agents/*.toml harnesses are
-      # gitignored (compiled per machine, "9 project-relative harness(es)
-      # MISSING"), and the skills-surface re-check delegates to the `igris`
-      # CLI (exit 127 here; the matrix job has no Node build BY DESIGN —
-      # TD-303's recorded rationale). The drift gate's enforcement point is
+      # does not have — the .codex/agents/*.toml harnesses were project-relative
+      # and gitignored then (compiled per machine, "9 project-relative
+      # harness(es) MISSING"; under ~/.codex/agents since TD-385), and
+      # the skills-surface re-check delegates to the `igris` CLI (exit 127
+      # here; the matrix job has no Node build BY DESIGN — TD-303's recorded
+      # rationale). The drift gate's enforcement point is
       # and remains the pre-commit hook (scripts/git-hooks/pre-commit ->
       # validate_harness_drift.sh) on the machine that owns the compiled
       # state. A CI-meaningful variant (compile-in-CI with IGRIS_CLI pinned

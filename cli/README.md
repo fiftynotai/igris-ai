@@ -25,7 +25,7 @@ First-class harnesses — Igris's gates run natively there: Claude Code, OpenCod
 Antigravity. Bridge harnesses — brain, skills and MCP reach them, and agents too
 where the harness has a static-agent surface (Cursor has none; it reads the
 canonical agent files in-process instead); only the gates soften to advisories:
-Codex, Gemini CLI, Cursor. The tier is
+Codex, Cursor. The tier is
 derived from `harnesses.<id>.hooks.supported` in the harness descriptor:
 [Harness tiers](https://github.com/fiftynotai/igris-ai/blob/main/docs/multi-cli.md#harness-tiers).
 

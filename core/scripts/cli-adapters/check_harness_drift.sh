@@ -1,9 +1,10 @@
 #!/bin/bash
 
 # Description: CI-style drift guard for agent-prompt harness files. For every
-#              agent/target in the manifest, compares the harness body against
-#              the canonical prompt body (sha + version marker). Exits non-zero
-#              if ANY harness is out-of-sync (TD-021).
+#              agent/target in the manifest, checks that the target is a link
+#              to its file in the loadout. It does not compare that file with
+#              the canonical prompt; core/enforcement/harness-drift.md has a
+#              command that does. Exits non-zero if ANY check fails (TD-021).
 # Usage: check_harness_drift.sh --project-root <dir> [--manifest <path>] [--overlay <path>] [--filter <name-glob>]
 #   --project-root <dir>  - REQUIRED. Root that manifest paths resolve against.
 #   --manifest <path>     - Manifest file. Default: <project-root>/
@@ -16,22 +17,18 @@
 #   --filter <name-glob>  - Only check agents whose name matches the glob.
 # Dependencies: python3, _common.sh (auto-sourced from script dir)
 # Exit codes:
-#   0 - All checked harness targets are in sync with canonical
+#   0 - Every checked target passes its check
 #   1 - A failing verdict (list below), a skills-delegate failure, or an early error
 #   2 - Usage error (bad/missing arguments)
 #
 # The report is self-evidencing in the spirit of verify_mirror.sh: per target it
-# prints its evidence and a verdict — MATCH / DRIFTED / MISSING / DRIFT-WARN /
-# SCHEMA-INVALID / PARITY (NOTE / SKIP are informational). The exit code cannot
+# prints its evidence and a verdict — MATCH / DRIFTED / MISSING /
+# PARITY (NOTE / SKIP are informational). The exit code cannot
 # be misread as PASS unless no failing verdict and no unverdicted failure printed.
 #
-# CODEX TARGETS: the harness body for codex is the decoded
-# `developer_instructions` value from the TOML. The leading GENERATED-MARKER
-# comment is not part of that value, so it does not affect the sha compare.
-#
 # FR-137 / FR-153 SKILLS SURFACE: after the agent loop, the guard also drift-
-# checks the surfaces.skills targets — all three harnesses (claude/codex/gemini)
-# project per-skill loadout-anchored symlinks. The verdict is by target-path
+# checks the surfaces.skills targets — every harness
+# projects per-skill loadout-anchored symlinks. The verdict is by target-path
 # realpath against the loadout-vendored skill dir (L-515 containment), NOT a
 # body sha (the legacy AGENTS.md aggregator + per-skill TOML converter that
 # needed date-stripped sha compares were retired by FR-153).
@@ -91,7 +88,7 @@ igris_mcp_engine() {
 usage() {
   echo "Usage: $0 --project-root <dir> [--manifest <path>] [--overlay <path>] [--filter <name-glob>] [--surface agents|skills|mcp|hook|all] [--expect-core]" >&2
   echo "" >&2
-  echo "Fails (exit 1) if any harness file has drifted from its canonical prompt." >&2
+  echo "Fails (exit 1) if a checked target fails its check. For an agent the check is the link to the loadout, not the text of the canonical prompt." >&2
   echo "--surface: restrict the drift check to ONE projection surface (default: all)." >&2
   echo "           Mirrors compile_harnesses.sh --surface; lets 'igris add's scoped" >&2
   echo "           verify re-check ONLY the surface it just projected (FR-180)." >&2
@@ -199,18 +196,11 @@ elif [ -n "$OVERLAY" ] && [ ! -f "$OVERLAY" ]; then
   exit 1
 fi
 
-# Validate base (+ overlay) against the schema; never no-ops.
-if ! validate_manifest "$MANIFEST" "$SCHEMA"; then
-  exit 1
-fi
-if [ -n "$OVERLAY" ] && ! validate_manifest "$OVERLAY" "$SCHEMA"; then
-  exit 1
-fi
-
 # FR-152: arm the EXIT trap BEFORE allocating the tempfile so an `exit 1` from
 # a downstream merge failure still cleans up. Same trap-order discipline as
 # compile_harnesses.sh under FR-152.
 TMP_MERGED=""
+TMP_OVERLAY=""
 # Force return 0 from the trap (a trailing failing `[ -n ... ] && ...` would
 # propagate as the script's exit status under `set -e` and turn a clean success
 # into 1). See FR-152 + the matching compile_harnesses.sh trap.
@@ -218,9 +208,30 @@ _drift_cleanup() {
   if [ -n "$TMP_MERGED" ]; then
     rm -f "$TMP_MERGED"
   fi
+  if [ -n "$TMP_OVERLAY" ]; then
+    rm -f "$TMP_OVERLAY"
+  fi
   return 0
 }
 trap '_drift_cleanup' EXIT
+
+# TD-504: an old overlay may still name a dropped harness. Read a copy without
+# those targets, before validation refuses them.
+if [ -n "$OVERLAY" ]; then
+  TMP_OVERLAY="$(mktemp "${TMPDIR:-/tmp}/igris-harness-overlay.XXXXXX")"
+  strip_retired_targets "$OVERLAY" "$TMP_OVERLAY"
+  if [ -s "$TMP_OVERLAY" ]; then
+    OVERLAY="$TMP_OVERLAY"
+  fi
+fi
+
+# Validate base (+ overlay) against the schema; never no-ops.
+if ! validate_manifest "$MANIFEST" "$SCHEMA"; then
+  exit 1
+fi
+if [ -n "$OVERLAY" ] && ! validate_manifest "$OVERLAY" "$SCHEMA"; then
+  exit 1
+fi
 
 # Merge base + optional personal overlay (collision = hard error).
 MERGED_MANIFEST="$MANIFEST"
@@ -234,55 +245,6 @@ if [ -n "$OVERLAY" ]; then
   MERGED_MANIFEST="$TMP_MERGED"
 fi
 
-# ---------------------------------------------------------------------------
-# canonical_body_with_exception <canonical-md> <exception-json-or-empty>
-#
-# Emits the canonical body, with the documented body-exception appendix
-# inserted when an exception sidecar is supplied. This is the exact body the
-# corresponding harness is expected to carry.
-# ---------------------------------------------------------------------------
-canonical_body_with_exception() {
-  local canonical="$1"
-  local exception="$2"
-  local body
-  body=$(strip_frontmatter "$canonical")
-  if [ -z "$exception" ]; then
-    printf '%s' "$body"
-    return 0
-  fi
-  python3 - "$body" "$exception" <<'PY'
-import json
-import sys
-
-body = sys.argv[1]
-with open(sys.argv[2], "r", encoding="utf-8") as fh:
-    exc = json.load(fh)
-anchor = exc["anchor"]
-insert_lines = exc["insert"]
-lines = body.splitlines()
-matches = [i for i, ln in enumerate(lines) if ln.strip() == anchor.strip()]
-if len(matches) != 1:
-    sys.stderr.write(
-        f"Error: body-exception anchor matched {len(matches)} lines\n"
-    )
-    sys.exit(1)
-idx = matches[0]
-lines = lines[: idx + 1] + insert_lines + lines[idx + 1 :]
-sys.stdout.write("\n".join(lines))
-PY
-}
-
-# ---------------------------------------------------------------------------
-# sha_of_string <string>  — sha256 of a literal string (no file needed).
-# ---------------------------------------------------------------------------
-sha_of_string() {
-  python3 - "$1" <<'PY'
-import hashlib
-import sys
-print(hashlib.sha256(sys.argv[1].encode("utf-8")).hexdigest())
-PY
-}
-
 # FR-212d Phase 2: `resolve_skill_link_path` was DELETED here — its only caller
 # was the custom verify_skills symlink body, now retired (skills drift is the
 # `skills` CLI idempotent re-check). The compile sibling's copy was deleted too.
@@ -290,12 +252,12 @@ PY
 # ---------------------------------------------------------------------------
 # verify_md_agent_symlink_drift <name> <harness_label> <target_abs>
 #
-# FR-152 / FR-158 / FR-159 / FR-171 / TD-208 per-harness drift verdict for
-# claude + codex + gemini + opencode AGENT targets. Each harness has its own
+# FR-152 / FR-158 / FR-159 / FR-171 per-harness drift verdict for
+# claude + codex + opencode AGENT targets. Each harness has its own
 # loadout-resident expected file
 # (`<BRAIN_DIR>/loadout/agents/<name>/harness.<label>.<ext>`, where ext = `md`
-# for claude/gemini/opencode and `toml` for codex) — the assembly happens at
-# compile time. The verdict primitive is PER-HARNESS:
+# for claude/opencode and `toml` for codex) — the assembly happens at
+# compile time. Every harness gets a symbolic-link verdict:
 #
 #   claude   → symbolic-link verdict (readlink/realpath flow); see below.
 #   codex    → symbolic-link verdict (FR-159: codex shares claude's primitive;
@@ -303,12 +265,10 @@ PY
 #   opencode → symbolic-link verdict (FR-171: OpenCode's agent loader follows
 #              symlinks, verified live; shares claude's primitive; expected
 #              file is harness.opencode.md).
-#   gemini   → hard-link verdict (inode equality); delegates to
-#              verify_gemini_agent_hardlink_drift.
 #
 # Common precondition: MISSING when target absent (no -L, no -e).
 #
-# Claude / Codex branch verdicts (FR-152 / FR-159):
+# Verdicts (FR-152 / FR-159):
 #   DRIFTED — target is a regular file (refuse-to-clobber posture).
 #   DRIFTED — symlink resolves outside the loadout (legacy reference-mode).
 #   DRIFTED — symlink resolves inside the loadout but to the wrong file.
@@ -317,8 +277,7 @@ PY
 #
 # Pairs line-for-line with `compile_md_agent_target` in compile_harnesses.sh.
 # Updates MATCH/DRIFT counters (caller-scoped). Both sides realpath'd for the
-# macOS `/var` → `/private/var` prefix. See L-515, L-519 §18.1, FR-158, FR-159,
-# TD-208.
+# macOS `/var` → `/private/var` prefix. See L-515, L-519 §18.1, FR-158, FR-159.
 # ---------------------------------------------------------------------------
 verify_md_agent_symlink_drift() {
   local name="$1"
@@ -326,7 +285,7 @@ verify_md_agent_symlink_drift() {
   local target_abs="$3"
 
   # FR-159: codex's expected loadout file is harness.codex.toml (TOML, not
-  # Markdown). Claude/gemini stay on .md. The rest of the function is
+  # Markdown). Claude/opencode stay on .md. The rest of the function is
   # extension-agnostic — the symlink/realpath compare cares only about
   # paths, not file contents.
   local harness_ext="md"
@@ -335,20 +294,14 @@ verify_md_agent_symlink_drift() {
   fi
   local expected_target="$BRAIN_DIR/loadout/agents/$name/harness.${harness_label}.${harness_ext}"
 
-  # Common precondition: MISSING when target absent (no -L, no -e). Applies
-  # to both claude and gemini branches.
+  # Common precondition: MISSING when target absent (no -L, no -e).
   if [ ! -e "$target_abs" ] && [ ! -L "$target_abs" ]; then
     echo "  [$name/$harness_label] MISSING — harness target absent: $target_abs"
     DRIFT=$((DRIFT + 1))
     return 0
   fi
 
-  if [ "$harness_label" = "gemini" ]; then
-    verify_gemini_agent_hardlink_drift "$name" "$target_abs" "$expected_target"
-    return $?
-  fi
-
-  # claude branch — symlink/realpath flow.
+  # symlink/realpath flow.
   if [ ! -L "$target_abs" ]; then
     # Regular file (or other non-symlink shape) → refuse-to-clobber DRIFTED.
     echo "  [$name/$harness_label] DRIFTED"
@@ -398,266 +351,6 @@ verify_md_agent_symlink_drift() {
 }
 
 # ---------------------------------------------------------------------------
-# verify_gemini_agent_hardlink_drift <name> <target_abs> <expected_target>
-#
-# TD-208 hard-link drift verdict for the Gemini agent target. The target is a
-# HARD LINK to <expected_target> — inode equality is the primary MATCH signal.
-# The Gemini subagent loader does NOT follow symbolic links (verified live
-# 2026-06-01) but DOES follow hard links; the loadout-canonical (L-516)
-# invariant is preserved because hard link = same inode = same bytes-on-disk
-# = loadout remains the single physical home.
-#
-# Verdict ordering (L-28 precondition discipline mirrors verify_mirror.sh):
-#   1. expected_target MISSING in loadout → DRIFTED (compile never ran).
-#   2. target is a symbolic link → DRIFTED (legacy pre-TD-208 emit; recompile
-#      migrates to hard link).
-#   3. inode(target) == inode(expected_target) AND nlink(expected_target) >= 2
-#      → MATCH (correctly hard-linked).
-#   4. inode mismatch BUT byte-content equal (md5) → DRIFT-WARN. Operator
-#      manually `cp`-replaced the hard link; content is fine but the primitive
-#      contract is broken (L-516 violated — there are now TWO bytes-on-disk
-#      copies, not one). DRIFT-WARN counts as drift (exit 1).
-#   5. inode mismatch AND byte-content differs → DRIFTED (target diverged
-#      from loadout; recompile re-establishes).
-#
-# Note: inode/nlink/md5 reads go through the portable `file_inode` /
-# `file_nlink` / `file_md5` helpers in _common.sh (TD-434, 2026-08-31 — the
-# raw darwin-only `stat -f` / `md5 -q` calls made this verdict 100 %
-# false-DRIFTED on the ubuntu CI runner).
-# ---------------------------------------------------------------------------
-verify_gemini_agent_hardlink_drift() {
-  local name="$1"
-  local target_abs="$2"
-  local expected_target="$3"
-
-  if [ ! -f "$expected_target" ]; then
-    echo "  [$name/gemini] DRIFTED"
-    echo "      target    : $target_abs"
-    echo "      expected  : $expected_target [absent in loadout]"
-    echo "      reason    : loadout harness.gemini.md missing — run \`igris harness compile\` to assemble + hard-link"
-    DRIFT=$((DRIFT + 1))
-    return 0
-  fi
-
-  if [ -L "$target_abs" ]; then
-    echo "  [$name/gemini] DRIFTED"
-    echo "      target    : $target_abs [symbolic link — legacy pre-TD-208 emit]"
-    echo "      expected  : $expected_target [hard link]"
-    echo "      reason    : gemini target is a symlink (Gemini loader does not follow symlinks) — run \`igris harness compile\` to migrate to hard link"
-    DRIFT=$((DRIFT + 1))
-    return 0
-  fi
-
-  local tgt_inode src_inode src_nlink
-  # TD-434 (2026-08-31): portable helpers from _common.sh — the raw
-  # `stat -f %i` here made this verdict 100 % false-DRIFTED on Linux
-  # (GNU stat -f prints filesystem status; see the _common.sh block).
-  tgt_inode=$(file_inode "$target_abs")
-  src_inode=$(file_inode "$expected_target")
-  src_nlink=$(file_nlink "$expected_target")
-
-  if [ -n "$tgt_inode" ] && [ "$tgt_inode" = "$src_inode" ]; then
-    # Defensive nlink check: a same-inode hit on a single-link file should be
-    # impossible, but surface it if the OS reports inconsistently.
-    if [ "$src_nlink" -lt 2 ]; then
-      echo "  [$name/gemini] DRIFTED"
-      echo "      target    : $target_abs [inode $tgt_inode, nlink=$src_nlink]"
-      echo "      expected  : $expected_target [nlink should be >= 2]"
-      echo "      reason    : inode equality but nlink=$src_nlink (defensive — filesystem reporting inconsistency)"
-      DRIFT=$((DRIFT + 1))
-      return 0
-    fi
-    echo "  [$name/gemini] MATCH"
-    echo "      target    : $target_abs [hard link, inode $tgt_inode, nlink $src_nlink]"
-    echo "      loadout  : $expected_target"
-    MATCH=$((MATCH + 1))
-    return 0
-  fi
-
-  # Inode mismatch — fall through to content-equality check for the
-  # DRIFT-WARN case (operator replaced the hard link with a `cp` copy).
-  local tgt_md5 src_md5
-  tgt_md5=$(file_md5 "$target_abs")
-  src_md5=$(file_md5 "$expected_target")
-  if [ -n "$tgt_md5" ] && [ "$tgt_md5" = "$src_md5" ]; then
-    echo "  [$name/gemini] DRIFT-WARN"
-    echo "      target    : $target_abs [inode $tgt_inode, real-file copy]"
-    echo "      expected  : $expected_target [inode $src_inode, hard-link source]"
-    echo "      reason    : target content matches loadout but the file is a real-file copy, not a hard link (operator manually \`cp\`-replaced, or CLI bug) — content fine, primitive wrong; run \`igris harness compile\` to re-establish the hard link"
-    # DRIFT-WARN counts as drift in the summary (exit 1) — content equality
-    # is a soft signal but the primitive contract is broken (L-516 violated).
-    DRIFT=$((DRIFT + 1))
-    return 0
-  fi
-
-  # Inode mismatch AND content differs — hard drift.
-  echo "  [$name/gemini] DRIFTED"
-  echo "      target    : $target_abs [inode $tgt_inode, content differs]"
-  echo "      expected  : $expected_target [inode $src_inode]"
-  echo "      reason    : gemini target diverged from loadout (different bytes AND different inode) — run \`igris harness compile\` to re-establish"
-  DRIFT=$((DRIFT + 1))
-  return 0
-}
-
-# ---------------------------------------------------------------------------
-# verify_agent_schema_loadable <harness> <name> <file>
-#
-# TD-230: static (no-launch) target-harness SCHEMA-LOADABILITY dispatcher. A
-# present + drift-clean harness file can still be REFUSED by the target
-# harness's loader (GAP-2 / TD-229: an unknown key like `memory`, an invalid
-# tool name, or an `mcp__` token — the DRIFT gate is blind to this because the
-# file matches the projected bytes; the bytes THEMSELVES are unloadable). This
-# dispatcher case-switches on <harness> and delegates to the per-harness pure
-# validator. An unrecognized harness (one without a strict subagent schema) is
-# a no-op (return 0, no accumulator touched). Extensible: add a `case` arm + a
-# verify_<harness>_agent_schema_loadable fn for the next strict-schema harness.
-# ---------------------------------------------------------------------------
-verify_agent_schema_loadable() {
-  local harness="$1"
-  local name="$2"
-  local file="$3"
-  case "$harness" in
-    gemini) verify_gemini_agent_schema_loadable "$name" "$file" ;;
-    *) return 0 ;;
-  esac
-}
-
-# ---------------------------------------------------------------------------
-# verify_gemini_agent_schema_loadable <name> <file>
-#
-# TD-230: pure (no harness launch) static schema-loadability check for a
-# projected Gemini agent frontmatter. Mirrors READ-ONLY the compile-side
-# contract that PRODUCES a loadable file — the §18.1 drift twin of
-# compile_harnesses.sh's gemini α-assembly (TOOL_MAP + DROPS + the mcp__ filter,
-# ~lines 264-351) and loadout.ts's CLAUDE_TO_GEMINI_TOOLS. It does NOT vendor a
-# gemini-cli bundle; it re-expresses the same conservative contract Igris
-# projects. Three static checks against the parsed frontmatter:
-#   (a) ALLOWED KEYS ONLY = {name, description, tools, kind}. Any other key
-#       (memory / model / temperature / max_turns / arbitrary) → SCHEMA-INVALID
-#       (mirrors Gemini's "Unrecognized key(s) in object": 'memory').
-#   (b) VALID TOOL NAMES: every tools[] token ∈ GEMINI_BUILTIN_TOOLS (the
-#       VALUES of CLAUDE_TO_GEMINI_TOOLS). A Claude-shape token (Read/Edit/…) or
-#       any unlisted name → SCHEMA-INVALID (mirrors Gemini's "Invalid tool name").
-#   (c) NO mcp__ GRAMMAR: any tools[] token starting with `mcp__` →
-#       SCHEMA-INVALID (Gemini rejects the double-underscore Claude shape).
-#
-# §18.1 SYNC (3-WAY constant): GEMINI_BUILTIN_TOOLS below MUST stay byte-in-sync
-# with compile_harnesses.sh's TOOL_MAP values / DROPS set and loadout.ts's
-# CLAUDE_TO_GEMINI_TOOLS. The no-false-positive bats test fails loudly if this
-# allow-list rejects a legitimately-projected tool. Operator override via
-# `frontmatter.gemini.md` is the escape hatch; the allow-list can widen toward
-# the full gemini ALL_BUILTIN_TOOL_NAMES in a follow-up if a real builtin is
-# needed.
-#
-# Reuses parse_simple_frontmatter_fields / parse_tools_field (byte-identical to
-# compile_harnesses.sh's python). Increments SCHEMA_INVALID (orthogonal — NEVER
-# touches MATCH/TOTAL/DRIFT, same discipline as the PARITY accumulator). The
-# python rc is captured so it NEVER throws under set -e; exit 3 = schema-invalid
-# (reason lines on stdout), 0 = OK, any other rc = internal error (ignored, no
-# false positive — the drift verdict already fired for the file).
-# ---------------------------------------------------------------------------
-verify_gemini_agent_schema_loadable() {
-  local name="$1"
-  local file="$2"
-
-  # Extract the raw frontmatter block (parse_frontmatter returns 1 + emits
-  # nothing when the file has none — an empty block parses to zero fields = OK).
-  local fm_text
-  fm_text=$(parse_frontmatter "$file" 2>/dev/null || true)
-
-  local reasons schema_rc=0
-  reasons=$(python3 - "$fm_text" <<'PY'
-import re
-import sys
-
-# GEMINI_BUILTIN_TOOLS — the VALUES of loadout.ts CLAUDE_TO_GEMINI_TOOLS (== the
-# compile_harnesses.sh TOOL_MAP values). §18.1 3-way sync: keep byte-in-sync
-# with compile_harnesses.sh TOOL_MAP/DROPS and loadout.ts CLAUDE_TO_GEMINI_TOOLS.
-GEMINI_BUILTIN_TOOLS = {
-    "read_file", "write_file", "replace", "run_shell_command",
-    "grep_search", "list_directory", "task", "web_fetch", "web_search",
-}
-# Allowed top-level keys for a projected Gemini agent frontmatter. Anything else
-# (memory/model/temperature/max_turns/arbitrary) is an Unrecognized key. Mirrors
-# the DROPS set + the {name,description,tools,kind} shape compile emits.
-ALLOWED_KEYS = {"name", "description", "tools", "kind"}
-
-
-def parse_tools_field(value):
-    """Mirror of compile_harnesses.sh parse_tools_field / TS parseToolsField."""
-    trimmed = value.strip()
-    if trimmed == "":
-        return []
-    inner = trimmed
-    if inner.startswith("[") and inner.endswith("]"):
-        inner = inner[1:-1]
-    out = []
-    for t in inner.split(","):
-        t = t.strip()
-        if (t.startswith('"') and t.endswith('"')) or (
-            t.startswith("'") and t.endswith("'")
-        ):
-            t = t[1:-1]
-        if t:
-            out.append(t)
-    return out
-
-
-def parse_simple_frontmatter_fields(fields):
-    """Mirror of compile_harnesses.sh parse_simple_frontmatter_fields."""
-    out = []
-    pattern = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$")
-    for raw in fields.split("\n"):
-        line = raw.rstrip("\r")
-        if line.strip() == "":
-            continue
-        m = pattern.match(line)
-        if not m:
-            continue
-        out.append({"key": m.group(1), "value": m.group(2)})
-    return out
-
-
-parsed = parse_simple_frontmatter_fields(sys.argv[1])
-reasons = []
-
-# (a) unrecognized keys (in first-seen order).
-bad_keys = [e["key"] for e in parsed if e["key"] not in ALLOWED_KEYS]
-if bad_keys:
-    reasons.append("unrecognized key(s): " + ", ".join(bad_keys))
-
-# (b)/(c) tool-token grammar.
-for e in parsed:
-    if e["key"] != "tools":
-        continue
-    for tok in parse_tools_field(e["value"]):
-        if tok.startswith("mcp__"):
-            reasons.append("mcp__ token not valid in gemini tools[]: " + tok)
-        elif tok not in GEMINI_BUILTIN_TOOLS:
-            reasons.append("invalid tool name: " + tok)
-
-if reasons:
-    for r in reasons:
-        sys.stdout.write(r + "\n")
-    sys.exit(3)
-sys.exit(0)
-PY
-) || schema_rc=$?
-
-  if [ "$schema_rc" -eq 3 ]; then
-    echo "  [$name/gemini] SCHEMA-INVALID"
-    echo "      target    : $file"
-    while IFS= read -r reason; do
-      [ -z "$reason" ] && continue
-      echo "      reason    : $reason"
-    done <<< "$reasons"
-    echo "      fix       : run \`igris harness compile\` to re-project; operator override via frontmatter.gemini.md"
-    SCHEMA_INVALID=$((SCHEMA_INVALID + 1))
-  fi
-  return 0
-}
-
-# ---------------------------------------------------------------------------
 # verify_mcp_entry_drift <name> <harness> <config_path> <map_key>
 #                        <canonical_json> <enabled> <secrets_path>
 #
@@ -685,8 +378,8 @@ PY
 # ${VAR} REFERENCE (normalize_mcp_shape's stand-in). This function re-resolves
 # each codex ${VAR} from secrets.env and compares the RESOLVED LITERAL against
 # the on-disk literal INSIDE the python compare — it prints only "env.<KEY>
-# differs", NEVER the literal (resolved or on-disk). claude/gemini/opencode
-# compare the reference directly (no secrets read). Updates MATCH/DRIFT
+# differs", NEVER the literal (resolved or on-disk). Every other harness
+# compares the reference directly (no secrets read). Updates MATCH/DRIFT
 # (caller-scoped, same as the agent verdict fns). NEVER throws under set -e.
 # ---------------------------------------------------------------------------
 verify_mcp_entry_drift() {
@@ -914,11 +607,6 @@ DRIFT=0
 # per-target drift loop is blind to). Additive: does NOT touch TOTAL/MATCH/DRIFT;
 # contributes to the non-zero exit independently.
 PARITY=0
-# TD-230: schema-invalid targets (present + drift-clean but the target harness's
-# loader REFUSES the bytes — GAP-2 / TD-229). Additive: does NOT touch
-# TOTAL/MATCH/DRIFT; contributes to the non-zero exit independently. Mirrors the
-# PARITY accumulator design exactly.
-SCHEMA_INVALID=0
 # FR-156: per-agent tree-hash verdict is fired ONCE per agent (the loop walks
 # per-target rows, so a 3-target agent would otherwise emit 3 tree verdicts).
 # Tracked as a colon-delimited string `:name1:name2:` so the membership check
@@ -940,7 +628,8 @@ echo ""
 # column: `[<name>/model-tier] MATCH` or DRIFTED (expected vs found, and the
 # fix), each counted in TOTAL and MATCH or DRIFT, so compile and drift report
 # the same total. A base agent with no role gets an uncounted NOTE. Codex
-# targets get no content verdict (their verdict is realpath-only; TD-385).
+# and OpenCode targets get a link verdict only; see
+# core/enforcement/harness-drift.md.
 # ---------------------------------------------------------------------------
 verify_model_tiers() {
   grep -q '"model_tiers"' "$MANIFEST" || return 0
@@ -977,7 +666,7 @@ verify_model_tiers() {
 
 # ---------------------------------------------------------------------------
 # verify_agents — the agents drift-verification surface plugin (FR-202 M0).
-# The per-agent tree-hash + per-target symlink/hardlink-realpath MATCH/DRIFTED/
+# The per-agent tree-hash + per-target symlink-realpath MATCH/DRIFTED/
 # MISSING verdict logic is moved VERBATIM from the former inline agents drift
 # pass; the outer `if SURFACE_KIND = agents|all` gate is now the registry
 # dispatch loop (this fn runs only for the agents/all selection). The
@@ -1173,8 +862,7 @@ def walk(tree):
             abs_p = os.path.join(root, f)
             rel = os.path.relpath(abs_p, tree).replace(os.sep, "/")
             # FR-158 / FR-159: per-harness α-assembly outputs are derived;
-            # exclude `harness.claude.md`, `harness.gemini.md`, AND
-            # `harness.codex.toml` from the tree-diff basis (top-level
+            # exclude them from the tree-diff basis (top-level
             # only — a nested file by either name would be legitimate
             # operator content).
             if rel in ("harness.claude.md", "harness.gemini.md", "harness.codex.toml", "harness.opencode.md"):
@@ -1228,27 +916,18 @@ PY
     *)     target_abs="$PROJECT_ROOT/$target_path" ;;
   esac
 
-  # FR-152 / FR-158 / FR-159 / FR-171: claude + codex + gemini + opencode AGENT
+  # FR-152 / FR-158 / FR-159 / FR-171: claude + codex + opencode AGENT
   # verdicts are by target-path realpath against the per-harness
   # loadout-resident assembled file (`harness.claude.md`, `harness.codex.toml`,
-  # `harness.gemini.md`, `harness.opencode.md` respectively — NOT body sha).
+  # `harness.opencode.md` respectively — NOT body sha).
   # Pair line-for-line with `compile_md_agent_target` (L-519 §18.1
   # compile/drift-verify pairing). opencode follows symlinks (verified live) so
   # it shares the claude symlink-verdict branch (harness_ext=md). Both sides of
   # the containment check are realpath'd so macOS `/var` → `/private/var` (and
   # similar symlink-resolved TMPDIR prefixes) do not produce false
   # "not loadout-anchored" verdicts.
-  if [ "$ttype" = "claude" ] || [ "$ttype" = "gemini" ] || [ "$ttype" = "codex" ] || [ "$ttype" = "opencode" ]; then
+  if [ "$ttype" = "claude" ] || [ "$ttype" = "codex" ] || [ "$ttype" = "opencode" ]; then
     verify_md_agent_symlink_drift "$name" "$ttype" "$target_abs"
-    # TD-230: static schema-loadability check (GAP-2 / TD-229). A present +
-    # drift-clean gemini target can still be REFUSED by Gemini's loader (unknown
-    # `memory` key, invalid tool name, mcp__ token). Validate the ON-DISK
-    # target_abs — the surface Gemini actually reads (on a MATCH it is the same
-    # inode as the loadout source). Skip when absent (MISSING already emitted by
-    # the drift verdict above). Additive verdict — never touches MATCH/TOTAL/DRIFT.
-    if [ "$ttype" = "gemini" ] && [ -f "$target_abs" ]; then
-      verify_agent_schema_loadable "gemini" "$name" "$target_abs"
-    fi
     continue
   fi
 
@@ -1548,12 +1227,8 @@ if [ -n "$MCP_DRIFT_ROWS" ]; then
         d_map_key="mcpServers"
         d_config="${IGRIS_MCP_CLAUDE_CONFIG:-$HOME/.claude.json}"
         ;;
-      gemini)
-        d_map_key="mcpServers"
-        d_config="${IGRIS_MCP_GEMINI_CONFIG:-$HOME/.gemini/settings.json}"
-        ;;
       antigravity)
-        # FR-179 (R1): gemini map key (mcpServers) but a DISTINCT config file
+        # FR-179 (R1): Antigravity reads MCP from
         # ~/.gemini/config/mcp_config.json. IGRIS_MCP_ANTIGRAVITY_CONFIG is the
         # test-sandbox seam (mirrors the per-harness seams above).
         d_map_key="mcpServers"
@@ -1617,9 +1292,7 @@ fi
 # declare the brain MCP, so the grant IS asserted there.
 if [ -n "$MCP_DRIFT_ROWS" ]; then
   # FR-217: the grant-harness set is READ from the canonical descriptor
-  # (harnesses with a `grant` block) instead of the hardcoded
-  # `claude codex gemini opencode antigravity` loop. Declaration order is
-  # preserved so the verdict output stays byte-identical.
+  # (harnesses with a `grant` block), in declaration order.
   _grant_descriptor="$(resolve_harness_descriptor_path)"
   while IFS= read -r grant_harness; do
     [ -z "$grant_harness" ] && continue
@@ -1639,8 +1312,8 @@ if [ -n "$MCP_DRIFT_ROWS" ]; then
 fi
 
 # TD-284: DESCRIPTOR↔npx AGENT-ID COVERAGE. Every descriptor `agent_id` (the npx
-# agent id — the SAME set mcpAgentIds()/skillAgentIds() expose; claude→claude-code,
-# gemini→gemini-cli) MUST be an agent that `add-mcp` (and, by the shared-authority
+# agent id — the SAME set mcpAgentIds()/skillAgentIds() expose; claude→claude-code)
+# MUST be an agent that `add-mcp` (and, by the shared-authority
 # argument below, `skills`) can register into — else the MCP registration + skills
 # projection to that harness SILENTLY no-ops. One-directional SUBSET assertion: a
 # descriptor agent-id MISSING from the tool = DRIFT (loud); a tool that supports
@@ -1717,7 +1390,7 @@ fi
 # is a known fixture name or carries the fixture prefix — unless the manifest
 # declares that name FOR THAT HARNESS (the declaring block's targets[] scope
 # the exemption: a test manifest projecting `demo-mcp` to claude exempts the
-# claude config only, and the same name in the gemini config is still a leak;
+# claude config only, and the same name in the opencode config is still a leak;
 # the igris-ai manifest + overlay declare only igris-brain) — or whose launch
 # tokens are the npx-wrap of the collision
 # fixture's bare-word `evil` (never skipped). Rules + names live in _common.sh
@@ -1876,7 +1549,7 @@ fi
 # Flag an agent that dropped an agent-target-ROW harness its SIBLINGS keep: the
 # expected set is the manifest's collective ROW FOOTPRINT (the row-harnesses at
 # least one applicable agent projects to, ∩ the descriptor's
-# agents.projection=="target-row" set = {codex,gemini,opencode}), and an agent
+# agents.projection=="target-row" set = {codex,opencode}), and an agent
 # whose footprint is a STRICT non-empty subset is flagged PARITY (distinct from
 # MATCH/DRIFTED/MISSING). claude is projection:symlink (exempt) and antigravity
 # has no agents block (exempt) — neither is ever a candidate (OPEN DECISION #1).
@@ -2087,7 +1760,7 @@ if not harnesses:
     harnesses = mh if isinstance(mh, dict) else {}
 
 # row_harnesses = the descriptor's agent-target-ROW harnesses
-# (agents.projection == "target-row" = {codex, gemini, opencode}). claude is
+# (agents.projection == "target-row" = {codex, opencode}). claude is
 # projection:symlink (exempt) and antigravity has no agents block (exempt) —
 # neither is ever a parity candidate (the OPEN-DECISION #1 boundary).
 row_harnesses = set()
@@ -2129,7 +1802,7 @@ if not isinstance(agents, list):
 # the expected set is the manifest's own collective ROW FOOTPRINT (the row-
 # harnesses at least one applicable agent projects to, intersected with the
 # descriptor's row set), NOT the full descriptor set. This precisely catches
-# "8 agents have {codex,gemini,opencode}, 1 dropped gemini" while NEVER false-
+# "8 agents have {codex,opencode}, 1 dropped opencode" while NEVER false-
 # positiving a project that intentionally uses a single/partial row set (a
 # codex-only agent, a claude-only agent) — there is no sibling establishing the
 # missing harness as expected. Pass 1 builds per-agent row sets + the footprint.
@@ -2189,7 +1862,7 @@ done
 # not touch TOTAL/MATCH/DRIFT; increments PARITY only on a violation).
 verify_parity
 
-if [ "$TOTAL" -eq 0 ] && [ "$PARITY" -eq 0 ] && [ "$SCHEMA_INVALID" -eq 0 ]; then
+if [ "$TOTAL" -eq 0 ] && [ "$PARITY" -eq 0 ]; then
   # FR-202 (M0): surface noun list derived from the registry
   # (IGRIS_SURFACE_LABELS) — now "No agent/skills/mcp/hook targets matched …"
   # (FR-202 M4 dropped the identity surface).
@@ -2212,14 +1885,7 @@ echo "  $TOTAL targets — $MATCH in sync, $DRIFT drifted/missing"
 if [ "$PARITY" -gt 0 ]; then
   echo "  $PARITY parity violation(s) — declared harness missing from an existing targets[]"
 fi
-# TD-230: only surfaced when there is a violation, so a clean run stays
-# byte-identical to the pre-TD-230 output (the parseHarnessOutput acceptance
-# oracle, row #89). Mirrors the PARITY conditional line exactly.
-if [ "$SCHEMA_INVALID" -gt 0 ]; then
-  echo "  $SCHEMA_INVALID schema-invalid target(s) — present + drift-clean but the target harness refuses to load them"
-fi
-
-if [ "$DRIFT" -gt 0 ] || [ "$PARITY" -gt 0 ] || [ "$SCHEMA_INVALID" -gt 0 ]; then
+if [ "$DRIFT" -gt 0 ] || [ "$PARITY" -gt 0 ]; then
   exit 1
 fi
 exit 0

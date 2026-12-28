@@ -5,8 +5,7 @@
  * Three jobs:
  *   1. Exercise every accessor against the REAL descriptor (the repo-root
  *      harness-manifest.json the reader resolves by default), plus resolution,
- *      cache behavior, and the claude→claude-code / gemini→gemini-cli agent-id
- *      split.
+ *      cache behavior, and the claude→claude-code agent-id split.
  *   2. DESCRIPTOR VALUE SNAPSHOTS: pin the concrete values the now-deleted
  *      hardcoded consts used to hold. M1 originally asserted accessor==const to
  *      prove the descriptor reproduced the scatter before migration; FR-217 M5
@@ -67,7 +66,6 @@ let br106Fence: HomeFence;
 /** All 5 shape ids — a fixed list so per-id iteration does not depend on the SUT. */
 const ALL_IDS: HarnessId[] = [
   "claude",
-  "gemini",
   "codex",
   "opencode",
   "antigravity",
@@ -97,7 +95,7 @@ describe("resolution + cache", () => {
     const d = loadHarnessDescriptor();
     expect(d.sourcePath.endsWith("harness-manifest.json")).toBe(true);
     expect(existsSync(d.sourcePath)).toBe(true);
-    expect(d.order.length).toBe(6);
+    expect(d.order.length).toBe(5);
   });
 
   it("caches the parse (same object reference) until reset", () => {
@@ -113,7 +111,7 @@ describe("resolution + cache", () => {
   it("honors an explicit manifestPath", () => {
     const d = loadHarnessDescriptor({ manifestPath: repoRootManifest });
     expect(d.sourcePath).toBe(repoRootManifest);
-    expect(d.byId.size).toBe(6);
+    expect(d.byId.size).toBe(5);
   });
 
   it("throws on a missing explicit manifestPath", () => {
@@ -124,20 +122,18 @@ describe("resolution + cache", () => {
 });
 
 describe("accessors against the real descriptor", () => {
-  it("harnessIds() returns the 6 shape ids in declaration order", () => {
+  it("harnessIds() returns the 5 shape ids in declaration order", () => {
     expect(harnessIds()).toEqual([
       "claude",
       "codex",
-      "gemini",
       "opencode",
       "antigravity",
       "cursor",
     ]);
   });
 
-  it("agentId() encodes the claude→claude-code / gemini→gemini-cli split (cursor is identity)", () => {
+  it("agentId() encodes the claude→claude-code split (cursor is identity)", () => {
     expect(agentId("claude")).toBe("claude-code");
-    expect(agentId("gemini")).toBe("gemini-cli");
     expect(agentId("codex")).toBe("codex");
     expect(agentId("opencode")).toBe("opencode");
     expect(agentId("antigravity")).toBe("antigravity");
@@ -156,13 +152,10 @@ describe("accessors against the real descriptor", () => {
     expect(mcpFacts("codex").format).toBe("toml");
     expect(mcpFacts("codex").mapKey).toBe("mcp_servers");
     expect(mcpFacts("opencode").mapKey).toBe("mcp");
-    // antigravity rides the gemini ENTRY shape but a DISTINCT config path (FR-179 R1).
+    // antigravity rides the gemini ENTRY shape into its own config path (FR-179 R1).
     expect(mcpFacts("antigravity").entryShape).toBe("gemini");
     expect(mcpFacts("antigravity").configPath).toContain(
       ".gemini/config/mcp_config.json",
-    );
-    expect(mcpFacts("gemini").configPath).not.toBe(
-      mcpFacts("antigravity").configPath,
     );
     // FR-192: cursor rides the claude ENTRY shape into ~/.cursor/mcp.json.
     expect(mcpFacts("cursor").entryShape).toBe("claude");
@@ -179,7 +172,6 @@ describe("accessors against the real descriptor", () => {
     });
     expect(grantGrammar("antigravity").token).toBe("mcp(igris-brain/*)");
     expect(grantGrammar("codex").kind).toBe("toml-folder");
-    expect(grantGrammar("gemini").kind).toBe("json-folder");
     // opencode grant rides agent frontmatter — `covered`, no file, no token.
     expect(grantGrammar("opencode")).toEqual({ kind: "covered" });
     // FR-192: cursor auto-approves MCP at runtime (cursor-agent --approve-mcps);
@@ -206,15 +198,11 @@ describe("accessors against the real descriptor", () => {
       projected: true,
     });
     expect(hookFacts("codex")).toEqual({ supported: false });
-    expect(hookFacts("gemini")).toEqual({ supported: false });
     // FR-192: cursor-agent has no hook API → supported:false (documented N/A).
     expect(hookFacts("cursor")).toEqual({ supported: false });
   });
 
   it("harnessSpecificFile() is present for every dynamic-define / inline harness", () => {
-    expect(harnessSpecificFile("gemini")).toBe(
-      "core/os/harness-specific/gemini.md",
-    );
     expect(harnessSpecificFile("antigravity")).toBe(
       "core/os/harness-specific/antigravity.md",
     );
@@ -231,13 +219,12 @@ describe("accessors against the real descriptor", () => {
   it("derives the per-surface participation enums from block presence", () => {
     // OPEN DECISION #1: antigravity is dynamic-define (no agents block) → excluded.
     // FR-192: cursor is inline (no agents block) → likewise excluded.
-    expect(agentTargetTypes()).toEqual(["claude", "codex", "gemini", "opencode"]);
+    expect(agentTargetTypes()).toEqual(["claude", "codex", "opencode"]);
     expect(agentTargetTypes()).not.toContain("antigravity");
     expect(agentTargetTypes()).not.toContain("cursor");
     expect(mcpTargetTypes()).toEqual([
       "claude",
       "codex",
-      "gemini",
       "opencode",
       "antigravity",
       "cursor",
@@ -248,17 +235,16 @@ describe("accessors against the real descriptor", () => {
 
   it("agentTargetRowHarnesses() = the projection:target-row set (parity-guard input)", () => {
     // claude is projection:symlink (exempt); antigravity has no agents block.
-    expect(agentTargetRowHarnesses()).toEqual(["codex", "gemini", "opencode"]);
+    expect(agentTargetRowHarnesses()).toEqual(["codex", "opencode"]);
   });
 
   it("mcpProjectedHarnesses() = the mcp.projected set (parity input; antigravity carve-out excluded)", () => {
-    // TD-281: all 6 have an mcp block (mcpTargetTypes), but antigravity is
+    // TD-281: all 5 have an mcp block (mcpTargetTypes), but antigravity is
     // mcp.projected:false (FR-179 carve-out) → it is the only one excluded.
     // FR-192: cursor is mcp.projected:true → it joins the projected set.
     expect(mcpProjectedHarnesses()).toEqual([
       "claude",
       "codex",
-      "gemini",
       "opencode",
       "cursor",
     ]);
@@ -283,9 +269,20 @@ describe("accessors against the real descriptor", () => {
     expect(hookFacts("claude").projected).toBe(true);
     expect(hookFacts("antigravity").projected).toBe(true);
     expect(hookFacts("opencode").projected).toBe(true);
-    // codex/gemini are hooks.supported:false → no projected flag.
+    // codex is hooks.supported:false → no projected flag.
     expect(hookFacts("codex").projected).toBeUndefined();
-    expect(hookFacts("gemini").projected).toBeUndefined();
+  });
+});
+
+describe("Gemini CLI is not a harness (TD-504)", () => {
+  it("no accessor lists it, and asking for it by name throws", () => {
+    expect(harnessIds()).not.toContain("gemini");
+    expect(skillAgentIds()).not.toContain("gemini-cli");
+    expect(() => mcpFacts("gemini" as HarnessId)).toThrow(/no such harness/);
+  });
+
+  it("antigravity keeps the `gemini` entry shape: the shape id is live", () => {
+    expect(mcpFacts("antigravity").entryShape).toBe("gemini");
   });
 });
 
@@ -298,22 +295,20 @@ describe("descriptor value snapshots (the concrete values the deleted consts hel
   // re-expressed here as direct pins of the exact values those consts held (now
   // sourced from the descriptor) — coverage preserved, no deleted-symbol imports.
 
-  it("skillAgentIds() pins the 6 npx agent ids (gemini-cli/claude-code, not bare; cursor)", () => {
+  it("skillAgentIds() pins the 5 npx agent ids (claude-code, not bare; cursor)", () => {
     expect(skillAgentIds()).toEqual([
       "claude-code",
       "codex",
-      "gemini-cli",
       "opencode",
       "antigravity",
       "cursor",
     ]);
   });
 
-  it("mcpAgentIds() pins the 6 npx agent ids (== skillAgentIds())", () => {
+  it("mcpAgentIds() pins the 5 npx agent ids (== skillAgentIds())", () => {
     expect(mcpAgentIds()).toEqual([
       "claude-code",
       "codex",
-      "gemini-cli",
       "opencode",
       "antigravity",
       "cursor",
@@ -322,20 +317,19 @@ describe("descriptor value snapshots (the concrete values the deleted consts hel
 
   it("agentId(id) pins the per-harness npx agent id", () => {
     expect(agentId("claude")).toBe("claude-code");
-    expect(agentId("gemini")).toBe("gemini-cli");
     expect(agentId("codex")).toBe("codex");
     expect(agentId("opencode")).toBe("opencode");
     expect(agentId("antigravity")).toBe("antigravity");
     expect(agentId("cursor")).toBe("cursor");
   });
 
-  it("harnessIds() pins the 6 shape ids", () => {
+  it("harnessIds() pins the 5 shape ids", () => {
     expect([...harnessIds()].sort()).toEqual(
-      ["antigravity", "claude", "codex", "cursor", "gemini", "opencode"].sort(),
+      ["antigravity", "claude", "codex", "cursor", "opencode"].sort(),
     );
   });
 
-  it("mcpFacts(id) pins per-harness config facts (path/mapKey/format) for all 6", () => {
+  it("mcpFacts(id) pins per-harness config facts (path/mapKey/format) for all 5", () => {
     // claude is pinned exactly via the live path helper; the rest assert the
     // known config-FILE suffix (their path helpers were deleted from the import
     // set) + the exact mapKey/format the deleted HARNESS_CONFIG table held.
@@ -346,9 +340,6 @@ describe("descriptor value snapshots (the concrete values the deleted consts hel
       entryShape: "claude",
       projected: true,
     });
-    expect(mcpFacts("gemini").mapKey).toBe("mcpServers");
-    expect(mcpFacts("gemini").format).toBe("json");
-    expect(mcpFacts("gemini").configPath).toContain(".gemini/settings.json");
     expect(mcpFacts("opencode").mapKey).toBe("mcp");
     expect(mcpFacts("opencode").format).toBe("json");
     expect(mcpFacts("opencode").configPath).toContain(
@@ -370,12 +361,11 @@ describe("descriptor value snapshots (the concrete values the deleted consts hel
 
   it("entry_shape matches the buildHarnessMcpEntry emitter selection", () => {
     // No standalone const holds entry_shape — the buildHarnessMcpEntry switch IS
-    // the emitter (KEPT). claude/gemini/codex/opencode select their own shape;
-    // antigravity rides `gemini` (byte-identical entry, mcp-shape.ts); FR-192:
+    // the emitter (KEPT). claude/codex/opencode select their own shape;
+    // antigravity uses the `gemini` shape (mcp-shape.ts); FR-192:
     // cursor rides `claude` (type:"stdio" — the buildHarnessMcpEntry claude case).
     const expected: Record<HarnessId, string> = {
       claude: "claude",
-      gemini: "gemini",
       codex: "codex",
       opencode: "opencode",
       antigravity: "gemini",
@@ -399,8 +389,6 @@ describe("descriptor value snapshots (the concrete values the deleted consts hel
     );
     expect(grantGrammar("codex").kind).toBe("toml-folder");
     expect(grantGrammar("codex").path).toContain(".codex/config.toml");
-    expect(grantGrammar("gemini").kind).toBe("json-folder");
-    expect(grantGrammar("gemini").path).toContain(".gemini/trustedFolders.json");
     // opencode grant rides agent frontmatter — covered, no file, no token.
     expect(grantGrammar("opencode")).toEqual({ kind: "covered" });
     // FR-192: cursor grant rides the runtime --approve-mcps flag — covered.
@@ -408,14 +396,13 @@ describe("descriptor value snapshots (the concrete values the deleted consts hel
   });
 
   it("agentTargetTypes() pins the agents-surface set (no antigravity)", () => {
-    expect(agentTargetTypes()).toEqual(["claude", "codex", "gemini", "opencode"]);
+    expect(agentTargetTypes()).toEqual(["claude", "codex", "opencode"]);
   });
 
-  it("mcpTargetTypes() pins the mcp-surface set (all 6)", () => {
+  it("mcpTargetTypes() pins the mcp-surface set (all 5)", () => {
     expect(mcpTargetTypes()).toEqual([
       "claude",
       "codex",
-      "gemini",
       "opencode",
       "antigravity",
       "cursor",
@@ -427,14 +414,13 @@ describe("descriptor value snapshots (the concrete values the deleted consts hel
   });
 
   it("mcpProjectedHarnesses() pins the mcp-projected set (TD-281 carve-out)", () => {
-    // The brain MCP block targets claude/codex/gemini/opencode; antigravity is the
+    // The brain MCP block targets claude/codex/opencode; antigravity is the
     // FR-179 carve-out (mcp.projected:false). FR-192: cursor is mcp.projected:true,
     // so it joins the projected set (it appears in no mcp block's targets today, so
     // it does not enter any footprint → no parity violation against the brain block).
     expect(mcpProjectedHarnesses()).toEqual([
       "claude",
       "codex",
-      "gemini",
       "opencode",
       "cursor",
     ]);
