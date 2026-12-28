@@ -53,6 +53,7 @@ import {
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import {
   assertLocalSkillsBinary,
   buildSkillsAddArgv,
@@ -1696,7 +1697,7 @@ describe("the skill folders (BR-124, BR-125, BR-127; real tool)", () => {
       it("CONTROL: a trial that copied all goes on when the description reads like the tool's text", async () => {
         put(at("src", "one", "SKILL.md"), "---\nname: one\ndescription: Installed 3 skills\n---\n");
         expect(await project(at("src"))).toBe(0);
-        expect(output).toMatch(/^│ +Installed 3 skills$/m); // the tool prints it
+        expect(stripVTControlCharacters(output)).toMatch(/^│ +Installed 3 skills$/m); // the tool prints it, in color when CI is set
         expect(entry(shared("one"))).toEqual(tree(at("src", "one")));
       });
 
