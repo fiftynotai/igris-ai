@@ -231,7 +231,7 @@ describe('listLearnings — the query FR-240 added (G1)', () => {
    * their real per-row values, so a caller can partition a selection into
    * "SOFT delete on reject" and "HARD delete on reject" before firing.
    * WHAT IT DOES NOT PROVE: that `igris_perception_reject` actually forks on
-   * the column — that is `perception/handlers.ts:661-717` and its own tests.
+   * the column — that is `perception/handlers.ts:665-721` and its own tests.
    * The FR-241 CLI suites re-assert the fork end to end.
    */
   it('FR-241 — projects seen_again_count and deleted_at, per row', () => {

@@ -270,7 +270,7 @@ export interface LearningListRow {
   /**
    * FR-241 — how many times the perception dedup layer re-discovered this
    * pattern. It is the DESTRUCTIVENESS DISCRIMINATOR for the triage surface:
-   * `igris_perception_reject` forks on it (`perception/handlers.ts:661-717`,
+   * `igris_perception_reject` forks on it (`perception/handlers.ts:665-721`,
    * FR-116 M3) — `> 0` SOFT-deletes (review_status='rejected' + deleted_at,
    * recoverable), `== 0` HARD-deletes the row and its `learnings_vec` entry.
    * A confirmation dialog cannot state which of those it is about to do without

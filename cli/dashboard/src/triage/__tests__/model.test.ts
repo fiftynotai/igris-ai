@@ -13,7 +13,7 @@
  *
  * WHAT THIS FILE PROVES
  *   - `destructiveness()` partitions a selection into the three tiers by the
- *     real `seen_again_count` fork (`perception/handlers.ts:661-717`).
+ *     real `seen_again_count` fork (`perception/handlers.ts:665-721`).
  *   - a mixed 3-recurring + 2-first-time reject names **2** as permanently
  *     deleted — not 5, not 0.
  *   - the tier-3 sentence is its OWN entry in `lines` and is always last.

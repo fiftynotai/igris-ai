@@ -17,7 +17,7 @@
  * THE THREE TIERS — AND WHY A BLANKET "IRREVERSIBLE" BANNER IS A BUG
  * ─────────────────────────────────────────────────────────────────────────
  * L-140 records reject as a hard delete. That is HALF STALE: FR-116 M3 forked
- * `handlePerceptionReject` (`perception/handlers.ts:661-717`) on
+ * `handlePerceptionReject` (`perception/handlers.ts:665-721`) on
  * `seen_again_count`, and the two branches have completely different outcomes.
  *
  *   TIER 1 — status flip.   dismiss / acted / apply / approve.

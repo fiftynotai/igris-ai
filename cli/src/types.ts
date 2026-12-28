@@ -764,7 +764,7 @@ export interface CognitionInstanceYield {
    * THE DISCRIMINATOR'S SOUNDNESS IS A CLAIM ABOUT THE WHOLE WRITER SET, so the
    * set is enumerated rather than sampled. SIX statements assign
    * `learnings.deleted_at`. Four stamp a timestamp
-   * (`perception/handlers.ts:682`; `subconscious/actions/kinds.ts:631`, `:743`,
+   * (`perception/handlers.ts:686`; `subconscious/actions/kinds.ts:631`, `:743`,
    * `:1079`) and two write it back to NULL (`janitor/undo.ts:243`, `:264`).
    * The two NULL-writers are the only ones that could mint a
    * `rejected AND deleted_at IS NULL` row without an expiry. Each restores

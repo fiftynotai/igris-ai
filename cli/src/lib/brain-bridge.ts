@@ -800,7 +800,7 @@ export interface LearningListRow {
   /**
    * memory-read.ts:195 — FR-241. The destructiveness discriminator:
    * `igris_perception_reject` SOFT-deletes when `> 0` and HARD-deletes when
-   * `== 0` (`perception/handlers.ts:661-717`). `COALESCE`d brain-side, so this
+   * `== 0` (`perception/handlers.ts:665-721`). `COALESCE`d brain-side, so this
    * is never null even on legacy rows.
    */
   seen_again_count: number;

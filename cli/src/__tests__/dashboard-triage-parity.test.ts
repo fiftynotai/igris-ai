@@ -473,7 +473,7 @@ describe("G-EP-2 — recurring reject: the ONE branch that logs, byte-equal on b
 
   it("the rows are the two FR-241-era events, in order, with component='perception'", () => {
     // Two rows since Phase 6b: `writePerceptionEvent` writes
-    // `perception.rejected_pattern_recurring` DIRECTLY (`handlers.ts:690`),
+    // `perception.rejected_pattern_recurring` DIRECTLY (`handlers.ts:694`),
     // then `bus.emit('perception.candidate_rejected')` reaches `monitoring`,
     // which FR-241 6b subscribed. Order is therefore direct-then-bus.
     const names = mcp.events.map((e) => e.event_name);

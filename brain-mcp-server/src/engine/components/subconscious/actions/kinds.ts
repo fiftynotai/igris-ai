@@ -700,7 +700,7 @@ export function applyMergeLearnings(
  *
  * Its source event `perception.rejected_pattern_recurring` never fires in
  * production today (reject is a hard DELETE, so no rejected row survives to
- * recur — perception/handlers.ts:427 gates the emit behind an env var). This
+ * recur — perception/handlers.ts:432 gates the emit behind an env var). This
  * kind is BUILT so the path is ready: when FR-116 ships soft-delete-on-reject
  * and flips the emit, the janitor's tally will start surfacing these suggestions
  * and the operator can apply them here. It takes NO destructive action — it just

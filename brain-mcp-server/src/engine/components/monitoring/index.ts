@@ -73,11 +73,11 @@ const EVENT_COMPONENT_MAP: Record<string, string> = {
   'perception.run_failed': 'perception',
   'perception.run_skipped': 'perception',
   // FR-241 Phase 6b (D2). Both were emitted on the bus by
-  // `perception/handlers.ts` (`:627` approve, `:697`/`:733` reject) and NOBODY
+  // `perception/handlers.ts` (`:631` approve, `:701`/`:737` reject) and NOBODY
   // listened, so the emits went nowhere. Two consequences, both real:
   //
   //   1. `handlePerceptionDashboard`'s `rejected_last_n` counter
-  //      (`perception/handlers.ts:962-971`) reads `event_log WHERE
+  //      (`perception/handlers.ts:980-1004`) reads `event_log WHERE
   //      event_name = 'perception.candidate_rejected'` — rows that were never
   //      written — so it was STRUCTURALLY ZERO from the day it shipped.
   //   2. FR-241's headline AC ("a dashboard mutation is indistinguishable from
@@ -91,7 +91,7 @@ const EVENT_COMPONENT_MAP: Record<string, string> = {
   //
   // DELIBERATELY ABSENT: `perception.rejected_pattern_recurring`. The recurring
   // branch already writes that row DIRECTLY via `writePerceptionEvent`
-  // (`handlers.ts:690`) *and* re-emits it on the bus for the integrity test's
+  // (`handlers.ts:694`) *and* re-emits it on the bus for the integrity test's
   // literal-call-site rule. Listening for it here would write it TWICE.
   'perception.candidate_approved': 'perception',
   'perception.candidate_rejected': 'perception',
