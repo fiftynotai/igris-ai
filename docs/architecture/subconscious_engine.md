@@ -129,6 +129,9 @@ scopes: the extractor (`perception/extractors/llm_via_claude_code.ts`) writes th
 reason onto `llm_status` as `failed:api_error`, `failed:auth_error`,
 `failed:model_unsupported`, `failed:cli_incompatible` and `failed:account_unsupported` — the value the MCP tool result
 and the `perception_extract_cli.ts` summary line print — instead of `failed:unknown`.
+Two more reasons appear only on `perception.run_failed`, written by the hook wrapper when the
+extractor does not run (TD-512): `native_module_load` and `extractor_not_started`
+(`docs/architecture/perception_channel.md`).
 
 ---
 

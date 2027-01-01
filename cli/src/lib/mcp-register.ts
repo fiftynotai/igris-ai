@@ -40,9 +40,10 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, resolve as pathResolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve as pathResolve } from "node:path";
 import * as TOML from "@iarna/toml"; // FR-163: PARSE-ONLY (idempotency + malformed gate); never re-emit.
 import { bundledMcpEntryPath, claudeJsonPath } from "./paths.js";
+import { resolveBrainNode } from "./brain-node.js";
 // FR-169: reuse the FR-164 pure per-harness shaper + canonical type. mcp-shape.ts
 // imports TomlMcpEntry FROM this module, but McpShapeCanonical/McpHarness/
 // buildHarnessMcpEntry live there — importing them back is a type-only + value
@@ -570,6 +571,8 @@ function renderMcpTomlTable(
  * @param opts.entryKey     The server name to upsert (e.g. `"igris-brain"`).
  * @param opts.entry        The Codex entry SHAPE (command/args/env/timeout).
  * @param opts.backup       Single rolling `<path>.igris.bak`. Defaults to true.
+ * @param opts.text         The whole new file text, written instead of a splice
+ *   after the same checks (TD-512, from `withCommand`). `entry` is then not used.
  * @param opts.__renderOverride  TEST-ONLY seam (FR-163 guard tests). When set,
  *   supplies the rendered replacement text instead of `renderMcpTomlTable`,
  *   letting a test inject a deliberately mislocated/divergent splice candidate
@@ -582,6 +585,7 @@ export function mergeTomlConfig(opts: {
   entryKey: string;
   entry: TomlMcpEntry;
   backup?: boolean;
+  text?: string;
   __renderOverride?: (
     tablePrefix: string,
     entryKey: string,
@@ -648,7 +652,7 @@ export function mergeTomlConfig(opts: {
   // --- 4. Idempotency — structural deep-equal (NOT byte-equal) ---------
   // Compare the existing parsed table against a parse of the would-be-new
   // entry text, so key-order/formatting differences never force a rewrite.
-  const replacement = render(tablePrefix, entryKey, entry);
+  const replacement = opts.text ?? render(tablePrefix, entryKey, entry);
   let desiredTable: unknown;
   try {
     const desiredParsed = TOML.parse(replacement);
@@ -679,8 +683,9 @@ export function mergeTomlConfig(opts: {
   const useCrlf = dominantLineEndingIsCrlf(existingText);
   const eol = useCrlf ? "\r\n" : "\n";
   let serialized: string;
-  if (rawBytes === null || existingText.length === 0) {
-    // Fresh / empty file — the rendered table(s) are the whole content.
+  if (opts.text !== undefined || rawBytes === null || existingText.length === 0) {
+    // Whole-file text from the caller, or a fresh / empty file, where the rendered
+    // table(s) are the whole content.
     serialized = replacement;
   } else {
     // Split on the detected EOL so each element is a clean line (no trailing
@@ -1063,8 +1068,8 @@ export function unmergeTomlConfig(opts: {
 // ---------------------------------------------------------------------------
 
 /** The env-free canonical launch spec for igris-brain (L-588: no secrets). */
-function brainCanonical(mcpEntryPath: string): McpShapeCanonical {
-  return { command: "node", args: [mcpEntryPath], env: {} };
+function brainCanonical(mcpEntryPath: string, node: string): McpShapeCanonical {
+  return { command: node, args: [mcpEntryPath], env: {} };
 }
 
 // FR-217: the per-harness MCP config table, the harness ordering, and the
@@ -1102,6 +1107,8 @@ export interface BrainRegisterDeps {
   registerViaToolFn?: typeof registerMcpViaTool;
   /** Override the grant writer (delegate path). */
   writeGrantFn?: typeof writeBrainGrant;
+  /** TD-512: the Node that starts the brain (default: `resolveBrainNode()`). */
+  node?: string;
 }
 
 /**
@@ -1145,7 +1152,7 @@ export function registerBrainAcrossHarnesses(
 ): BrainHarnessResult[] {
   const mcpEntryPath = opts?.mcpEntryPath ?? bundledMcpEntryPath();
   const harnesses = opts?.harnesses ?? harnessIds();
-  const canonical = brainCanonical(mcpEntryPath);
+  const canonical = brainCanonical(mcpEntryPath, deps?.node ?? resolveBrainNode(mcpEntryPath).node);
   // FR-212b: resolve the engine ONCE. Default `custom` (prod-unchanged); only
   // IGRIS_MCP_ENGINE=delegate (or an explicit deps.engine override) opts in.
   const engine = deps?.engine ?? resolveMcpEngine();
@@ -1190,7 +1197,7 @@ export function registerBrainAcrossHarnesses(
       continue;
     }
 
-    // --- CUSTOM ENGINE (default) — UNCHANGED from FR-169 ------------------
+    // --- CUSTOM ENGINE (default) ---------------------------------------------
     // Also the antigravity ENTRY path under the delegate engine (carve-out above).
     const customResult = registerOneViaCustomMerger(
       harness,
@@ -1217,14 +1224,93 @@ export function registerBrainAcrossHarnesses(
   return results;
 }
 
+/** The `igris-brain` entry of a harness config with its argv, and the file's text; null when absent. */
+function readBrainEntry(
+  targetPath: string,
+  mapKey: string,
+  isToml: boolean,
+): { entry: Record<string, unknown>; argv: unknown[]; text: string } | null {
+  try {
+    const text = readFileSync(targetPath, "utf-8");
+    const root: unknown = isToml ? TOML.parse(text) : JSON.parse(text);
+    const map = isPlainObject(root) ? root[mapKey] : undefined;
+    const entry = isPlainObject(map) ? map[MCP_KEY] : undefined;
+    if (!isPlainObject(entry)) return null;
+    // OpenCode holds the command and its arguments in one array.
+    const argv: unknown[] = Array.isArray(entry.command)
+      ? entry.command
+      : [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])];
+    return { entry, argv, text };
+  } catch {
+    return null;
+  }
+}
+
+/** TD-512: is `command` a Node, by its name? */
+export function isNodeCommand(command: unknown): boolean {
+  return /^node(js)?(\.exe)?$/.test(basename(String(command)));
+}
+
+/**
+ * TD-512: can `argv` start the brain at `bundle` with another Node as `argv[0]`?
+ * `wrapped`: the bundle is there, but behind another program (`env`, `bun run`).
+ */
+export function startsBundle(argv: unknown[], bundle: string): "yes" | "no" | "wrapped" {
+  const at = argv.findIndex((a, i) => i > 0 && typeof a === "string" && samePath(a, bundle));
+  if (at === -1) return "no";
+  return at === 1 || isNodeCommand(argv[0]) ? "yes" : "wrapped";
+}
+
+/**
+ * TD-512: the existing `igris-brain` entry with only its command changed, and for
+ * TOML the whole file's text with only that value changed. null: no entry, or one of
+ * another bundle; the caller writes the whole entry. `by-hand`: an entry of this
+ * bundle whose command cannot be changed in place; the caller must not write.
+ */
+function withCommand(
+  targetPath: string,
+  cfg: { mapKey: string; isToml: boolean },
+  command: string,
+  bundle: string,
+): { entry: Record<string, unknown>; text?: string } | "by-hand" | null {
+  const old = readBrainEntry(targetPath, cfg.mapKey, cfg.isToml);
+  const starts = old === null ? "no" : startsBundle(old.argv, bundle);
+  if (old === null || starts === "no") return null;
+  if (starts === "wrapped") return "by-hand";
+  const entry = {
+    ...old.entry,
+    command: Array.isArray(old.entry.command) ? [command, ...old.argv.slice(1)] : command,
+  };
+  if (!cfg.isToml) return { entry };
+
+  const was = old.argv[0];
+  if (was === command) return { entry, text: old.text };
+  if (typeof was !== "string") return "by-hand";
+  // Try each place that spells the old value. The parsed file decides which one is
+  // the command: nothing but this entry's command may differ.
+  const want = TOML.parse(old.text);
+  (want[cfg.mapKey] as Record<string, unknown>)[MCP_KEY] = entry;
+  for (const from of [JSON.stringify(was), `'${was}'`, `'''${was}'''`]) {
+    for (let at = old.text.indexOf(from); at !== -1; at = old.text.indexOf(from, at + 1)) {
+      const text = old.text.slice(0, at) + JSON.stringify(command) + old.text.slice(at + from.length);
+      try {
+        if (entryDeepEquals(TOML.parse(text), want)) return { entry, text };
+      } catch {
+        /* not TOML any more: another place */
+      }
+    }
+  }
+  return "by-hand";
+}
+
 /**
  * FR-169 custom-engine per-harness registration, extracted (FR-212d) so the
  * antigravity carve-out under the delegate engine can reuse the EXACT proven
  * merger path. Benign-creates the parent dir, shapes the canonical via
  * `buildHarnessMcpEntry`, and dispatches to `mergeTomlConfig` (codex) or
  * `mergeJsonConfig` (the rest). NEVER throws (folds every failure into a
- * per-harness `failed` result). Byte-identical to the FR-169 inline body — the
- * 30-case suite asserting the custom path is unaffected.
+ * per-harness `failed` result). An entry that already starts this bundle keeps its
+ * other keys (TD-512, `withCommand`).
  */
 function registerOneViaCustomMerger(
   harness: McpHarness,
@@ -1255,12 +1341,28 @@ function registerOneViaCustomMerger(
   // FR-217 M2: the emitter SHAPE is selected via the descriptor's entry_shape
   // (antigravity → the shape named `gemini`; others identity). The
   // buildHarnessMcpEntry switch is KEPT intact (intrinsic emitter); only the selection reads the descriptor.
-  const { entry } = buildHarnessMcpEntry(
+  const { entry: canonicalEntry } = buildHarnessMcpEntry(
     canonical,
     mcpFacts(harness).entryShape,
     undefined,
     undefined,
   );
+  // The keys of an existing entry win over the canonical ones.
+  const kept = withCommand(targetPath, cfg, canonical.command, mcpEntryPath);
+  if (kept === "by-hand") {
+    return {
+      harness,
+      result: {
+        outcome: "failed",
+        claudeJsonPath: targetPath,
+        mcpEntryPath,
+        error:
+          `the command of igris-brain in ${targetPath} cannot be changed in place, so the file was left as it is; ` +
+          `edit that entry by hand to start ${mcpEntryPath} with ${canonical.command}`,
+      },
+    };
+  }
+  const entry = kept === null ? canonicalEntry : { ...canonicalEntry, ...kept.entry };
 
   const result = cfg.isToml
     ? mergeTomlConfig({
@@ -1269,6 +1371,7 @@ function registerOneViaCustomMerger(
         entryKey: MCP_KEY,
         entry: entry as TomlMcpEntry,
         backup: true,
+        text: kept?.text,
       })
     : mergeJsonConfig({
         targetPath,
@@ -1579,7 +1682,7 @@ export function registerMcpInClaudeJson(opts?: {
 export interface McpInspectResult {
   /** True when `mcpServers["igris-brain"]` is present and well-formed. */
   registered: boolean;
-  /** True when the registered entry's args[0] path exists on disk. */
+  /** True when the registered entry's bundle (`bundleArg`) exists on disk. */
   pathExists: boolean;
   /** The registered entry's resolved path, or null when not registered. */
   entryPath: string | null;
@@ -1617,9 +1720,7 @@ export function inspectMcpRegistration(opts?: {
   const entry = servers[MCP_KEY];
   if (!isPlainObject(entry)) return notRegistered;
 
-  const args = entry.args;
-  const entryPath =
-    Array.isArray(args) && typeof args[0] === "string" ? args[0] : null;
+  const entryPath = bundleArg(entry.args);
   if (entryPath === null) {
     // Registered but malformed (no resolvable path) — treat as registered
     // with a missing path so doctor flags it.
@@ -1631,6 +1732,31 @@ export function inspectMcpRegistration(opts?: {
     pathExists: existsSync(entryPath),
     entryPath,
   };
+}
+
+/** The brain's start command in one harness config (TD-512). */
+export interface BrainLaunch {
+  command: string;
+  /** The brain bundle (`bundleArg`). */
+  entryPath: string;
+}
+
+/**
+ * Which argument is the brain bundle: the running CLI's own bundle when it is among
+ * them, else the first absolute path (Node flags can come before it), else the first.
+ */
+function bundleArg(args: unknown): string | null {
+  const list = Array.isArray(args) ? args.filter((a): a is string => typeof a === "string") : [];
+  const own = bundledMcpEntryPath();
+  return list.find((a) => samePath(a, own)) ?? list.find((a) => isAbsolute(a)) ?? list[0] ?? null;
+}
+
+/** Read one harness's `igris-brain` start command; null when absent or unreadable. */
+export function readBrainLaunch(harness: McpHarness): BrainLaunch | null {
+  const { configPath, format, mapKey } = mcpFacts(harness);
+  const [command, ...args] = readBrainEntry(configPath, mapKey, format === "toml")?.argv ?? [];
+  const entryPath = bundleArg(args);
+  return typeof command === "string" && entryPath !== null ? { command, entryPath } : null;
 }
 
 /** What `igris install` step 11 should do with the `~/.claude.json` entry (TD-455). */

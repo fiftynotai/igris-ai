@@ -61,6 +61,7 @@ import {
 } from './stdio-lifecycle.js';
 import { readServerVersion, UNKNOWN_SERVER_VERSION } from './server-version.js';
 import { shutdownEmbedChild } from './utils/embed-child-client.js';
+import { describeNativeLoadError } from './native-module.js';
 
 /** Timestamp when this server process started, used for uptime calculation. */
 const SERVER_START_TIME = Date.now();
@@ -1489,18 +1490,45 @@ async function runHttp(config: ServerConfig): Promise<void> {
 
 const config = parseConfig();
 
+/** How long a stdio client gets to send the request that carries the error back (TD-512). */
+const ERROR_ANSWER_WAIT_MS = 5_000;
+
+/** Answer the client's first request with `message`, then exit 1. Without a request, exit after the wait. */
+function answerFirstRequestAndExit(message: string): void {
+  const exit = (): void => process.exit(1);
+  setTimeout(exit, ERROR_ANSWER_WAIT_MS);
+  process.stdin.on('error', exit);
+  let pending = '';
+  process.stdin.setEncoding('utf8').on('data', (chunk: string) => {
+    const lines = (pending + chunk).split('\n');
+    pending = lines.pop() ?? '';
+    for (const line of lines) {
+      let id: unknown;
+      try {
+        id = (JSON.parse(line) as { id?: unknown } | null)?.id;
+      } catch {
+        continue;
+      }
+      if (typeof id !== 'string' && typeof id !== 'number') continue;
+      process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message } })}\n`, exit);
+      return;
+    }
+  });
+}
+
+/** Report a startup failure and exit 1: one line for a native module that does not load, else the whole error. */
+function failStartup(error: unknown): void {
+  const line = describeNativeLoadError(error, process.execPath);
+  if (line === null) console.error('Fatal error:', error);
+  else console.error(`[brain] ${line}`);
+  if (_engine) _engine.shutdown();
+  else closeDb();
+  if (line !== null && config.mode === 'stdio') answerFirstRequestAndExit(line);
+  else process.exit(1);
+}
+
 if (config.mode === 'http') {
-  runHttp(config).catch((error) => {
-    console.error('Fatal error:', error);
-    if (_engine) _engine.shutdown();
-    else closeDb();
-    process.exit(1);
-  });
+  runHttp(config).catch(failStartup);
 } else {
-  runStdio().catch((error) => {
-    console.error('Fatal error:', error);
-    if (_engine) _engine.shutdown();
-    else closeDb();
-    process.exit(1);
-  });
+  runStdio().catch(failStartup);
 }

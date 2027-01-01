@@ -24,6 +24,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stableNodePath } from "../lib/brain-node.js";
 
 let workDir: string;
 let brainRoot: string;
@@ -272,7 +273,7 @@ describe("init — fresh install via --from-source", () => {
     expect(antigravity.mcpServers["igris-brain"]).toBeDefined();
     expect(antigravity.mcpServers["igris-brain"].args[0]).toBe(bundled);
     expect(antigravity.mcpServers["igris-brain"]).toEqual({
-      command: "node",
+      command: stableNodePath(process.execPath),
       args: [bundled],
       env: {},
     });
@@ -292,7 +293,7 @@ describe("init — secret-file perms hardening (TD-220)", () => {
     expect(statSync(configJsonPath()).mode & 0o777).toBe(0o600);
   });
 
-  it("T7: pre-existing config.json at 644 is tightened to 600 on --upgrade AND preserved byte-for-byte", async () => {
+  it("T7: pre-existing config.json at 644 is tightened to 600 on --upgrade AND its keys are preserved", async () => {
     const { runInit } = await import("../verbs/init.js");
     const { configJsonPath } = await import("../lib/paths.js");
     // Fresh init, then loosen config.json to 644 with deterministic bytes.
@@ -360,7 +361,7 @@ describe("init — secret-file perms hardening (TD-220)", () => {
 });
 
 describe("init — --upgrade preservation (CRITICAL gate for M1.10)", () => {
-  it("preserves knowledge.db, USER.md, config.json byte-for-byte across upgrade", async () => {
+  it("preserves knowledge.db and USER.md byte-for-byte, and the keys of config.json, across upgrade", async () => {
     const { runInit } = await import("../verbs/init.js");
     // First, do a fresh init to set up brain.
     expect(await runInit({ fromSource: sourceRepo })).toBe(0);

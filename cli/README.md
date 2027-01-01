@@ -189,6 +189,7 @@ drift class:
 | `channel-mismatch` | Per-project `cli_version` ahead of current CLI (M5) |
 | `bridge-missing` | CLI on PATH lacks configured bridge (M5) |
 | `mcp-unregistered` | `~/.claude.json` lacks the igris-brain MCP entry (TD-168) |
+| `brain-node-mismatch` | A harness starts the brain with a Node that is missing, cannot be run or has another ABI than the brain's `better-sqlite3`, or with plain `node` while a `node` on PATH has another ABI (TD-512) |
 | `secret-perms` | An Igris-written secret file or harness config is group/world-readable or git-tracked (TD-220) |
 
 FR-212d retired the `not-installed` class — `igris install` is register-only
@@ -212,7 +213,9 @@ also drives the exit code; no class is discounted blindly). It repairs
 core); `git-hooks-missing` per project by `installGitHooks()`;
 `hooks-missing`/`hooks-stale` by re-merging the GLOBAL Igris hooks
 (`mergeGlobalCanonicalHooks` — a single brain-level action, no per-project
-re-install); `mcp-unregistered` by re-registering the brain MCP;
+re-install); `mcp-unregistered` and `brain-node-mismatch` by re-registering the brain MCP
+with a Node that loads it, recorded as `brain_node` in `config.json` (an entry whose
+bundle exists keeps that bundle);
 `bridge-missing` by recording `cli_targets.<id>` in `config.json` plus that
 same MCP backfill (BR-103 — before, it invoked `init --upgrade`, which
 replaced `~/.igris/core/` wholesale from the release channel and never wrote

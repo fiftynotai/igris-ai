@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stableNodePath } from "../lib/brain-node.js";
 
 let workDir: string;
 let brainRoot: string;
@@ -102,7 +103,7 @@ describe("init — registers igris-brain MCP in ~/.claude.json (TD-168)", () => 
     const entry = data.mcpServers["igris-brain"];
     expect(entry).toBeDefined();
     expect(entry.type).toBe("stdio");
-    expect(entry.command).toBe("node");
+    expect(entry.command).toBe(stableNodePath(process.execPath)); // TD-512
     expect(entry.args[0].endsWith(join("brain-mcp-server", "dist", "index.js"))).toBe(
       true,
     );

@@ -18,7 +18,8 @@ session_end / pre_compact hook
          -> 60s min-window guard
          -> resolve transcript_path from stdin JSON
          -> resolve brain-mcp-server location (env or ~/.igris/config.json)
-         -> npx tsx scripts/perception_extract_cli.ts
+         -> choose a Node that loads better-sqlite3
+         -> node --import tsx scripts/perception_extract_cli.ts
               -> open brain DB
               -> resolve perception config (3-layer chain)
               -> select LLM extractor (probe claude CLI)
@@ -119,7 +120,8 @@ detached child
   | locate transcript via stdin JSON
   | resolve brain MCP (env IGRIS_BRAIN_MCP_DIR | source_repo from ~/.igris/config.json)
   | log to ~/.igris/projects/<slug>/session/perception_extract.log (rotated at 1MB)
-  | invoke npx tsx scripts/perception_extract_cli.ts
+  | choose a Node: brain_node from ~/.igris/config.json, then each node on PATH
+  | invoke node --import tsx scripts/perception_extract_cli.ts
   v
 CLI (TS via tsx)
   | parse args, open brain DB, pre-flight learnings table check
@@ -230,6 +232,15 @@ no-op (returns `updated: false`).
 Bus events:
 
 - `perception.run_complete` — per-extraction summary (counts, llm_status, source)
+- `perception.run_failed` — a failed run (reason, detail). The hook wrapper writes
+  this row itself when the extractor CLI cannot (TD-512): `native_module_load` when
+  no Node loads `better-sqlite3`; `extractor_not_started` when there is no Node, the
+  configured brain folder is missing, or the CLI exits with a nonzero code before
+  `run_started`; `unknown` when the CLI exits with a nonzero code after `run_started`
+  and no result. It writes none when `cognition.perception.enabled` is `false`, or
+  when no brain folder is configured: `IGRIS_BRAIN_MCP_DIR` is unset, and
+  `config.json` is unreadable or has no `source_repo`. Then the reason is only in
+  `perception_extract.log`
 - `perception.candidate_approved` — per-approval (learning_id)
 - `perception.candidate_rejected` — per-rejection (learning_id, title, reason)
 

@@ -180,6 +180,19 @@ igris doctor
 If `igris doctor` reports `mcp-unregistered`, run `igris doctor --fix` to
 register it, then restart Claude Code.
 
+### After you change Node
+
+The brain uses a native module, `better-sqlite3`, that works only with the Node ABI
+it was built for. `igris init` registers the brain with the absolute path of a Node
+that loads the module and records it as `brain_node` in `~/.igris/config.json`. If
+that Node is gone, cannot be run or has another ABI, `igris doctor` reports
+`brain-node-mismatch`.
+Run `igris doctor --fix`, then restart your harness. It keeps a brain that you
+registered with `--dev`; `igris init --upgrade` without `--dev` does not.
+
+If the Node on your PATH cannot load the module, each `igris` command that does work
+prints one line that names both ABIs, the folder and the fix.
+
 **What `--fix` does and does not do (BR-103).** It runs every repair in
 dependency order, each isolated, and prints a per-fix outcome table
 (`| class | target | action | outcome | now |`; `now` is a live re-probe and
@@ -268,7 +281,8 @@ already points at an existing bundle — even when run from a scratch build or
 `npx tsx cli/src/index.ts` (TD-455). It registers only when the entry is
 absent or its bundle path no longer exists (backup at
 `~/.claude.json.igris.bak`, old → new reported); otherwise it prints
-`igris-brain MCP kept -> <existing>` and leaves the file byte-identical.
+`igris-brain MCP kept -> <existing>` and leaves the file byte-identical. If the
+registered command cannot start the brain, it prints one line that says so (TD-512).
 Re-pointing is `igris init --upgrade` (`--dev` for a clone).
 
 ### Sandboxing the brain — the env seams

@@ -19,7 +19,8 @@
  * --upgrade preservation contract (Risk #5 critical):
  *   - knowledge.db                           — preserved byte-for-byte
  *   - USER.md (if it exists pre-upgrade)     — preserved byte-for-byte
- *   - config.json (if it exists pre-upgrade) — preserved byte-for-byte
+ *   - config.json (if it exists pre-upgrade) — user values preserved; only
+ *     `onboarding.completed` and `brain_node` are written
  *
  * --dry-run: every would-be side effect routes through DryRunCollector;
  * zero filesystem writes; zero network calls beyond the channel HEAD.
@@ -83,11 +84,12 @@ import {
   codexConfigTomlPath,
   configJsonPath,
   installSourcePath,
+  loadoutOverlayPath,
   opencodeConfigPath,
   secretsEnvPath,
   userMdPath,
 } from "../lib/paths.js";
-import { registerBrainAcrossHarnesses } from "../lib/mcp-register.js";
+import { registerAndPinBrain } from "../lib/brain-pin.js";
 import { applyPersona } from "../lib/persona.js";
 import { linkAntigravitySkills } from "../lib/antigravity-skills.js";
 import { installAntigravityHooks } from "../lib/antigravity-hooks.js";
@@ -714,8 +716,8 @@ export async function runInit(opts: InitOptions): Promise<number> {
     // an ADDITIVE, sibling-preserving system write (setOnboardingComplete
     // spreads the existing config and never touches a user-authored value). So
     // `--upgrade` preserves user config DATA, but is NOT a raw byte-for-byte
-    // no-op on config.json — the additive onboarding lifecycle key is the one
-    // permitted delta. The init.bats upgrade test asserts exactly that.
+    // no-op on config.json: this key and `brain_node` (step 13, TD-512) are the
+    // permitted deltas. The init.bats upgrade test asserts exactly that.
     if (opts.upgrade === true) {
       setOnboardingComplete();
       debug("onboarding.completed stamped (upgrade — returning user)");
@@ -809,6 +811,8 @@ export async function runInit(opts: InitOptions): Promise<number> {
   // hand-listed subset — via the proven FR-162/163 mergers. The SAME accessor
   // `registerBrainAcrossHarnesses` defaults to, and its doc comment says so in
   // the same words, so the two cannot drift into naming different sets.
+  // TD-512: `registerAndPinBrain` writes one Node path into all of them, into
+  // `brain_node` of config.json and into the personal manifest's brain block.
   // Non-fatal (mirrors step 9b): a per-harness
   // failure WARNs and lets init complete with exit 0 — NEVER returns non-zero.
   //
@@ -829,6 +833,10 @@ export async function runInit(opts: InitOptions): Promise<number> {
       antigravityMcpConfigPath(),
       "register igris-brain MCP (Antigravity)",
     );
+    dry.wouldWriteFile(configJson, "record brain_node (the Node that starts the brain)");
+    if (existsSync(loadoutOverlayPath())) {
+      dry.wouldWriteFile(loadoutOverlayPath(), "set the same Node in its igris-brain block, if it has one");
+    }
     // FR-179 Phase C: the antigravity skills parent symlink (R2). Only when
     // antigravity is an effective bridge target (matches the live gate below).
     if (bridgeTargets.has("antigravity")) {
@@ -869,16 +877,13 @@ export async function runInit(opts: InitOptions): Promise<number> {
     // `add-mcp`), but the install/init/doctor brain-wiring keeps the proven
     // in-process path (the same posture as `registerMcpInClaudeJson`). Antigravity
     // is custom either way (FR-179 config-path).
-    const results = registerBrainAcrossHarnesses(
-      devMcpPath !== undefined ? { mcpEntryPath: devMcpPath } : undefined,
-      { engine: "custom" },
-    );
+    const results = registerAndPinBrain(devMcpPath);
     let anyWired = false;
     for (const { harness, result } of results) {
       if (result.outcome === "failed") {
         warn(`MCP registration skipped for ${harness}: ${result.error}`);
         warn(
-          `  Manual fix: add an "igris-brain" entry to ${result.claudeJsonPath}`,
+          `  Manual fix: add or edit the "igris-brain" entry in ${result.claudeJsonPath}`,
         );
         warn(`  pointing at: ${result.mcpEntryPath}`);
       } else if (result.outcome === "unchanged") {

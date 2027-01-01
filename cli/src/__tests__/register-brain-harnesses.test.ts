@@ -37,6 +37,7 @@ import {
   type BrainHarnessResult,
   type McpHarness,
 } from "../lib/mcp-register.js";
+import { stableNodePath } from "../lib/brain-node.js";
 import { bundledMcpEntryPath } from "../lib/paths.js";
 import { fenceHome, type HomeFence } from "./home-fence.js";
 
@@ -57,6 +58,9 @@ function registerBrainAcrossHarnesses(
 }
 
 let workDir: string;
+/** TD-512: with no `brain_node` recorded, registration writes this process's own Node. */
+const NODE = stableNodePath(process.execPath);
+
 /** A fixed override MCP entry path used by most tests. */
 const MCP_PATH = "/fake/bundled/brain-mcp-server/dist/index.js";
 
@@ -124,7 +128,7 @@ describe("registerBrainAcrossHarnesses — all 5 wired (scenario 1)", () => {
     const claude = getMap(readJson(configPaths.claude), "mcpServers");
     expect(claude["igris-brain"]).toEqual({
       type: "stdio",
-      command: "node",
+      command: NODE,
       args: [MCP_PATH],
       env: {},
     });
@@ -136,7 +140,7 @@ describe("registerBrainAcrossHarnesses — all 5 wired (scenario 1)", () => {
       "mcpServers",
     );
     expect(antigravity["igris-brain"]).toEqual({
-      command: "node",
+      command: NODE,
       args: [MCP_PATH],
       env: {},
     });
@@ -145,7 +149,7 @@ describe("registerBrainAcrossHarnesses — all 5 wired (scenario 1)", () => {
     const opencode = getMap(readJson(configPaths.opencode), "mcp");
     expect(opencode["igris-brain"]).toEqual({
       type: "local",
-      command: ["node", MCP_PATH],
+      command: [NODE, MCP_PATH],
       enabled: true,
       environment: {},
     });
@@ -154,7 +158,7 @@ describe("registerBrainAcrossHarnesses — all 5 wired (scenario 1)", () => {
     const codex = TOML.parse(readFileSync(configPaths.codex, "utf-8"));
     const codexMap = codex.mcp_servers as Record<string, unknown>;
     expect(codexMap["igris-brain"]).toEqual({
-      command: "node",
+      command: NODE,
       args: [MCP_PATH],
     });
 
@@ -163,7 +167,7 @@ describe("registerBrainAcrossHarnesses — all 5 wired (scenario 1)", () => {
     const cursor = getMap(readJson(configPaths.cursor), "mcpServers");
     expect(cursor["igris-brain"]).toEqual({
       type: "stdio",
-      command: "node",
+      command: NODE,
       args: [MCP_PATH],
       env: {},
     });
@@ -226,7 +230,7 @@ describe("registerBrainAcrossHarnesses — path is bundledMcpEntryPath() (scenar
     const codexEntry = (codex.mcp_servers as Record<string, unknown>)[
       "igris-brain"
     ] as { command: string; args: string[] };
-    expect(codexEntry.command).toBe("node");
+    expect(codexEntry.command).toBe(NODE);
     expect(codexEntry.args[0]).toBe(expected);
 
     // The per-harness result also reports the resolved path.
@@ -440,7 +444,7 @@ describe("registerMcpInClaudeJson — back-compat shim (scenario 8)", () => {
     const data = readJson(claudeJson);
     expect(getMap(data, "mcpServers")["igris-brain"]).toEqual({
       type: "stdio",
-      command: "node",
+      command: NODE,
       args: [MCP_PATH],
       env: {},
     });

@@ -279,7 +279,38 @@ build_context() {
       ;;
   esac
 
+  # TD-512: once per session, not on clear or compact. Not for opencode: its bridge
+  # discards this output.
+  case "$source" in
+    startup | resume)
+      local cli_warning
+      cli_warning=$(cli_node_warning) || cli_warning=""
+      [ -z "$cli_warning" ] || context="${context}\n${cli_warning}"
+      ;;
+  esac
+
   echo "$context"
+}
+
+# ---------------------------------------------------------------------------
+# TD-512: one line when the `node` on PATH, which runs `igris`, has another ABI
+# than the CLI's better-sqlite3. The hooks discard the CLI's own message.
+# ---------------------------------------------------------------------------
+cli_node_warning() {
+  [ -n "$_IGRIS_HOOK_DIR" ] && [ -f "$_IGRIS_HOOK_DIR/_node.sh" ] || return 0
+  # shellcheck source=/dev/null
+  . "$_IGRIS_HOOK_DIR/_node.sh"
+  local igris_bin node_bin verdict
+  igris_bin=$(command -v igris) || return 0
+  node_bin=$(command -v node) || return 0
+  verdict=$(igris_node_check "$node_bin" "$igris_bin")
+  case "$verdict" in
+    "mismatch "*)
+      # shellcheck disable=SC2086 # "mismatch <module ABI> <node ABI>"
+      set -- $verdict
+      echo "[IGRIS WARNING] The igris CLI cannot open the brain in this session: better-sqlite3 was built for Node ABI $2, but $node_bin has ABI $3. Tell the user. \`igris doctor\` prints the fix."
+      ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------

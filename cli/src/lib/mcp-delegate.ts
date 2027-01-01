@@ -42,11 +42,13 @@
  * README):
  *   - `add-mcp "<command> <arg…>" -g -a <agent...> -n <name> --env KEY=${VAR}`
  *     registers a LOCAL stdio server. `<target>` is the FULL launch command as
- *     ONE positional (for the brain: `"node <abs-entry>"`) — NOT a bare command
+ *     ONE positional (`"node <abs-entry>"`) — NOT a bare command
  *     with the args on `--args`. A BARE-WORD target (`node`) is treated as an
  *     npm PACKAGE NAME and npx-wrapped (`{command:"npx",args:["-y","node",…]}`);
  *     the joined positional makes add-mcp write the LITERAL `{command,args}`
- *     shape (FR-212d fix — `--args` is NO LONGER used). `-a` is REPEATABLE (one
+ *     shape (FR-212d fix). A command that is a PATH is the exception: add-mcp
+ *     takes the whole positional as that path, so its args go on `--args`
+ *     (TD-512; the brain's command is an absolute Node path). `-a` is REPEATABLE (one
  *     flag per agent), `-g` = user-level, `-n` = server name, `-y` skips prompts.
  *   - the Igris harness agent ids are EXACTLY `claude-code codex opencode
  *     antigravity cursor` (live `list-agents` — same ids as the skills CLI).
@@ -233,19 +235,21 @@ export interface McpRegisterSpec {
  * (2026-06-26):
  *   - `add-mcp node ... --args <e>`        → `{"command":"npx","args":["-y","node",<e>]}` ❌
  *   - `add-mcp "node <e>" ...`             → `{"command":"node","args":[<e>]}`           ✅
- * add-mcp flips to a LITERAL command (no npx-wrap) when the target's FIRST token
- * looks like a path OR is followed by space-separated launch args in the same
- * positional. The joined `"<command> <arg…>"` positional is the operator-verified
- * correct form. `--args` is NO LONGER used (it only feeds the npx-wrapped path).
+ * For a bare-word command the joined `"<command> <arg…>"` positional is the
+ * operator-verified correct form.
+ *
+ * PATH COMMAND (TD-512): a target that starts like a path is never split. Joined,
+ * `"/x/node <e>"` became the command `"/x/node <e>"` with no args, which cannot
+ * start. So a path command is the whole positional, and each arg is one `--args`
+ * (live-verified on add-mcp@1.11.0, 2027-01-01, also with spaces and `-p`).
  *
  * SPACE HAZARD (constraint: never silently corrupt): add-mcp tokenizes the
  * positional on WHITESPACE and has NO intra-positional quoting grammar — a
  * space-bearing command or arg WOULD split into multiple args (live-verified:
- * `"node /p with space/x.js"` → `args:["/p","with","space/x.js"]`). The brain's
- * entry path is space-free (L-588 / bundledMcpEntryPath), but rather than emit a
- * silently-corrupting argv we THROW a clear error if any token contains
- * whitespace. (A future space-bearing server must use the custom engine until
- * add-mcp grows a quoting grammar.)
+ * `"node /p with space/x.js"` → `args:["/p","with","space/x.js"]`). Rather than
+ * emit a silently-corrupting argv we THROW a clear error if any token of a
+ * bare-word command contains whitespace. (Such a server must use the custom
+ * engine or a path command.)
  *
  * SECRET HYGIENE (constraint #1): each env VALUE is emitted VERBATIM as the
  * canonical `${VAR}` indirection ref inside a `KEY=${VAR}` token — never a
@@ -269,11 +273,11 @@ export function buildMcpAddArgv(spec: McpRegisterSpec): string[] {
       ? spec.harnesses
       : mcpAgentIds();
   const args = spec.args ?? [];
-  // SPACE HAZARD guard (see header): add-mcp splits the positional on whitespace
-  // with no quoting grammar, so any token with internal whitespace would be torn
-  // into multiple args. Refuse to emit a corrupting argv (the brain is space-free
-  // so this never trips in prod — it is a hard guard against a future caller).
-  for (const token of [command, ...args]) {
+  const isPath = /^(\/|~\/|\.{1,2}\/|[A-Za-z]:[\\/])/.test(command); // add-mcp's own rule
+  // SPACE HAZARD guard (see header): add-mcp splits a bare-word positional on
+  // whitespace with no quoting grammar, so any token with internal whitespace
+  // would be torn into multiple args. Refuse to emit a corrupting argv.
+  for (const token of isPath ? [] : [command, ...args]) {
     if (/\s/.test(token)) {
       throw new Error(
         `mcp-delegate: add-mcp cannot represent a whitespace-bearing command/arg ` +
@@ -286,9 +290,10 @@ export function buildMcpAddArgv(spec: McpRegisterSpec): string[] {
   // FR-212d: the FULL launch command is ONE positional `<target>` — `"node
   // <abs-entry>"` — so add-mcp writes the LITERAL `{command, args}` shape, NOT
   // the npx-wrapped `{command:"npx",args:["-y",<command>,…]}` it produces for a
-  // bare package-name target. `--args` is intentionally NOT used.
-  const target = [command, ...args].join(" ");
-  const argv = [target];
+  // bare package-name target. A path command keeps its args apart (see header).
+  const argv = isPath
+    ? [command, ...args.flatMap((a) => ["--args", a])]
+    : [[command, ...args].join(" ")];
   if (spec.global !== false) {
     argv.push("-g");
   }

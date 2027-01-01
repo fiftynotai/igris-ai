@@ -40,6 +40,7 @@ import {
   inspectMcpRegistration,
   __testing__,
 } from "../lib/mcp-register.js";
+import { stableNodePath } from "../lib/brain-node.js";
 import { bundledMcpEntryPath } from "../lib/paths.js";
 import type { McpToolResult } from "../lib/mcp-delegate.js";
 import type { GrantResult } from "../lib/mcp-grant.js";
@@ -89,7 +90,7 @@ describe("registerMcpInClaudeJson — fresh / missing file", () => {
     const servers = data.mcpServers as Record<string, unknown>;
     const entry = servers[MCP_KEY] as Record<string, unknown>;
     expect(entry.type).toBe("stdio");
-    expect(entry.command).toBe("node");
+    expect(entry.command).toBe(stableNodePath(process.execPath)); // TD-512
     expect(entry.args).toEqual([MCP_PATH]);
     expect(entry.env).toEqual({});
   });
@@ -1574,7 +1575,7 @@ describe("registerBrainAcrossHarnesses — DELEGATE engine (FR-212b)", () => {
     // Igris owns the spec: the brain command/args are passed through.
     const firstSpec = registerSpy.mock.calls[0][0];
     expect(firstSpec.name).toBe("igris-brain");
-    expect(firstSpec.command).toBe("node");
+    expect(firstSpec.command).toBe(stableNodePath(process.execPath)); // TD-512
     expect(firstSpec.args).toEqual(["/abs/brain/index.js"]);
     // The result is tagged delegate + carries the grant outcome.
     expect(results.every((r) => r.engine === "delegate")).toBe(true);
@@ -1699,7 +1700,7 @@ describe("registerBrainAcrossHarnesses — DELEGATE engine (FR-212b)", () => {
     expect(existsSync(agyConfig)).toBe(true);
     const written = JSON.parse(readFileSync(agyConfig, "utf-8"));
     expect(written.mcpServers["igris-brain"]).toEqual({
-      command: "node",
+      command: stableNodePath(process.execPath),
       args: ["/abs/brain/index.js"],
       env: {},
     });

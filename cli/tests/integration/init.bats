@@ -56,7 +56,7 @@ stage_source_repo() {
   [[ "$output" == *"--upgrade"* ]]
 }
 
-@test "init --upgrade preserves USER.md byte-for-byte and config.json user-data (additive onboarding stamp only)" {
+@test "init --upgrade preserves USER.md byte-for-byte and config.json user-data" {
   run $CLI_BIN init --from-source "$SOURCE_REPO"
   [ "$status" -eq 0 ]
 
@@ -65,7 +65,7 @@ stage_source_repo() {
   USER_BEFORE_SHA=$(shasum -a 256 "$IGRIS_BRAIN_DIR/USER.md" | awk '{print $1}')
 
   # config.json user-data fingerprint = the config's semantic VALUES with the
-  # FR-235 onboarding lifecycle key removed. This isolates "did any user-authored
+  # FR-235 onboarding lifecycle key and `brain_node` removed. This isolates "did any user-authored
   # config value change" from (a) the intentional additive onboarding stamp and
   # (b) the value-preserving reserialization the stamp's rewrite performs (e.g.
   # JS JSON.stringify collapsing 1.0 -> 1). Numbers are coerced to float and keys
@@ -81,6 +81,7 @@ def norm(x):
     return x
 d = json.load(open(sys.argv[1]))
 d.pop("onboarding", None)
+d.pop("brain_node", None)  # TD-512: registration records it
 print(hashlib.sha256(json.dumps(norm(d), sort_keys=True).encode()).hexdigest())
 PY
   }
@@ -97,7 +98,7 @@ PY
   [ "$USER_BEFORE_SHA" = "$USER_AFTER_SHA" ]
 
   # config.json: no user-authored value changed (fingerprint minus onboarding
-  # is identical) — the ONLY permitted delta is the additive onboarding stamp.
+  # and brain_node is identical) — those two are the only permitted deltas.
   CFG_USERDATA_AFTER=$(cfg_userdata_sha)
   [ "$CFG_USERDATA_BEFORE" = "$CFG_USERDATA_AFTER" ]
 
@@ -160,7 +161,10 @@ PY
   [ -f "$HOME/.claude.json" ]
   run python3 -c "import json; d=json.load(open('$HOME/.claude.json')); e=d['mcpServers']['igris-brain']; print(e['type'], e['command'])"
   [ "$status" -eq 0 ]
-  [ "$output" = "stdio node" ]
+  # TD-512: an absolute Node, the same one config.json records.
+  [[ "$output" == "stdio /"* ]]
+  [ -x "${output#stdio }" ]
+  [ "${output#stdio }" = "$(python3 -c "import json; print(json.load(open('$IGRIS_BRAIN_DIR/config.json'))['brain_node'])")" ]
 }
 
 @test "init does NOT corrupt a malformed ~/.claude.json (non-fatal)" {

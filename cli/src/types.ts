@@ -107,6 +107,8 @@ export interface DriftRow {
     | "channel-mismatch"
     | "bridge-missing"
     | "mcp-unregistered"
+    /** TD-512: brain-level — a harness starts the brain with a Node that is missing, cannot be run or cannot load its native module; `--fix`able. */
+    | "brain-node-mismatch"
     | "secret-perms"
     | "skills-pollution"
     | "antigravity-skills-link"

@@ -15,7 +15,8 @@
  * through `planClaudeMcpRegistration` first and only WRITES when the entry is
  * absent (`register`) or dangling (`repair`); an existing entry at a
  * DIFFERENT, EXISTING bundle is kept and named (`keep-foreign`); the same path
- * is a no-op. The 30-case writer contract (`mcp-register.test.ts`) is
+ * is a no-op. TD-512: whatever it decides, a start command that cannot load the
+ * brain gets one warning line (V6, V7). The 30-case writer contract (`mcp-register.test.ts`) is
  * untouched — this brief changes the CALLER, not the writer.
  *
  * FIXTURE. HOME is fenced through `process.env.HOME` (the writer keys off
@@ -292,5 +293,35 @@ describe("TD-455 install step 11 — keep-foreign / repair / register / noop (fe
     out = await install(true);
     plan = out.lines.join("\n");
     expect(plan).toContain("(skip) igris-brain MCP (already registered (no write))");
+  });
+
+  it("V6 (TD-512): a registration whose Node is gone is not written, and gets ONE line naming `igris doctor --fix`", async () => {
+    const { bundledMcpEntryPath } = await import("../lib/paths.js");
+    const gone = join(tmp, "old-node", "bin", "node");
+    const before = seedClaudeJson(bundledMcpEntryPath()).replaceAll('"command": "node"', `"command": "${gone}"`);
+    writeFileSync(claudeJson(), before, { mode: 0o600 });
+    const logMod = await import("../lib/log.js");
+    const spy = vi.spyOn(logMod, "warn").mockImplementation(() => {});
+    try {
+      expect((await install()).code).toBe(0);
+      const lines = spy.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("igris-brain MCP: "));
+      expect(lines).toEqual([
+        `igris-brain MCP: ${gone} does not exist — run 'igris doctor --fix' to register a Node that loads the brain`,
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(readFileSync(claudeJson(), "utf-8")).toBe(before);
+  });
+
+  it("V7 (TD-512): control — a registration that install just wrote gets no such line", async () => {
+    const logMod = await import("../lib/log.js");
+    const spy = vi.spyOn(logMod, "warn").mockImplementation(() => {});
+    try {
+      await install();
+      expect(spy.mock.calls.filter((c) => String(c[0]).startsWith("igris-brain MCP: "))).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

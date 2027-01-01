@@ -552,6 +552,27 @@ describe("`no_signal` is distinct from `disabled` and from `ok` (T8)", () => {
     expect(pick(await digest(), "synapse").status).toBe("ok");
   });
 
+  it("TD-512: the row that the learning hook writes ends an older `ok`, with both ABIs in the reason", async () => {
+    writeConfig({ perception: { enabled: true } });
+    seedInstance({
+      id: "perception",
+      component: "perception",
+      event_prefix: "perception",
+      gate_keys: ["cognition.perception.enabled"],
+    });
+    seedEvent("perception", "perception.run_succeeded", daysAgo(2));
+    expect(pick(await digest(), "perception").status).toBe("ok");
+    seedEvent("perception", "perception.run_failed", daysAgo(1), HOST, {
+      project: "p",
+      reason: "native_module_load",
+      detail: "better-sqlite3 was built for Node ABI 127, not for ABI 137 of /opt/node/bin/node. To fix it, run `npm rebuild better-sqlite3` in /r.",
+      trigger: "session_end",
+    });
+    const row = pick(await digest(), "perception");
+    expect(row.status).toBe("failing");
+    expect(row.reason).toMatch(/^native_module_load: better-sqlite3 was built for Node ABI 127, not for ABI 137 of /);
+  });
+
   it("orders MIXED timestamp formats correctly (space-form vs ISO-form)", async () => {
     // Measured on a live brain: `event_log.created_at` carries BOTH
     // 'YYYY-MM-DD HH:MM:SS' and ISO '…THH:MM:SS.sssZ'. Plain string ordering

@@ -69,7 +69,9 @@ export type RunFailedReason =
   | 'cli_incompatible'   // BR-109 — the CLI rejected the invocation (unknown flag)
   | 'account_unsupported' // BR-109 — the vendor refuses this account's tier for this CLI
   | 'db_error'           // INSERT into learnings or learnings table missing
-  | 'unknown';           // catch-all in the runner-level try/catch
+  | 'native_module_load'    // TD-512 — the hook found no Node that loads better-sqlite3
+  | 'extractor_not_started' // TD-512 — the hook: no Node, no brain folder, or a nonzero exit before run_started
+  | 'unknown';           // catch-all in the runner-level try/catch; the hook: a nonzero exit after run_started with no result
 
 /**
  * Closed enum of skip reasons embedded in a `perception.run_skipped`

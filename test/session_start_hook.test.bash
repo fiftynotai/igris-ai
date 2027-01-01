@@ -28,7 +28,13 @@ setup() {
   # TD-150: realpath-normalise SANDBOX so a registered projects.path matches
   # the gate's pwd -P resolution (macOS /tmp -> /private/tmp, /var symlink).
   SANDBOX="$(mkdir -p "$TEST_TEMP_DIR/session_start_$BATS_TEST_NUMBER" && cd "$TEST_TEMP_DIR/session_start_$BATS_TEST_NUMBER" && pwd -P)"
-  mkdir -p "$SANDBOX/home" "$SANDBOX/proj"
+  mkdir -p "$SANDBOX/home" "$SANDBOX/proj" "$SANDBOX/bin"
+
+  # TD-512: a stub `igris` outside any package, so the real CLI of this machine
+  # cannot add its Node warning to the pinned output.
+  printf '#!/bin/sh\n' > "$SANDBOX/bin/igris"
+  chmod +x "$SANDBOX/bin/igris"
+  PATH="$SANDBOX/bin:$PATH"
 
   # Pinned baseline stdout (jq shape) for a FRESH project with no session state.
   # Byte-equality against this proves the stdout contract: the FR-178 OSC title
@@ -369,4 +375,49 @@ PYEOF
   [ "$status" -eq 0 ]
   grep -q 'IGRIS SESSION STATE' "$SANDBOX/out.json"
   grep -q '\[IGRIS AUTO-BOOT\] Run /boot to ground this session\.' "$SANDBOX/out.json"
+}
+
+# --- TD-512: one warning per session when `node` cannot load the CLI's module --
+
+# fake_cli — put an `igris` and a `node` on PATH. The `igris` resolves a
+# better-sqlite3 whose constructor throws the text of a real ABI mismatch.
+fake_cli() {
+  local pkg="$SANDBOX/bin/node_modules/better-sqlite3"
+  mkdir -p "$pkg"
+  cat > "$pkg/index.js" <<'EOF'
+module.exports = function () {
+  throw new Error("was compiled against a different Node.js version using\nNODE_MODULE_VERSION 901. This version of Node.js requires\nNODE_MODULE_VERSION 902.");
+};
+EOF
+}
+
+@test "TD-512: startup and resume carry one warning that names both ABIs" {
+  require_python3
+  fake_cli
+  for source in startup resume; do
+    run run_hook_no_tty "$SANDBOX/home" "" "{\"source\":\"$source\",\"cwd\":\"$SANDBOX/proj\"}" "$SANDBOX/out.json"
+    [ "$status" -eq 0 ]
+    [ "$(grep -o '\[IGRIS WARNING\]' "$SANDBOX/out.json" | wc -l | tr -d ' ')" = "1" ]
+    grep -q 'Node ABI 901, but .* has ABI 902' "$SANDBOX/out.json"
+    grep -q 'igris doctor' "$SANDBOX/out.json"
+  done
+}
+
+@test "TD-512: no warning on clear and compact, or for opencode" {
+  require_python3
+  fake_cli
+  for source in clear compact opencode; do
+    run run_hook_no_tty "$SANDBOX/home" "" "{\"source\":\"$source\",\"cwd\":\"$SANDBOX/proj\"}" "$SANDBOX/out.json"
+    [ "$status" -eq 0 ]
+    ! grep -q 'IGRIS WARNING' "$SANDBOX/out.json"
+  done
+}
+
+@test "TD-512: no warning when the module loads (control)" {
+  require_python3
+  fake_cli
+  echo 'module.exports = function () { return { close() {} }; };' > "$SANDBOX/bin/node_modules/better-sqlite3/index.js"
+  run run_hook_no_tty "$SANDBOX/home" "" "{\"source\":\"startup\",\"cwd\":\"$SANDBOX/proj\"}" "$SANDBOX/out.json"
+  [ "$status" -eq 0 ]
+  ! grep -q 'IGRIS WARNING' "$SANDBOX/out.json"
 }

@@ -484,12 +484,17 @@ registered and projected exactly like any other server:
 
 ```
 igris loadout add-mcp igris-brain \
-  --command node --arg <bundled-path> \
+  --command <node-path> --arg <bundled-path> \
   --target claude:merge \
   --target opencode:merge --target codex:merge \
   --target antigravity:merge
 igris harness compile --surface mcp
 ```
+
+**Which Node (TD-512).** `<node-path>` is the absolute path of a Node that loads the
+brain's native module. `igris init` chooses it, records it as `brain_node` in
+`~/.igris/config.json`, and also writes it to an `igris-brain` block of the personal
+manifest that points at the same bundle, so `igris harness compile` keeps it.
 
 **Canonical path (resolved, not invented).** `<bundled-path>` is the bundled
 `cli/dist/brain-mcp-server/dist/index.js`. This was triangulated from three
@@ -1164,7 +1169,7 @@ across all three supported CLIs (Claude, OpenCode, Codex):
 
 | Igris event | Script | Purpose |
 |-------------|--------|---------|
-| `session_start` | `~/.igris/core/hooks/shared/session_start.sh` | Inject session state and active brief summary; on a FRESH session also nudge `/boot` (FR-202 M4). |
+| `session_start` | `~/.igris/core/hooks/shared/session_start.sh` | Inject session state and active brief summary; on a FRESH session also nudge `/boot` (FR-202 M4). In Claude Code, on start and resume, warn once if `node` cannot load the CLI's `better-sqlite3` (TD-512). |
 | `session_end` | `~/.igris/core/hooks/shared/session_end.sh` | Flip CURRENT_SESSION.md to REST MODE; deregister instance from brain. |
 | `pre_compact` | `~/.igris/core/hooks/shared/pre_compact.sh` | Emit recovery context before context compaction. |
 | `post_compact` | `~/.igris/core/hooks/shared/post_compact.sh` | Log compact completion; future hook point. |

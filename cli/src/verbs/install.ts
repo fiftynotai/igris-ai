@@ -24,6 +24,7 @@
  *   11. Register igris-brain MCP in ~/.claude.json ONLY when absent or dangling
  *       (TD-455); an existing entry at a different, existing bundle is kept —
  *       registration is global and owned by `igris init` (`--upgrade`, `--dev`).
+ *       A start command that cannot load the brain gets one WARN (TD-512).
  *
  * Flag semantics:
  *   D-4: better-sqlite3 direct DB access (not via MCP).
@@ -46,8 +47,10 @@ import {
 import {
   inspectMcpRegistration,
   planClaudeMcpRegistration,
+  readBrainLaunch,
   registerMcpInClaudeJson,
 } from "../lib/mcp-register.js";
+import { brainCommandProblem } from "../lib/brain-node.js";
 import { validateSlug } from "../lib/slug.js";
 import { applyJanitorDefault, applyPerceptionDefault, applySubconsciousDefault, applySynapseDefault } from "../lib/init-config.js";
 import { pushProjectToRemote } from "../lib/remote-push.js";
@@ -276,6 +279,8 @@ export async function runInstall(opts: InstallOptions): Promise<number> {
       `igris-brain MCP kept -> ${plan.existing} (differs from the running bundle ${running}; ` +
         "a per-project install never re-points a global registration — run 'igris init --upgrade' to re-point)",
     );
+  } else if (plan.action === "noop") {
+    debug(`igris-brain MCP already registered at ${running}`);
   } else {
     const mcpRes = registerMcpInClaudeJson();
     if (mcpRes.outcome === "failed") {
@@ -284,8 +289,6 @@ export async function runInstall(opts: InstallOptions): Promise<number> {
         `  Manual fix: add an "igris-brain" entry to mcpServers in ${mcpRes.claudeJsonPath}`,
       );
       warn(`  pointing at: ${mcpRes.mcpEntryPath}`);
-    } else if (mcpRes.outcome === "unchanged") {
-      debug(`igris-brain MCP already registered at ${mcpRes.mcpEntryPath}`);
     } else if (plan.action === "repair") {
       info(
         `re-pointed igris-brain MCP: ${plan.existing ?? "(no path)"} (missing) -> ${mcpRes.mcpEntryPath}; ` +
@@ -296,6 +299,11 @@ export async function runInstall(opts: InstallOptions): Promise<number> {
       info(`Registered igris-brain MCP (${mcpRes.outcome}) -> ${mcpRes.mcpEntryPath}`);
       info("  Restart Claude Code to pick up the new MCP server.");
     }
+  }
+  const launch = readBrainLaunch("claude");
+  const problem = launch === null ? null : brainCommandProblem(launch.command, launch.entryPath);
+  if (problem !== null) {
+    warn(`igris-brain MCP: ${problem} — run 'igris doctor --fix' to register a Node that loads the brain`);
   }
 
   info("");

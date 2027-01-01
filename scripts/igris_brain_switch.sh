@@ -153,7 +153,7 @@ esac
 # ============================================================
 detect_current_mode() {
   python3 -c "
-import json, sys
+import json, os, sys
 
 claude_file = sys.argv[1]
 config_file = sys.argv[2]
@@ -171,7 +171,7 @@ except (FileNotFoundError, json.JSONDecodeError):
     config = {}
 
 servers = claude.get('mcpServers', {})
-has_local = 'igris-brain' in servers and servers['igris-brain'].get('command') == 'node'
+has_local = 'igris-brain' in servers and os.path.basename(servers['igris-brain'].get('command') or '') in ('node', 'nodejs', 'node.exe')
 has_remote_named = 'igris-brain-remote' in servers
 has_remote_as_primary = 'igris-brain' in servers and servers['igris-brain'].get('type') in ('http', 'streamable-http')
 has_remote_config = 'remote_brain' in config
@@ -334,12 +334,12 @@ fi
 
 # For local/dual, resolve the local MCP server path from the entry that
 # `igris init` / `igris install` already registered in ~/.claude.json
-# (the bundled brain MCP shipped with the npm package — `node <bundle>/index.js`).
+# (the bundled brain MCP shipped with the npm package — `<path of a Node> <bundle>/index.js`, or plain `node`).
 # The legacy `~/.igris/mcp-server/` dir is only populated by igris_brain_deploy.sh
 # on a VPS, so it must NOT be assumed for a normal consumer install (TD-256).
 resolve_local_mcp_path() {
   python3 -c "
-import json, sys
+import json, os, sys
 
 claude_file = sys.argv[1]
 try:
@@ -350,8 +350,9 @@ except (FileNotFoundError, json.JSONDecodeError):
     sys.exit(0)
 
 entry = claude.get('mcpServers', {}).get('igris-brain', {})
-# A local-stdio entry has command=node and args[0] = path to the brain index.js.
-if entry.get('command') == 'node':
+# A local-stdio entry has a command named node, nodejs or node.exe (a path since
+# TD-512) and args[0] = path to the brain index.js.
+if os.path.basename(entry.get('command') or '') in ('node', 'nodejs', 'node.exe'):
     args = entry.get('args', [])
     if args:
         print(args[0])
@@ -410,6 +411,9 @@ remote_brain = config.get('remote_brain', {})
 remote_url = remote_brain.get('url', '')
 remote_key = remote_brain.get('api_key', '')
 
+# Keep the Node that starts the local brain (TD-512)
+node = claude['mcpServers'].get('igris-brain', {}).get('command') or 'node'
+
 # Remove existing brain entries to start clean
 for key in list(claude['mcpServers'].keys()):
     if key in ('igris-brain', 'igris-brain-remote'):
@@ -418,7 +422,7 @@ for key in list(claude['mcpServers'].keys()):
 # Add entries based on target mode
 if target_mode in ('local', 'dual'):
     claude['mcpServers']['igris-brain'] = {
-        'command': 'node',
+        'command': node,
         'args': [mcp_path]
     }
 

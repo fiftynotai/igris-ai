@@ -583,7 +583,9 @@ That is the point: the previous version of this section hand-listed two of seven
 instances in embedded SQL, and the five it did not name were silent for four
 weeks before anyone noticed.
 
-**Render rule — nothing when healthy.** If `degraded` is `true`, render nothing.
+**Render rule — nothing when healthy.** If `degraded` is `true`, render nothing,
+except when `degraded_reason` names `better-sqlite3`: then render the one line
+`**Brain not readable:** {degraded_reason}` and nothing else from this pre-step.
 If every entry in `instances[]` has `status` of `ok` or `disabled`, render
 nothing. Otherwise render ONE block listing only the non-`ok`, non-`disabled`
 entries, one line each:

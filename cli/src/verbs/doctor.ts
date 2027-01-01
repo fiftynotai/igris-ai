@@ -12,6 +12,11 @@
  *   bridge-missing          → CLI on PATH lacks configured bridge
  *   mcp-unregistered        → ~/.claude.json lacks the igris-brain MCP entry
  *                             (or it points at a missing file) — TD-168
+ *   brain-node-mismatch     → (TD-512) a harness starts igris-brain with an absolute
+ *                             Node that is missing, cannot be run or is of another
+ *                             ABI than the brain's better-sqlite3, or with plain
+ *                             `node` while some `node` on PATH is of another ABI.
+ *                             Silent when the load test gives no answer.
  *   secret-perms            → an Igris-written secret file (config.json,
  *                             secrets.env) OR a harness config is group/world-
  *                             readable or git-tracked — TD-220
@@ -106,7 +111,8 @@
  * `No projects registered` line follows. The exit code never reads printed text.
  *
  * Precedence (high → low): path-missing / source-reclaimed → brain-core-missing →
- * brain-core-stale → channel-mismatch → bridge-missing → mcp-unregistered → hooks-missing →
+ * brain-core-stale → channel-mismatch → bridge-missing → mcp-unregistered →
+ * brain-node-mismatch → hooks-missing →
  * hooks-stale → attribution-missing → secret-perms → skills-pollution →
  * machine-identity → secret-scan-disarmed → duplicate-path → git-hooks-missing →
  * symlink-target → slug-basename-mismatch → clean.
@@ -128,8 +134,9 @@
  *      the row non-clean.
  *   G3 brain-level, config-scoped — hooks-missing/stale/attribution-missing via
  *      `mergeGlobalCanonicalHooks` (one global action; TD-473: attribution-missing
- *      rides the SAME writer, never a second attempt); mcp-unregistered via
- *      `registerBrainAcrossHarnesses()` in-process (FR-169); antigravity-
+ *      rides the SAME writer, never a second attempt); mcp-unregistered
+ *      and brain-node-mismatch via one in-process `repinBrain()`, which keeps a
+ *      bundle that exists (FR-169, TD-512); antigravity-
  *      skills-link; skills-pollution (TD-223 RE-SCOPED: migrate each legacy
  *      whole-dir root into a REAL dir of per-item symlinks, clean strays,
  *      backup-not-delete, print the before/after enumeration); and
@@ -182,10 +189,11 @@ import {
   coreSkillsSource,
   coreAgentsSource,
 } from "../lib/skills-pollution.js";
-import {
-  inspectMcpRegistration,
-  registerBrainAcrossHarnesses,
-} from "../lib/mcp-register.js";
+import { inspectMcpRegistration, readBrainLaunch, type McpHarness } from "../lib/mcp-register.js";
+import { brainCommandProblem } from "../lib/brain-node.js";
+import { repinBrain } from "../lib/brain-pin.js";
+import { harnessIds, mcpFacts } from "../lib/harness-descriptor.js";
+import { nativeModuleProblem } from "../lib/native-module.js";
 import { mergeGlobalCanonicalHooks } from "../lib/global-hooks.js";
 import { applyAttributionDefault, attributionAddedNote } from "../lib/attribution-settings.js";
 import { runRefresh } from "./refresh.js";
@@ -261,6 +269,7 @@ export const DRIFT_SCOPE: Readonly<Record<DriftRow["driftClass"], DriftScope>> =
   "brain-core-stale": "machine",
   "bridge-missing": "machine",
   "mcp-unregistered": "machine",
+  "brain-node-mismatch": "machine",
   "hooks-missing": "machine",
   "hooks-stale": "machine",
   "attribution-missing": "machine",
@@ -333,6 +342,13 @@ export async function runDoctor(opts: DoctorOptions): Promise<number> {
     return 1;
   }
 
+  // TD-512: without the native module there is no registry to read.
+  const broken = nativeModuleProblem();
+  if (broken !== null) {
+    logError(broken);
+    return 1;
+  }
+
   const rows = listProjects();
   const drift = await classifyDriftAll(rows);
 
@@ -341,6 +357,10 @@ export async function runDoctor(opts: DoctorOptions): Promise<number> {
   printDriftTable(drift);
   printOrphanDetails(drift);
   printSourceReclaimed(drift);
+  // TD-512: the table cuts this row before the ABIs and the fix.
+  for (const row of drift) {
+    if (row.driftClass === "brain-node-mismatch") warn(row.recommendedFix);
+  }
 
   // FR-165: read-only WARNING for MCP env refs whose VAR is resolvable nowhere
   // (neither secrets.env nor process.env). Not a fixable drift-row — the fix is
@@ -683,15 +703,17 @@ async function runFixes(drift: DriftRow[]): Promise<FixOutcome[]> {
     });
   }
 
-  // FR-169 / FR-212d: the brain MCP backfill is ONE in-process action for all
-  // harnesses (custom merger, no `add-mcp` subprocess). It runs at most once
-  // per pass — the mcp-unregistered arm and the bridge-missing arm share it.
+  // FR-169 / FR-212d: the brain MCP backfill is ONE in-process action (custom
+  // merger, no `add-mcp` subprocess). It runs at most once per pass: the
+  // mcp-unregistered, brain-node-mismatch and bridge-missing arms share it. Only
+  // the first and the last of them register harnesses that have no entry (TD-512).
+  const registerAll = byClass("mcp-unregistered").length + byClass("bridge-missing").length > 0;
   let mcpBackfilled = false;
   const backfillMcp = (): {
     failed: number;
-    results: ReturnType<typeof registerBrainAcrossHarnesses>;
+    results: ReturnType<typeof repinBrain>;
   } => {
-    const results = registerBrainAcrossHarnesses(undefined, { engine: "custom" });
+    const results = repinBrain(registerAll);
     let failed = 0;
     for (const { harness, result } of results) {
       if (result.outcome === "failed") {
@@ -704,9 +726,10 @@ async function runFixes(drift: DriftRow[]): Promise<FixOutcome[]> {
     mcpBackfilled = true;
     return { failed, results };
   };
-  for (const row of byClass("mcp-unregistered")) {
-    await attempt(row, "(brain)", "registerBrainAcrossHarnesses (in-process)", () => {
-      info("fix: mcp-unregistered — registering igris-brain MCP across all Igris harnesses");
+  for (const row of [...byClass("mcp-unregistered"), ...byClass("brain-node-mismatch")]) {
+    await attempt(row, "(brain)", "repinBrain (in-process)", () => {
+      if (mcpBackfilled) return { outcome: "applied", detail: "MCP backfilled earlier in this pass" };
+      info(`fix: ${row.driftClass} — registering igris-brain MCP with a Node that loads it`);
       const { failed, results } = backfillMcp();
       if (failed > 0) return { outcome: "failed", detail: `${failed} of ${results.length} harness(es) failed` };
       return { outcome: "applied", detail: `${results.length} harness(es)` };
@@ -741,8 +764,8 @@ async function runFixes(drift: DriftRow[]): Promise<FixOutcome[]> {
   }
 
   // bridge-missing: the row names ONE harness that is installed but absent
-  // from config.json#cli_targets. The repair is that record — the only
-  // config write doctor performs — plus the MCP backfill above (once).
+  // from config.json#cli_targets. The repair is that record plus the MCP
+  // backfill above (once).
   for (const row of byClass("bridge-missing")) {
     const target = row.path;
     await attempt(row, target, `recordCliTarget ${target} + igris-brain MCP backfill`, () => {
@@ -830,6 +853,8 @@ function reprobe(row: DriftRow): boolean | null {
       const m = inspectMcpRegistration();
       return !m.registered || !m.pathExists;
     }
+    case "brain-node-mismatch":
+      return detectBrainNodeMismatch() !== null;
     case "hooks-missing":
     case "hooks-stale":
       return detectGlobalHooksDrift() !== null;
@@ -880,6 +905,36 @@ function printFixSummary(outcomes: FixOutcome[]): void {
 }
 
 /**
+ * TD-512: one row when a harness starts igris-brain with a Node that is missing,
+ * cannot be run or cannot load the brain's native module. Reads the config of every harness.
+ */
+function detectBrainNodeMismatch(): DriftRow | null {
+  const byLaunch = new Map<string, string | null>();
+  const bad: Array<{ harness: McpHarness; problem: string }> = [];
+  for (const harness of harnessIds()) {
+    const launch = readBrainLaunch(harness);
+    if (launch === null) continue;
+    const key = `${launch.command}\n${launch.entryPath}`;
+    let problem = byLaunch.get(key);
+    if (problem === undefined) {
+      problem = brainCommandProblem(launch.command, launch.entryPath);
+      byLaunch.set(key, problem);
+    }
+    if (problem !== null) bad.push({ harness, problem });
+  }
+  if (bad.length === 0) return null;
+  const reasons = [...new Set(bad.map((b) => b.problem))].join("; ");
+  return {
+    slug: "(brain)",
+    path: mcpFacts(bad[0]!.harness).configPath,
+    driftClass: "brain-node-mismatch",
+    recommendedFix:
+      `${bad.map((b) => b.harness).join(", ")}: ${reasons} — run 'igris doctor --fix' ` +
+      "to register a Node that loads the brain",
+  };
+}
+
+/**
  * Classify all drift: brain-level synthetic rows + per-project rows.
  * Brain-level rows come first (precedence). Per-project channel-mismatch
  * is folded into the per-project pass.
@@ -923,6 +978,9 @@ export async function classifyDriftAll(rows: RegistryRow[]): Promise<DriftRow[]>
         "run 'igris init --upgrade' or 'igris doctor --fix' to register the igris-brain MCP",
     });
   }
+
+  const brainNode = detectBrainNodeMismatch();
+  if (brainNode !== null) out.push(brainNode);
 
   // hooks-missing / hooks-stale (FR-212d): brain-level, config-driven, sits
   // next to mcp-unregistered. Under the global-projection model the Igris hooks

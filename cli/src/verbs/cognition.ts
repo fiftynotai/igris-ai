@@ -54,6 +54,7 @@ import {
   type ProducedPredicate,
   type ProducedSiblingLiterals,
 } from "../lib/brain-db.js";
+import { nativeModuleProblem } from "../lib/native-module.js";
 import { configJsonPath } from "../lib/paths.js";
 import type {
   CognitionHealthDigest,
@@ -410,7 +411,7 @@ export function buildCognitionHealthDigest(
   if (roster.degraded) {
     return {
       degraded: true,
-      degraded_reason: roster.reason,
+      degraded_reason: nativeModuleProblem() ?? roster.reason,
       hostname: host,
       event_log_retention_days: EVENT_LOG_RETENTION_DAYS,
       event_log_oldest_at: null,
@@ -736,7 +737,7 @@ export function buildCognitionYieldDigest(
   if (roster.degraded) {
     return {
       degraded: true,
-      degraded_reason: roster.reason,
+      degraded_reason: nativeModuleProblem() ?? roster.reason,
       hostname: host,
       event_log_retention_days: EVENT_LOG_RETENTION_DAYS,
       event_log_oldest_at: null,

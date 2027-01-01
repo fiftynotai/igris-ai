@@ -356,8 +356,8 @@ export function cliTargetEntry(_target: CLITarget): true {
 
 /**
  * Record `cli_targets.<target>` — the `bridge-missing` repair (BR-103).
- * Sibling-preserving, atomic tmp+rename + chmod 600, idempotent. This is the
- * doctor's ONLY config write. Before BR-103 the "fix" was `init --upgrade`,
+ * Sibling-preserving, atomic tmp+rename + chmod 600, idempotent. Doctor's
+ * other config write is {@link setBrainNode}. Before BR-103 the "fix" was `init --upgrade`,
  * which never wrote `cli_targets` (init preserves an existing config.json
  * byte-for-byte) — so the row could never clear — and which replaced
  * `~/.igris/core/` wholesale on the way (the 2026-09-07 incident).
@@ -376,5 +376,19 @@ export function recordCliTarget(target: CLITarget): SetConfigOutcome {
     },
   };
   writeConfigAtomic(next);
+  return "written";
+}
+
+/**
+ * Record `brain_node`, the Node that starts the brain (TD-512). The learning hook
+ * reads it. Writes only a changed value, and never creates config.json.
+ */
+export function setBrainNode(node: string): SetConfigOutcome | "unchanged" {
+  const cfg = readConfig();
+  if (cfg === null) {
+    return existsSync(configJsonPath()) ? "config_malformed" : "config_missing";
+  }
+  if (cfg.brain_node === node) return "unchanged";
+  writeConfigAtomic({ ...cfg, brain_node: node });
   return "written";
 }

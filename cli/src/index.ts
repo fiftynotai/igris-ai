@@ -72,6 +72,7 @@ import type { McpHarness } from "./lib/mcp-env-normalize.js";
 // this same accessor (six), so the shipped help contradicted the shipped error.
 import { knownCLITargets } from "./lib/cli-detect.js";
 import { setVerbosity, info, error as logError } from "./lib/log.js";
+import { describeNativeLoadError, nativeModuleProblem } from "./lib/native-module.js";
 
 /** Commander reducer for a repeatable option: accumulate into an array. */
 function collect(value: string, previous: string[]): string[] {
@@ -100,12 +101,17 @@ async function main(argv: string[]): Promise<void> {
     .version(readPackageVersion(), "-v, --version", "print version and exit")
     .option("--quiet", "suppress informational output", false)
     .option("--verbose", "enable debug-level logging", false)
-    .hook("preAction", (thisCommand) => {
+    .hook("preAction", (thisCommand, actionCommand) => {
       const opts = thisCommand.opts() as { quiet?: boolean; verbose?: boolean };
       if (opts.quiet) {
         setVerbosity("quiet");
       } else if (opts.verbose) {
         setVerbosity("verbose");
+      }
+      // TD-512: say it at every verbosity, then let the verb degrade. `doctor` reports it itself.
+      if (actionCommand.name() !== "doctor") {
+        const problem = nativeModuleProblem();
+        if (problem !== null) logError(problem);
       }
     });
 
@@ -1573,6 +1579,7 @@ async function main(argv: string[]): Promise<void> {
 
 main(process.argv).catch((err: unknown) => {
   const msg = err instanceof Error ? err.message : String(err);
-  logError(msg);
+  // The preAction hook already printed a native-module failure as one line.
+  if (describeNativeLoadError(err, process.execPath) === null) logError(msg);
   process.exitCode = 1;
 });

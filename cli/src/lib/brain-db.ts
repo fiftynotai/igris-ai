@@ -2890,6 +2890,8 @@ export interface CognitionRunSignals {
    * `runExtractor` call with nothing else able to write a `run_started` for this instance in
    * between, so the latest `run_started` at or before the terminal IS its pair. `null` when the
    * terminal is not a `run_succeeded`/`run_failed`, or the paired start carried no refusal.
+   * A `run_failed` that the learning hook wrote (TD-512) can have no `run_started` of its own;
+   * the value is not rendered for `run_failed`.
    */
   last_run_started_refused: CognitionHarnessRefusal[] | null;
   /** Latest terminal event on ANY host. */
@@ -3049,7 +3051,8 @@ export function readInstanceRunSignals(
     // exists on `event_log`; pairing is by ADJACENCY (`created_at <= decider.created_at`,
     // latest first), safe here because `run_started` and its terminal are written
     // synchronously in the same `runExtractor` call with nothing else able to write a
-    // `run_started` for this instance in between.
+    // `run_started` for this instance in between. A `run_failed` that the learning hook wrote
+    // (TD-512) can have no `run_started` of its own; the value is not rendered for `run_failed`.
     let runStartedRefused: CognitionHarnessRefusal[] | null = null;
     if (
       decider !== undefined &&

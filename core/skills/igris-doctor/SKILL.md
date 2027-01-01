@@ -89,7 +89,7 @@ shape changed and show the raw summary; the CLI remains authoritative.
 Render in this order:
 
 1. **Broken:** `brain-core-missing`, `bridge-missing`, `mcp-unregistered`,
-   `hooks-missing`, `hooks-stale`, `skills-pollution`,
+   `brain-node-mismatch`, `hooks-missing`, `hooks-stale`, `skills-pollution`,
    `antigravity-skills-link`, `path-missing`, `git-hooks-missing` (a
    registered git repo whose `.git/hooks/{pre-commit,commit-msg}` are absent,
    foreign, dangling, not executable, or bypassed by `core.hooksPath` — every
@@ -127,6 +127,7 @@ The safe deterministic classes are:
 - `bridge-missing` — records the named harness in `config.json#cli_targets` and
   backfills the brain MCP; never `init`, never a core replace (BR-103)
 - `mcp-unregistered`
+- `brain-node-mismatch`
 - `hooks-missing`
 - `hooks-stale`
 - `antigravity-skills-link`

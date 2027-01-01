@@ -214,6 +214,18 @@ describe("mcp-delegate — add argv builder", () => {
     expect(argv).not.toContain("--args");
   });
 
+  it("keeps the args of a PATH command apart, one --args each (TD-512)", () => {
+    // add-mcp never splits a positional that starts like a path. Joined, the
+    // harness got the command "/abs/node /abs/x.js" with no args.
+    const argv = buildMcpAddArgv({
+      name: "srv",
+      command: "/abs dir/node",
+      args: ["/abs/x.js", "--flag"],
+      harnesses: ["claude-code"],
+    });
+    expect(argv.slice(0, 5)).toEqual(["/abs dir/node", "--args", "/abs/x.js", "--args", "--flag"]);
+  });
+
   it("builds a bare-command positional when there are NO args", () => {
     // A command with no args is still passed as a single positional (here a
     // single token); add-mcp would npx-wrap a bare package name, but the brain

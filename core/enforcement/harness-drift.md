@@ -126,10 +126,10 @@ reason's `differing key(s)` list is a non-empty subset of `{args, command}`.
 exist, an `args`/`command`-only drift naming a path in NEITHER worktree is also
 exempted at commit time. `igris doctor` catches PART of that class as drift
 class `mcp-unregistered` (`inspectMcpRegistration`'s `pathExists` check) — under
-**two** scope qualifiers, both easy to over-read, and the second leaves a member
-of the class covered by neither surface:
+the first **two** scope qualifiers below, both easy to over-read, and the second
+leaves a member of the class covered by neither surface:
 
-- **Claude-only.** That reader opens `~/.claude.json` and no other harness
+- **Claude-only.** That check opens `~/.claude.json` and no other harness
   config. For every OTHER harness that declares an `mcp` block in
   `harness-manifest.json`, the state is printed in the NOTICE on every commit
   and is fatal nowhere.
@@ -154,7 +154,10 @@ of the class covered by neither surface:
   `pathExists` sweep below does not cover it either — that widens the row to
   non-claude configs but stays an existence test; reporting an existing-but-wrong
   path needs the entry path COMPARED against the expected artifact, and
-  `doctor.ts` never reads `entryPath` at all.
+  `doctor.ts` never does that.
+- **Every harness, command only.** The class `brain-node-mismatch` (TD-512) reads
+  the config of every harness, but reports only a Node that is missing, cannot be
+  run or cannot load the brain's native module. It does not judge the `args` path.
 
 **Coverage limit of the exemption itself.** The predicate reads only the block
 name, the config path and the reason text, so it is harness-agnostic by

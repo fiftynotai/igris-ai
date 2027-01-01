@@ -85,6 +85,7 @@ function register(engine: "custom" | "delegate"): void {
     { mcpEntryPath: "/fixed/brain/index.js", harnesses: ["antigravity"] },
     {
       engine,
+      node: "node", // TD-512: fixed, so the literal above holds on every machine
       registerViaToolFn: () => {
         throw new Error("Antigravity must not go through add-mcp");
       },

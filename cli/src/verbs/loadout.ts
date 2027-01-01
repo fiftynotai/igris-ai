@@ -94,6 +94,7 @@ import { parseSecretsEnv } from "../lib/secrets.js";
 import {
   mergeJsonConfig,
   mergeTomlConfig,
+  startsBundle,
   unmergeJsonConfig,
   unmergeTomlConfig,
   type TomlMcpEntry,
@@ -4147,6 +4148,32 @@ function hashInlineCommand(command: string, args: string[]): string {
   return createHash("sha256")
     .update(JSON.stringify({ command, args }))
     .digest("hex");
+}
+
+/**
+ * TD-512: set the command of the personal MCP block `name`, when it starts `bundle`
+ * (`startsBundle`), and the same in its recorded origin. Nothing else in the block
+ * changes. No block, or one that starts something else: no write. Throws on a
+ * malformed file.
+ */
+export function setPersonalMcpCommand(name: string, bundle: string, command: string): void {
+  const overlayPath = loadoutOverlayPath();
+  const overlay = readOverlay(overlayPath);
+  const block = overlay.surfaces?.mcp_servers?.[findMcpBlockIndex(overlay, name)];
+  const starts = (c: { command?: string; args?: string[] }): boolean =>
+    startsBundle([c.command, ...(c.args ?? [])], bundle) === "yes";
+  if (block === undefined || !starts(block.canonical)) return;
+  if (block.canonical.command !== command) {
+    block.canonical.command = command;
+    writeOverlayAtomic(overlayPath, overlay);
+  }
+  const originsPath = loadoutOriginsPath();
+  const origins = readOrigins(originsPath);
+  const origin = origins[originKey("mcp", name)];
+  if (origin?.type !== "inline" || !starts(origin) || origin.command === command) return;
+  origin.command = command;
+  origin.hash = hashInlineCommand(command, origin.args);
+  writeOriginsAtomic(originsPath, origins);
 }
 
 /**
